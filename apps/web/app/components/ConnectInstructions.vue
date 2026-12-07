@@ -233,9 +233,11 @@ const localOrigin = computed(() => {
       <TabsContent value="chatgpt" class="min-w-0 space-y-3">
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
           <li>
-            On chatgpt.com (not the mobile app), open <strong class="font-semibold">Plugins</strong>
-            — in some accounts <strong class="font-semibold">Settings → Apps</strong> — and choose
-            <strong class="font-semibold">Add custom MCP server</strong>.
+            On chatgpt.com (not the mobile app), open
+            <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
+          </li>
+          <li>
+            Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
           </li>
           <li>
             <p class="mb-2">

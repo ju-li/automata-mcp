@@ -36,8 +36,8 @@
    http <name> <app-url>/mcp/<connection id> --header "Authorization: Bearer
    <token>"`), **Grok Bot** and
    **Meta Muse** (asked in a chat; the token goes into their secure key prompt,
-   sent as `Authorization: Bearer`), **ChatGPT** (Plugins → Add custom MCP
-   server, the token URL, No authentication), and **Other** (`Authorization:
+   sent as `Authorization: Bearer`), **ChatGPT** (Settings → Plugins → Browse Directory →
+   Add → Add Custom MCP Server, the token URL, No authentication), and **Other** (`Authorization:
    Bearer` header first, then the token URL, the MCP Inspector). The browser remembers
    the last tab picked, so the next token opens on it.
    The header URL carries the connection id because Claude refuses to add a

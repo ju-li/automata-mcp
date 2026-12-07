@@ -358,8 +358,8 @@ built from it. See [Self-hosting](docs/self-hosting.md).
      (`/mcp/<token>`) instead. In a Team or Enterprise organization every member
      uses that one token. For Claude Code:
      `claude mcp add --transport http <name> <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`.
-   - **ChatGPT:** turn on developer mode (**Settings → Apps & Connectors →
-     Advanced settings**), create a custom connector, paste the connector URL
+   - **ChatGPT:** open **Settings → Plugins → Browse Directory**, click
+     **Add → Add Custom MCP Server**, paste the connector URL
      (the `/mcp/<token>` form, since ChatGPT cannot set a header) and choose no
      authentication. Guide:
      [ChatGPT](https://www.getautomata.app/blog/how-to-connect-chatgpt-to-whatsapp).
