@@ -154,7 +154,7 @@ async function telegramDbFor(instance: AppInstance): Promise<SharedPool> {
     }
     throw createError({
       statusCode: 501,
-      statusMessage: 'Claude cannot read this Telegram account\'s chats yet. Add your Telegram '
+      statusMessage: 'This Telegram account\'s chats cannot be read yet. Add your Telegram '
         + 'bridge\'s database connection string to this connection to enable listing, reading and '
         + 'searching. Sending already works without it.',
     })

@@ -23,7 +23,7 @@ async function opened(instance: { id: string }) {
         Add a connection
       </h1>
       <p class="mt-1 text-sm text-muted-foreground">
-        Each connection gets its own Claude connector, and each connector token
+        Each connection gets its own connector, and each connector token
         reaches exactly one connection.
       </p>
     </div>

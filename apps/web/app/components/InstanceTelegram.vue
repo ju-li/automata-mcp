@@ -292,7 +292,7 @@ const hosted = useHosted()
           </template>
           <template v-else>
             You will scan a QR code with Telegram on your phone. Chats then sync into
-            this connection and Claude can read and send through it.
+            this connection and your AI assistant can read and send through it.
           </template>
         </CardDescription>
         <CardDescription v-else>
@@ -454,7 +454,7 @@ const hosted = useHosted()
         </template>
         <template v-else>
           New messages sync as they arrive. Older history is fetched within this
-          connection's limits, and Claude is told when a chat's history is incomplete.
+          connection's limits, and your AI assistant is told when a chat's history is incomplete.
         </template>
         <!-- The bridge's figure — what this link actually uses, not the current
              plan, which changes nothing until the account is linked again. -->

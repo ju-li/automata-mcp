@@ -186,7 +186,7 @@ async function finish() {
           Welcome to Automata
         </h1>
         <p class="mt-1 text-sm text-muted-foreground">
-          A few steps to give Claude its first connection.
+          A few steps to give your AI assistant its first connection.
         </p>
       </div>
       <Button variant="ghost" size="sm" :disabled="finishing" @click="finish">
@@ -237,7 +237,7 @@ async function finish() {
     <section v-if="step === 'pick' || step === 'details'" class="space-y-4" :class="step === 'details' ? 'max-w-xl' : ''">
       <div>
         <h2 class="font-heading text-lg font-semibold">
-          {{ step === 'pick' ? 'What should Claude connect to?' : 'Name it and add its credentials' }}
+          {{ step === 'pick' ? 'What should your AI assistant connect to?' : 'Name it and add its credentials' }}
         </h2>
         <p class="mt-1 text-sm text-muted-foreground">
           {{ step === 'pick'
@@ -288,9 +288,9 @@ async function finish() {
         <CardHeader>
           <CardTitle>Create your first connector token</CardTitle>
           <CardDescription>
-            A token is what Claude signs in with. It reaches this connection and no
+            A token is what your AI assistant signs in with. It reaches this connection and no
             other, you choose what it may do, and you can revoke it at any time.
-            Once it is created, the next screen shows how to add it to Claude.
+            Once it is created, the next screen shows how to add it to your AI assistant.
           </CardDescription>
         </CardHeader>
         <CardContent class="flex flex-wrap gap-3">
