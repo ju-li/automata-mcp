@@ -185,7 +185,7 @@ const imap = ref<ImapCredentials>(emptyImapCredentials())
 type BridgeReadiness = 'absent' | 'ready' | 'unconfigured' | 'unreachable'
 const telegramReadiness = ref<BridgeReadiness>()
 
-watch(kind, async (picked) => {
+async function checkTelegramReadiness(picked: InstanceKind | undefined) {
   if (picked !== 'telegram') return
   telegramReadiness.value = undefined
   try {
@@ -195,7 +195,12 @@ watch(kind, async (picked) => {
   catch {
     // Unknown (left undefined) is not a refusal: the create call still answers for itself.
   }
-})
+}
+watch(kind, checkTelegramReadiness)
+// A kind preselected by the page (`?kind=`, after "Delete and try again") never
+// changes, so the watch above never fires for it. Asked on mount, not during
+// SSR, where the request would carry no session.
+onMounted(() => checkTelegramReadiness(kind.value))
 
 // Only the deployment's bridge is blocked; a user's own bridge is theirs to set
 // up, and the create call reports its state.

@@ -4,7 +4,8 @@
  * (ConnectionCreateForm), then on to the new connection's page, where pairing
  * and tokens live.
  */
-const kind = ref<InstanceKind | undefined>()
+// `?kind=` preselects a connector: "Delete and try again" lands here with the one just removed.
+const kind = ref<InstanceKind | undefined>(kindFromQuery(useRoute().query.kind))
 
 async function opened(instance: { id: string }) {
   await navigateTo(`/instances/${instance.id}`)
