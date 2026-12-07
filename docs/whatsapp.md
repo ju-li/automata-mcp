@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.5.0**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.5.1**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -164,6 +164,12 @@ What the fork changes, and why we run it:
   now fails with `Timed out waiting for response to query …` instead of
   answering nothing (read as a failure, never as a dead socket), and contacts'
   status updates arrive as messages only when `readStatus` is on.
+- **On-WhatsApp cache writes no longer race** (3.5.1,
+  [#108](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged/issues/108),
+  no database migration). A number saved twice at once used to fail on the
+  table's unique index and lose its LID link; now the writes merge. With
+  `DATABASE_SAVE_IS_ON_WHATSAPP` on, a LID chat's scope check therefore
+  resolves to the phone JID more often (see "Chats addressed by LID").
 
 ### Moving from stock Evolution 2.3.7
 
