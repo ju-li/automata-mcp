@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.4.1**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.5.0**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -13,13 +13,15 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.0.0-rc14 instead of rc.9.** On rc.9, one offline message Baileys
-  can't decode (a reply from a `…@bot` account, for example) stops the
-  account's offline queue for the life of the connection. The account then
-  reads `open` but receives nothing until Evolution restarts. rc14 logs that one
-  message and carries on.
+- **Baileys 7.1.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0). On rc.9, one
+  offline message Baileys can't decode (a reply from a `…@bot` account, for
+  example) stops the account's offline queue for the life of the connection.
+  The account then reads `open` but receives nothing until Evolution restarts.
+  rc14 and later log that one message and carry on.
 - **Status updates are acknowledged.** Stock never acknowledges them, so WhatsApp
-  drops the connection about every 50 minutes and sends them again.
+  drops the connection about every 50 minutes and sends them again. Since 3.5.0
+  Baileys handles them itself: decoded when the instance's `readStatus` is on,
+  refused (nacked) when off, as the app creates instances.
 - **A retried close is written to the `"Instance"` row** (`connecting` plus the
   close's time and code), where stock leaves the row `open`. Retries back off
   from 1 s to every 5 min and never give up, so an outage of any length recovers
@@ -63,7 +65,8 @@ What the fork changes, and why we run it:
     for up to ten years (`fullSyncDaysLimit`). In testing, that brought in
     everything the phone held. A stock 2.3.7 server still stops at one year.
   - **It also pairs as a Windows Desktop device,** so it shows as Windows under
-    the phone's Linked Devices instead of "Evolution API".
+    the phone's Linked Devices instead of "Evolution API". (Baileys 7.1.0 does
+    this itself; the fork's patch keeps only the history request.)
   - **Existing connections get the longer history only after a re-import:**
     **Import full history** on the dashboard, then a QR scan.
   - **Each history batch is logged at INFO:** `history batch: …` when it arrives
@@ -125,7 +128,10 @@ What the fork changes, and why we run it:
   [#91](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged/issues/91)).
   Photos and videos sent several at a time sit inside an
   `associatedChildMessage` wrapper, which the media route now unwraps, in any
-  nesting order. Edited messages are still not unwrapped.
+  nesting order. Since 3.4.2 it unwraps with Baileys' own
+  `normalizeMessageContent`, which also covers a top-level `editedMessage`, but
+  not an edit stored as `protocolMessage.editedMessage`: media in those is still
+  refused.
 - **Contacts get their WhatsApp push names** (3.3.4,
   [#95](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged/issues/95)).
   A `"Contact"` row used to keep the first name written to it, often bare
@@ -148,6 +154,16 @@ What the fork changes, and why we run it:
   seen again is refreshed at most once a day, so numbers in use stay cached.
   Its migration adds `IsOnWhatsapp_updatedAt_idx` (a plain `CREATE INDEX`:
   writes to that table wait for it at the first boot).
+- **Baileys 7.1.0** (3.5.0, no database migration). Brings upstream's 7.0.2
+  security fixes: the server certificate is checked in the handshake, media
+  downloads go only to WhatsApp hosts and are checksum-verified, link previews
+  skip private addresses, and a malformed stanza no longer crashes the process.
+  Stored sessions keep working, no QR scan. A contact can no longer get a
+  message they sent you re-sent from your account (GHSA-mchp-4q3r-rw7m). Two
+  differences the app sees: a group or number lookup WhatsApp doesn't answer
+  now fails with `Timed out waiting for response to query …` instead of
+  answering nothing (read as a failure, never as a dead socket), and contacts'
+  status updates arrive as messages only when `readStatus` is on.
 
 ### Moving from stock Evolution 2.3.7
 
