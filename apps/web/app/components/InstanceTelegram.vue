@@ -382,6 +382,14 @@ const hosted = useHosted()
             The code refreshes on its own. If nobody scans it within five minutes,
             start again.
           </p>
+          <!-- Refresh in setup = a new linking flow in place; a reload would end the run. -->
+          <ConnectTrouble
+            :id="id"
+            :label="data?.instance.label"
+            kind="telegram"
+            :setup="setup"
+            @restart="startPairing"
+          />
         </CardContent>
       </template>
     </Card>

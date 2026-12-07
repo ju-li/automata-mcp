@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { RouteLocationRaw } from 'vue-router'
+import type { ButtonVariants } from '@/components/ui/button'
 import { assertNever } from '#shared/connection'
 
 /**
@@ -13,7 +15,20 @@ import { assertNever } from '#shared/connection'
  * What the deletion actually releases per kind is `deleteInstance()`'s business,
  * not this dialog's. All the wording has to get right is what the owner loses.
  */
-const props = defineProps<{ id: string, label?: string, kind: InstanceKind }>()
+const props = withDefaults(defineProps<{
+  id: string
+  label?: string
+  kind: InstanceKind
+  /**
+   * Where to go once it is gone. The connection list by default; "Delete and
+   * try again" (ConnectTrouble.vue) sends the create form for the same kind.
+   */
+  next?: RouteLocationRaw
+  /** The button that opens the dialog. Defaults to "Remove connection/account". */
+  triggerLabel?: string
+  triggerVariant?: ButtonVariants['variant']
+  triggerSize?: ButtonVariants['size']
+}>(), { next: '/instances', triggerLabel: undefined, triggerVariant: 'destructive', triggerSize: 'default' })
 
 /** What the owner calls the thing: a messaging account, or a connection to a database. */
 const noun = computed<'connection' | 'account'>(() => {
@@ -40,7 +55,7 @@ async function destroy() {
     async () => {
       await $fetch(`/api/instances/${props.id}`, { method: 'DELETE' })
       track('connection_deleted', { connection_id: props.id, kind: props.kind })
-      await navigateTo('/instances')
+      await navigateTo(props.next)
     },
     {
       success: noun.value === 'connection' ? 'Connection removed' : 'Account removed',
@@ -59,8 +74,8 @@ async function destroy() {
 <template>
   <AlertDialog>
     <AlertDialogTrigger as-child>
-      <Button variant="destructive" :disabled="busy">
-        {{ noun === 'connection' ? 'Remove connection' : 'Remove account' }}
+      <Button :variant="triggerVariant" :size="triggerSize" :disabled="busy">
+        {{ triggerLabel ?? (noun === 'connection' ? 'Remove connection' : 'Remove account') }}
       </Button>
     </AlertDialogTrigger>
     <AlertDialogContent>
