@@ -211,6 +211,39 @@
       }
     },
     {
+      "name": "forward-message",
+      "title": "Forward WhatsApp message",
+      "description": "[WhatsApp] Forward one stored message — text, image, video, voice note, audio, document or sticker — from its chat to another chat, media and caption included. Pass the messageId exactly as read-messages or search-messages returned it, and full JIDs for both sourceJid and targetJid, exactly as those tools return them. Both chats must be in this token's allowed list: the source is checked like a read, the target like a send. The message is re-sent from the connected account — WhatsApp has no server-side forward, so it arrives as a new message from that account, content unchanged: a caption is forwarded verbatim and the token's send disclaimer is not appended to it. The account must be in the open state — check with get-connection-status first. A @-mention inside the forwarded text travels as plain text, not as a live mention, and a sticker arrives as an image. View-once media is not forwardable; old media may have expired on WhatsApp's servers and can be re-fetched only while the phone is online. Cannot be undone once delivered.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourceJid": {
+            "type": "string",
+            "description": "The chat the message lives in, exactly as list-chats or read-messages return it (e.g. 79972425314508@lid or 5511999999999@s.whatsapp.net)"
+          },
+          "messageId": {
+            "type": "string",
+            "description": "The message's id, exactly as read-messages or search-messages returned it"
+          },
+          "targetJid": {
+            "type": "string",
+            "description": "The chat to send it to: a chat's full jid exactly as list-chats or read-messages return it (e.g. 120363414123201385@g.us), or, for someone with no existing chat, a phone number in international format — country code included, digits only. A @lid is a privacy alias: never send to its digits alone"
+          }
+        },
+        "required": [
+          "sourceJid",
+          "messageId",
+          "targetJid"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "get-connection-status",
       "title": "Check WhatsApp connection",
       "description": "[WhatsApp] Report whether the connected WhatsApp account is currently online, along with the profile it is signed in as and how many messages, chats and contacts have been recorded. Call this before sending anything: only an account in the `open` state can send or receive.",

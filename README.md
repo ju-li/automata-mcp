@@ -189,6 +189,7 @@ Automata has 26 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `search-messages` | Messages containing every word of a query |
 | | `send-text-message` | Send a text message (**write**) |
 | | `send-whatsapp-media` | Send one or several images or PDF documents, with an optional caption (**write**) |
+| | `forward-message` | Relay a stored message to another chat, its media included (**write**) |
 | | `download-whatsapp-media` | The photo, video, voice note or file a message carries (opt-in) |
 | Telegram | `get-telegram-status` | Whether the account is linked and online, and sync progress |
 | | `list-telegram-chats` | Synced chats in scope: private chats, groups, supergroups, channels |
