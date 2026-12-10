@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CreditCardIcon, SparklesIcon } from '@lucide/vue'
+import { toast } from 'vue-sonner'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
 
 /**
@@ -15,6 +16,9 @@ import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRA
  * changed yet — the organization becomes Pro when Stripe confirms it, not when
  * the browser returns. So this asks the server to re-read Stripe once, then
  * polls briefly for the webhook, rather than claiming success it cannot see.
+ * During first-run setup (picked Pro at signup) it then carries on to
+ * `/welcome`, so the first thing after starting a trial is connecting an
+ * account; a cancelled Checkout goes there directly (`auth.global.ts`).
  */
 interface BillingResponse {
   plan: 'free' | 'pro'
@@ -45,7 +49,7 @@ interface BillingResponse {
 const perChat = TELEGRAM_HISTORY_MESSAGES_PER_CHAT.toLocaleString('en-US')
 
 const route = useRoute()
-const { refresh: refreshSession } = useSession()
+const { onboarding, refresh: refreshSession } = useSession()
 const { data, refresh, status: fetchStatus, error: fetchError } = await useFetch<BillingResponse>('/api/billing')
 // Said in the page itself ("Could not load billing").
 handlesErrorItself(fetchError)
@@ -68,8 +72,16 @@ async function portal() {
 }
 
 onMounted(async () => {
-  if (route.query.checkout !== 'success') return
+  const checkout = route.query.checkout
+  if (checkout === 'cancelled') {
+    // Backed out of Checkout outside first-run setup (setup's own return is
+    // redirected before this page renders): nothing to confirm.
+    await navigateTo({ query: {} }, { replace: true })
+    return
+  }
+  if (checkout !== 'success') return
   confirming.value = true
+  let next: string | undefined
   try {
     await $fetch('/api/billing/sync', { method: 'POST' }).catch(() => {})
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -78,10 +90,22 @@ onMounted(async () => {
       await new Promise(resolve => setTimeout(resolve, 2000))
     }
     await refreshSession()
+    // Started the trial during first-run setup: carry on with it rather than
+    // leaving them here. Read after the refresh, so setup finished in another
+    // tab meanwhile keeps them on Billing.
+    if (onboarding.value) {
+      next = '/welcome'
+      if (data.value?.plan === 'pro') {
+        toast.success(data.value.status === 'trialing' ? 'Your trial has started.' : 'You are on Pro.')
+      }
+      else {
+        toast.info('Stripe has not confirmed your subscription yet. Billing will show it once it does.')
+      }
+    }
   }
   finally {
     confirming.value = false
-    await navigateTo({ query: {} }, { replace: true })
+    await navigateTo(next ?? { query: {} }, { replace: true })
   }
 })
 
