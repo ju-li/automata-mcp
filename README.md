@@ -219,7 +219,8 @@ chats, folders and tables you grant each connector token.
 
 **Is Automata free?**
 Yes. The code is MIT-licensed and free to self-host. The hosted version has a
-free plan with one connection, one connector token and one user; Pro has
+free plan with five connections, five connector tokens, one user and 10,000
+tool calls a week; Pro has
 unlimited connections and tokens and starts with a 7-day trial.
 
 **Does it use the official WhatsApp Business API?**
@@ -295,7 +296,8 @@ allow.
 ## Hosted plans
 
 [Sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). Free
-covers one connection, one connector token and one user, with telemetry always
+covers five connections, five connector tokens, one user and 10,000 tool calls
+a week, with telemetry always
 on, only recent WhatsApp history imported and Telegram history back 90 days. Pro is $19/month after a 7-day
 trial, with unlimited connections and tokens and five users included ($10/user
 after).

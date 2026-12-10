@@ -3,19 +3,28 @@ import type { Db } from './db.ts'
 /**
  * The plans, and the one place their rules live.
  *
- *   free   1 connection, 1 connector token, 1 user; WhatsApp cannot opt in
- *          to a full history import at pairing (disk)
+ *   free   two versions, fixed per organization at signup (`free_tier`):
+ *            v2 (organizations created since Dec 2026): 5 connections,
+ *               5 connector tokens, 1 user, 10,000 tool calls a week
+ *            v1 (every organization before it, kept for good): 1 connection,
+ *               1 connector token, 1 user, no weekly limit
+ *          Both: WhatsApp cannot opt in to a full history import at pairing
+ *          (disk), Telegram history capped, Telemetry required
  *   pro    7-day trial (card upfront), then a flat monthly price with five
  *          users included and a per-seat price beyond; everything unlimited
  *
  * The web app enforces limits but knows no plan: it reads three numbers per
- * organization (`max_connections`, `max_tokens`, `max_members`, NULL =
- * unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
+ * organization (`max_connections`, `max_tokens`, `max_members`,
+ * `max_tool_calls_per_week`, NULL = unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
  * connections may not import full history; false = they may) and
  * `tool_calls_required` (Free records every MCP tool call and its reason, with
  * no way to turn that off). Plus the defaults a new organization is born with.
  * This file is what writes all of them, from the Stripe status `syncOrg`
- * (billing.ts) stores.
+ * (billing.ts) stores and the organization's `free_tier`.
+ *
+ * `free_tier` is written once, at signup, from the defaults row below, and
+ * never by a plan change: an organization that leaves Pro returns to the Free
+ * it was born on. Grandfathering is that column, nothing else.
  */
 
 export type PlanName = 'free' | 'pro'
@@ -29,7 +38,19 @@ export type PlanName = 'free' | 'pro'
  * any linked device. Applies to connections on our Evolution server only;
  * history already imported is never deleted by it, in either direction.
  */
-export const FREE_LIMITS = { connections: 1, tokens: 1, members: 1, recentHistoryOnly: true } as const
+export const FREE_TIERS = {
+  1: { connections: 1, tokens: 1, members: 1, toolCallsPerWeek: null, recentHistoryOnly: true },
+  2: { connections: 5, tokens: 5, members: 1, toolCallsPerWeek: 10_000, recentHistoryOnly: true },
+} as const
+
+export type FreeTier = keyof typeof FREE_TIERS
+
+/**
+ * The Free version new organizations are born on. Moving this forward changes
+ * nothing for existing organizations; changing a version's numbers above
+ * changes them for every organization on it, at the next boot.
+ */
+export const CURRENT_FREE_TIER: FreeTier = 2
 
 /** Members included in Pro's base price; each one beyond is a billed seat. */
 export const INCLUDED_SEATS = 5
@@ -64,11 +85,14 @@ export function billableSeats(members: number): number {
  * changing Free's numbers here is a deploy.
  */
 export async function writeEntitlementDefaults(db: Db): Promise<void> {
+  const free = FREE_TIERS[CURRENT_FREE_TIER]
   await db`
     INSERT INTO app.entitlement_defaults
-      (id, max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only)
+      (id, max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only,
+       free_tier, max_tool_calls_per_week)
     VALUES
-      ('new_organization', ${FREE_LIMITS.connections}, ${FREE_LIMITS.tokens}, ${FREE_LIMITS.members}, 'Free', true, ${FREE_LIMITS.recentHistoryOnly})
+      ('new_organization', ${free.connections}, ${free.tokens}, ${free.members}, 'Free', true, ${free.recentHistoryOnly},
+       ${CURRENT_FREE_TIER}, ${free.toolCallsPerWeek})
     ON CONFLICT (id) DO UPDATE SET
       max_connections     = EXCLUDED.max_connections,
       max_tokens          = EXCLUDED.max_tokens,
@@ -76,6 +100,8 @@ export async function writeEntitlementDefaults(db: Db): Promise<void> {
       plan_label          = EXCLUDED.plan_label,
       tool_calls_required = EXCLUDED.tool_calls_required,
       recent_history_only = EXCLUDED.recent_history_only,
+      free_tier           = EXCLUDED.free_tier,
+      max_tool_calls_per_week = EXCLUDED.max_tool_calls_per_week,
       updated             = now()
   `
 }
@@ -87,8 +113,8 @@ export interface PlanChange {
 }
 
 /**
- * Turn each organization's stored Stripe status into entitlements: Free's
- * limits, required tool-call recording and recent-only WhatsApp history, or
+ * Turn each organization's stored Stripe status into entitlements: the limits
+ * of the Free version it was born on (`free_tier`), required tool-call recording and recent-only WhatsApp history, or
  * none of them for Pro. Leaving
  * Free hands recording back to the organization's own switch
  * (`record_tool_calls`, off unless an admin turned it on). One statement, so
@@ -99,9 +125,11 @@ export interface PlanChange {
  */
 export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<PlanChange[]> {
   const pro = [...PRO_STATUSES]
+  const v1 = FREE_TIERS[1]
+  const v2 = FREE_TIERS[2]
   const rows = await db<PlanChange[]>`
     WITH next AS (
-      SELECT id, plan_label AS previous,
+      SELECT id, plan_label AS previous, free_tier,
              COALESCE(subscription_status = ANY(${pro}), false) AS is_pro,
              CASE
                WHEN subscription_status = 'trialing' THEN 'Pro (trial)'
@@ -112,11 +140,22 @@ export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<Pla
       WHERE ${orgId ?? null}::text IS NULL OR id = ${orgId ?? null}
     )
     UPDATE app.organizations o SET
-      max_connections     = CASE WHEN next.is_pro THEN NULL ELSE ${FREE_LIMITS.connections}::int END,
-      max_tokens          = CASE WHEN next.is_pro THEN NULL ELSE ${FREE_LIMITS.tokens}::int END,
-      max_members         = CASE WHEN next.is_pro THEN NULL ELSE ${FREE_LIMITS.members}::int END,
+      max_connections     = CASE WHEN next.is_pro THEN NULL
+                                 WHEN next.free_tier = 2 THEN ${v2.connections}::int
+                                 ELSE ${v1.connections}::int END,
+      max_tokens          = CASE WHEN next.is_pro THEN NULL
+                                 WHEN next.free_tier = 2 THEN ${v2.tokens}::int
+                                 ELSE ${v1.tokens}::int END,
+      max_members         = CASE WHEN next.is_pro THEN NULL
+                                 WHEN next.free_tier = 2 THEN ${v2.members}::int
+                                 ELSE ${v1.members}::int END,
+      max_tool_calls_per_week = CASE WHEN next.is_pro THEN NULL
+                                 WHEN next.free_tier = 2 THEN ${v2.toolCallsPerWeek}::int
+                                 ELSE ${v1.toolCallsPerWeek}::int END,
       tool_calls_required = NOT next.is_pro,
-      recent_history_only = CASE WHEN next.is_pro THEN false ELSE ${FREE_LIMITS.recentHistoryOnly}::boolean END,
+      recent_history_only = CASE WHEN next.is_pro THEN false
+                                 WHEN next.free_tier = 2 THEN ${v2.recentHistoryOnly}::boolean
+                                 ELSE ${v1.recentHistoryOnly}::boolean END,
       plan_label          = next.label
     FROM next
     WHERE o.id = next.id
