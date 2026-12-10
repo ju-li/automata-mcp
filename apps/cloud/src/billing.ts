@@ -194,8 +194,11 @@ export class Billing {
           ...(trial ? { trial_period_days: TRIAL_DAYS } : {}),
         },
         metadata: { org_id: orgId },
+        // Both return to Billing, marked, so the web app can tell a return
+        // from Checkout from an ordinary visit: during first-run setup either
+        // one carries on to onboarding rather than leaving the user there.
         success_url: `${this.#appUrl}/billing?checkout=success`,
-        cancel_url: `${this.#appUrl}/billing`,
+        cancel_url: `${this.#appUrl}/billing?checkout=cancelled`,
       })
       if (!session.url) throw new Error('Checkout session has no url')
       return session.url
