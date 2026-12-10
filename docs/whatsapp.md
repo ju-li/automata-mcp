@@ -1031,7 +1031,7 @@ app cannot read. Evolution not answering at all is `unknown`, as before.
 
 ## Pairing with a phone-number code
 
-Under the QR, **Link with phone number instead** pairs by code: the owner types
+Under the QR, **Having trouble connecting?** → **3. Link with phone number instead** pairs by code: the owner types
 the account's number with its country code, and the page shows an 8-character
 code to enter on the phone (WhatsApp → Linked devices → Link a device → Link
 with phone number instead). It helps when the phone refuses the QR scan
