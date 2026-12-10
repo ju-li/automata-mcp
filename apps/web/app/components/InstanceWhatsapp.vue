@@ -433,6 +433,22 @@ async function requestPairingCode() {
   }
 }
 
+/**
+ * Chosen from "Having trouble connecting?" (ConnectTrouble.vue): the number
+ * form opens under the QR, where the code will show, and the panel closes.
+ */
+async function openCodeForm() {
+  codeFormOpen.value = true
+  scanHelpOpen.value = false
+  await nextTick()
+  document.getElementById('pairing-number')?.focus()
+}
+
+function closeCodeForm() {
+  codeFormOpen.value = false
+  codeError.value = ''
+}
+
 /** Ends the code socket so Evolution stops asking WhatsApp for codes. Best effort. */
 function stopCodeRequests() {
   $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' }).catch(() => {})
@@ -700,15 +716,7 @@ const importHistory = () => backToPairing(
             Scan a QR code instead
           </Button>
           <template v-else>
-            <Button
-              v-if="!codeFormOpen"
-              variant="link"
-              size="sm"
-              @click="codeFormOpen = true"
-            >
-              Link with phone number instead
-            </Button>
-            <form v-else class="w-full space-y-2" @submit.prevent="requestPairingCode">
+            <form v-if="codeFormOpen" class="w-full space-y-2" @submit.prevent="requestPairingCode">
               <Label for="pairing-number">Phone number of the WhatsApp account</Label>
               <div class="flex gap-2">
                 <Input
@@ -725,6 +733,9 @@ const importHistory = () => backToPairing(
                 <Button type="submit" :disabled="codeBusy || !pairingNumber.trim()">
                   <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
                   Get code
+                </Button>
+                <Button type="button" variant="ghost" :disabled="codeBusy" @click="closeCodeForm">
+                  Cancel
                 </Button>
               </div>
               <p v-if="codeError" class="text-sm text-destructive">
@@ -743,7 +754,9 @@ const importHistory = () => backToPairing(
           :label="data?.instance.label"
           kind="whatsapp"
           :setup="setup"
+          :phone-code="pairMethod === 'qr' && !codeFormOpen"
           @restart="restartInSetup"
+          @phone-code="openCodeForm"
         />
 
         <p v-if="removalMinutes !== undefined && removalMinutes > 0" class="max-w-sm text-center text-xs text-muted-foreground">
