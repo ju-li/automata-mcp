@@ -2074,6 +2074,104 @@ export async function getInstanceQr(instance: AppInstance): Promise<{ state: Con
   return { state: 'connecting' }
 }
 
+/** How long `startPairingCode` waits for a logout to leave the socket `close`. */
+const PAIRING_CODE_LOGOUT_WAIT_MS = 15_000
+
+/**
+ * Switch pairing from a QR scan to a phone-number pairing code (WhatsApp:
+ * Linked devices → Link a device → Link with phone number instead). For phones
+ * that refuse the QR, and for linking without a second screen.
+ *
+ * **Evolution takes the number only when it builds a socket.** `GET
+ * /instance/connect?number=` in `close` builds one in pairing-code mode, and
+ * from then on Evolution asks WhatsApp for a code at every QR rotation (the
+ * code changes with it) and hands it out with the QR object, so the ordinary
+ * poll (`getInstanceQr`) carries it from here. In `connecting` the same call
+ * returns the cached QR and ignores the number — so a socket already pairing by
+ * QR is logged out first. That logout is safe only on a socket that is not
+ * linked: a session that dropped (`sessionLost`) and is retrying sits in
+ * `connecting` too, and signing it out would cost the owner a re-link. Refused
+ * instead.
+ *
+ * Same `connect` discipline as everything else (`claimConnect`, #122): the
+ * logout releases the hold, so the claim right after it normally wins; when it
+ * does not, something else just connected and the caller is told to retry.
+ *
+ * A `connect` without the number later (the poll, after the QR limit or a code
+ * that ran out) builds a QR socket again; the page offers a new code then.
+ */
+export async function startPairingCode(
+  instance: AppInstance,
+  digits: string,
+): Promise<{ state: ConnectionState, qr?: InstanceQr }> {
+  const evolution = evolutionClientForInstance(instance)
+
+  const health = await getInstanceHealth(instance)
+  if (health.state === 'open') {
+    throw createError({ statusCode: 409, statusMessage: 'This WhatsApp account is already linked.' })
+  }
+  if (health.state === 'unknown') {
+    throw createError({
+      statusCode: 503,
+      statusMessage: 'Evolution did not say what state this account is in. Try again in a moment.',
+    })
+  }
+  if (health.sessionLost) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'This account is still linked and reconnecting, so it needs no new code. Reconnect it instead.',
+    })
+  }
+
+  if (health.state === 'connecting') {
+    await logoutInstance(instance)
+    const deadline = Date.now() + PAIRING_CODE_LOGOUT_WAIT_MS
+    let state: ConnectionState = await liveConnectionState(evolution, instance)
+    while (state !== 'close' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      state = await liveConnectionState(evolution, instance)
+    }
+    if (state !== 'close') {
+      console.warn(`[instances] pairing code for ${instance.id} (${instance.name}): still ${state} ${PAIRING_CODE_LOGOUT_WAIT_MS / 1000}s after logout`)
+      throw createError({
+        statusCode: 503,
+        statusMessage: 'WhatsApp is still releasing the previous code. Try again in a few seconds.',
+      })
+    }
+  }
+
+  if (!(await claimConnect(instance))) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'This account was asked to connect a moment ago. Wait a few seconds and try again.',
+    })
+  }
+  forgetInstanceStatus(instance.id)
+  await applyHistoryLimitBeforePairing(instance)
+
+  const response = await evolution<Record<string, any>>(
+    `/instance/connect/${encodeURIComponent(instance.name)}`,
+    { query: { number: digits } },
+  )
+
+  if (response?.error) {
+    // Handled, so Nitro would log nothing; the message is Evolution's own.
+    // The number is not logged: it is the account owner's.
+    console.error(`[instances] pairing-code connect of ${instance.id} (${instance.name}) failed: ${response.message}`)
+    throw createError({ statusCode: 502, statusMessage: 'Evolution could not start pairing by code' })
+  }
+
+  // Evolution answers after ~2 s, usually before the code exists: the code is
+  // requested once the first QR arrives. The pairing poll picks it up.
+  if (response?.pairingCode) {
+    return {
+      state: 'connecting',
+      qr: { base64: response.base64, code: response.code, pairingCode: response.pairingCode, count: response.count },
+    }
+  }
+  return { state: 'connecting' }
+}
+
 /**
  * End the WhatsApp session, keeping the instance and its token.
  *

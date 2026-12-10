@@ -1029,6 +1029,34 @@ A server without the report (stock 2.3.7, the fork before 3.3.0, a rollback)
 always keeps the app's own signals, whatever the setting. So does a report the
 app cannot read. Evolution not answering at all is `unknown`, as before.
 
+## Pairing with a phone-number code
+
+Under the QR, **Link with phone number instead** pairs by code: the owner types
+the account's number with its country code, and the page shows an 8-character
+code to enter on the phone (WhatsApp → Linked devices → Link a device → Link
+with phone number instead). It helps when the phone refuses the QR scan
+("Check your connection and try again"), and when there is no second screen to
+scan from.
+
+How it works, and what to know about it:
+
+- **The number reaches Evolution only when it builds the pairing socket**
+  (`GET /instance/connect/<name>?number=<digits>` in `close`). If a QR is already
+  on screen, the app signs that socket out first, then connects with the number.
+  A connection that is linked but dropped is refused (Reconnect it instead), so
+  the switch never signs out a working account.
+- **The code changes at every QR rotation** (about once a minute): Evolution asks
+  WhatsApp for a new one each time, and the page shows the current one.
+- **Each code prompts the phone that owns the number.** So requests are capped
+  per connection (3 per 10 minutes) and per organization (10 per hour), and when
+  the page stops waiting (5 minutes) it signs the socket out so Evolution stops
+  asking for codes. Evolution's own QR limit ends it otherwise.
+- The number is passed through as digits. Formatting is dropped, but no country
+  code is guessed: a number typed without one is refused. The app does not store
+  it. Evolution logs it at `INFO` (`Phone number: …`) when it builds the socket.
+- Works on stock Evolution 2.3.7 and on the fork. Both read `number` from the
+  connect query.
+
 ## Connections never paired are removed after an hour
 
 A WhatsApp connection that nobody pairs within **one hour** of creating it is
