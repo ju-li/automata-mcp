@@ -25,8 +25,16 @@ interface BillingResponse {
   hasBillingAccount: boolean
   canStartTrial: boolean
   trialDays: number
-  usage: { connections: number, tokens: number, members: number, pendingInvites: number }
-  limits: { connections?: number, tokens?: number, members?: number } | null
+  usage: {
+    connections: number
+    tokens: number
+    members: number
+    pendingInvites: number
+    toolCallsThisWeek: number
+    /** Next Monday 00:00 UTC, when the weekly count starts again. */
+    weekResetsAt: string
+  }
+  limits: { connections?: number, tokens?: number, members?: number, toolCallsPerWeek?: number } | null
   overLimit: boolean
   /** The cloud service could not be reached; usage and limits are still shown. */
   billingUnavailable?: boolean
@@ -119,6 +127,20 @@ const meters = computed(() => {
     { label: 'Users', used: d.usage.members, limit: d.limits?.members },
   ]
 })
+
+// The weekly tool-call limit, where one applies: counted only then.
+const weekly = computed(() => {
+  const d = data.value
+  const limit = d?.limits?.toolCallsPerWeek
+  if (!d || limit == null) return undefined
+  const resets = new Date(d.usage.weekResetsAt).toLocaleString(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+  return {
+    used: d.usage.toolCallsThisWeek.toLocaleString(),
+    limit: limit.toLocaleString(),
+    reached: d.usage.toolCallsThisWeek >= limit,
+    resets,
+  }
+})
 </script>
 
 <template>
@@ -153,9 +175,10 @@ const meters = computed(() => {
       <NoticeCard v-if="data.overLimit" title="This organization is over the Free plan's limits">
         <template #description>
           <p class="mt-1 text-sm text-muted-foreground">
-            Nothing has been deleted. Only one connector token — the oldest on
-            your oldest connection — keeps working, and nothing new can be added
-            until you upgrade or remove what is over the limit.
+            Nothing has been deleted. Only the oldest connector tokens on your
+            oldest connections, up to the plan's limits, keep working, and
+            nothing new can be added until you upgrade or remove what is over
+            the limit.
           </p>
         </template>
       </NoticeCard>
@@ -184,6 +207,23 @@ const meters = computed(() => {
               </dd>
             </div>
           </dl>
+
+          <div v-if="weekly" class="rounded-md border p-4">
+            <p class="text-xs text-muted-foreground">
+              Tool calls this week
+            </p>
+            <p class="mt-1 text-lg font-medium" :class="weekly.reached ? 'text-destructive' : ''">
+              {{ weekly.used }}<span class="text-sm text-muted-foreground"> / {{ weekly.limit }}</span>
+            </p>
+            <p class="mt-1 text-xs text-muted-foreground">
+              <template v-if="weekly.reached">
+                Limit reached: connectors answer tool calls with an error until the count starts again on {{ weekly.resets }}.
+              </template>
+              <template v-else>
+                Starts again on {{ weekly.resets }} (Monday 00:00 UTC).
+              </template>
+            </p>
+          </div>
 
           <p class="text-sm text-muted-foreground">
             <template v-if="isPro">
@@ -239,7 +279,7 @@ const meters = computed(() => {
               (Free: {{ TELEGRAM_RECENT_HISTORY_DAYS }}), with more loaded per chat on request
               (Free: up to {{ perChat }} messages per chat)
             </li>
-            <li>Unlimited requests*</li>
+            <li>Unlimited requests*<template v-if="weekly"> (Free: {{ weekly.limit }} tool calls a week)</template></li>
             <li>Telemetry optional, off by default</li>
           </ul>
           <p class="mt-3 text-xs text-muted-foreground">

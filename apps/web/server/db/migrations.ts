@@ -1044,4 +1044,40 @@ export const APP_MIGRATIONS: AppMigration[] = [
         WHERE type = 'org.created';
     `,
   },
+  {
+    name: '0034_free_tier_v2',
+    sql: /* sql */ `
+      -- Which version of the hosted Free plan an organization was born on.
+      -- The cloud service decides Free's numbers per version (apps/cloud
+      -- plans.ts); this app only stores the version and obeys the numbers.
+      -- Every organization that exists now is 1 (the original Free) and stays
+      -- 1 for good: leaving Pro returns it to its own version. New
+      -- organizations take theirs from app.entitlement_defaults at signup.
+      -- Meaningless on a self-hosted deployment, where nothing is limited.
+      ALTER TABLE app.organizations
+        ADD COLUMN free_tier smallint NOT NULL DEFAULT 1 CHECK (free_tier IN (1, 2)),
+        -- Tool calls per calendar week (Monday 00:00 UTC). NULL is unlimited:
+        -- every self-hosted organization, Pro, and Free version 1.
+        ADD COLUMN max_tool_calls_per_week integer CHECK (max_tool_calls_per_week >= 0);
+
+      ALTER TABLE app.entitlement_defaults
+        ADD COLUMN free_tier smallint CHECK (free_tier IN (1, 2)),
+        ADD COLUMN max_tool_calls_per_week integer CHECK (max_tool_calls_per_week >= 0);
+
+      -- The weekly counter (weekly-tool-calls.ts). One row per organization
+      -- per week, written only for organizations with a weekly limit. Taken
+      -- by one conditional upsert, so a request that would pass the limit
+      -- takes nothing. warned_at / exhausted_at claim the two notices, once
+      -- per week each. Pruned after eight weeks (mcp:prune-tool-calls).
+      CREATE TABLE app.mcp_weekly_usage (
+        org          text NOT NULL REFERENCES app.organizations (id) ON DELETE CASCADE,
+        week_start   date NOT NULL,
+        calls        integer NOT NULL CHECK (calls >= 0),
+        warned_at    timestamptz,
+        exhausted_at timestamptz,
+        PRIMARY KEY (org, week_start)
+      );
+      CREATE INDEX mcp_weekly_usage_week_idx ON app.mcp_weekly_usage (week_start);
+    `,
+  },
 ]
