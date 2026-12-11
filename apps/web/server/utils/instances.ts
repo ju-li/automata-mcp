@@ -1167,6 +1167,40 @@ export function recordedRetryableClose(row: {
 }
 
 /**
+ * How far apart `disconnectionAt` and `updatedAt` may be for `qrFromClosedSocket`
+ * to read them as one write. Tighter than `DISCONNECTION_RECORD_SKEW_MS` on
+ * purpose: the next socket's first QR is written about a second after the close
+ * record (1 s backoff, then the connect), and that fresh QR must not read as
+ * spent. One `instance.update` sets both within milliseconds.
+ */
+const QR_SPENT_RECORD_SKEW_MS = 500
+
+/**
+ * The QR or pairing code Evolution hands out belongs to a socket that has
+ * already closed: the row's newest write is a close record, so no QR has been
+ * issued since.
+ *
+ * **Why `connect` serves a dead code.** On a close it retries (the pairing
+ * socket timing out, 428/408), the fork moves the state to `connecting` and
+ * leaves `instance.qrcode` as it was, so `GET /instance/connect` keeps returning
+ * the closed socket's code until the next socket's first `qr` event — which,
+ * once the QR limit is reached, never comes (the fork stops the pairing
+ * instead). A code typed in that window fails on the phone with "Couldn't link
+ * device" (seen 2026-12-10). Each QR rotation writes the row (`connecting`), so
+ * a fresh QR always moves `updatedAt` past the record.
+ *
+ * Fork only: stock 2.3.7 writes no record for a retried close, so this never
+ * matches there and its poll keeps today's behaviour. Either time unreadable =
+ * not spent.
+ */
+export function qrFromClosedSocket(row: { disconnectionAt?: string, rowWrittenAt?: string }): boolean {
+  const recordedAt = row.disconnectionAt ? Date.parse(row.disconnectionAt) : Number.NaN
+  const writtenAt = row.rowWrittenAt ? Date.parse(row.rowWrittenAt) : Number.NaN
+  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return false
+  return Math.abs(writtenAt - recordedAt) <= QR_SPENT_RECORD_SKEW_MS
+}
+
+/**
  * The account was linked, and Evolution's live socket is down with the phone
  * still linked — answered by reconnecting, never by a QR scan.
  *
@@ -2024,7 +2058,9 @@ async function releaseConnectHold(instance: AppInstance): Promise<void> {
  * It is milliseconds wide against the second-wide window this closes; shutting
  * it would need Evolution to stop leaking the socket it replaces.
  */
-export async function getInstanceQr(instance: AppInstance): Promise<{ state: ConnectionState, qr?: InstanceQr }> {
+export async function getInstanceQr(
+  instance: AppInstance,
+): Promise<{ state: ConnectionState, qr?: InstanceQr, spent?: boolean }> {
   const evolution = evolutionClientForInstance(instance)
 
   const before = await liveConnectionState(evolution, instance)
@@ -2058,6 +2094,15 @@ export async function getInstanceQr(instance: AppInstance): Promise<{ state: Con
   }
 
   if (response?.base64 || response?.code || response?.pairingCode) {
+    // In `connecting` this is Evolution's cached QR, which may be the closed
+    // socket's (`qrFromClosedSocket`). Said explicitly, so the page drops the
+    // code it shows rather than keeping it until the next one arrives.
+    if (before === 'connecting' && canReadMessages(instance)) {
+      const [record, rowWrittenAt] = await Promise.all([sqlInstanceRecord(instance), sqlRowWrittenAt(instance)])
+      if (qrFromClosedSocket({ disconnectionAt: record?.disconnectionAt, rowWrittenAt })) {
+        return { state: 'connecting', spent: true }
+      }
+    }
     return {
       state: 'connecting',
       qr: {
