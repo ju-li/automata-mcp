@@ -57,6 +57,8 @@ interface StatusResponse {
 interface QrResponse {
   state: ConnectionState
   qr?: { base64?: string, code?: string, pairingCode?: string, count?: number }
+  /** The QR or code Evolution still holds belongs to a socket that closed — see `qrFromClosedSocket`. */
+  spent?: boolean
 }
 
 const id = computed(() => props.id)
@@ -218,8 +220,10 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     // does not flicker between polls. But `close` means the code on screen is
     // spent — just scanned, with Evolution restarting the link, or expired and
     // waiting out the server's connect hold — so it must not stay scannable.
+    // Nor may a code whose socket closed while Evolution still reads
+    // `connecting` (`spent`): typed on the phone, it fails "Couldn't link device".
     if (result.qr?.base64 || result.qr?.pairingCode) qr.value = result.qr
-    else if (result.state === 'close') qr.value = null
+    else if (result.state === 'close' || result.spent) qr.value = null
     if (result.qr?.pairingCode) codeSeen.value = true
   }
   catch {
