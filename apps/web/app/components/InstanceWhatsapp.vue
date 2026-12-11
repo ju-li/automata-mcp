@@ -439,7 +439,12 @@ const codeExpired = computed(() => pairMethod.value === 'code' && !codeRefusal.v
   pairingTimedOut.value || (codeSeen.value && !!qr.value?.base64 && !qr.value?.pairingCode)
 ))
 
-/** No code after a while: WhatsApp refused the number, or the phone has no WhatsApp account. */
+/**
+ * No code after a while: the number has no WhatsApp account, or WhatsApp refused
+ * to issue a code for it and the server is older than reforged 3.6.1, which
+ * sends the QR code with no pairing code and no reason (3.6.1+ names the
+ * refusal, `codeRefusal`).
+ */
 const codeSlow = computed(() => pairMethod.value === 'code' && !codeSeen.value && !codeExpired.value && !codeRefusal.value
   && codeRequestedAt.value > 0 && now.value.getTime() - codeRequestedAt.value > 45_000)
 
@@ -783,7 +788,7 @@ const importHistory = () => backToPairing(
               Asking WhatsApp for a code…
             </p>
             <p v-if="codeSlow" class="text-sm text-muted-foreground">
-              No code yet. Check that the number is the WhatsApp account's, with its country code, or scan the QR code instead.
+              No code yet. Check that the number is the WhatsApp account's, with its country code. If it is, WhatsApp may be refusing codes for it after too many requests: scan the QR code instead.
             </p>
           </template>
         </div>
