@@ -76,6 +76,9 @@ const webhookBody = z.object({
 
 const backfillBody = z.object({
   chatId: z.string().regex(/^-?\d{1,20}$/, 'a chat id as a string of digits'),
+  // Also start a broadcast channel's history that backfill skipped: the owner's
+  // opt-in, after a warning, one channel per request.
+  channel: z.boolean().default(false),
 })
 
 const resolveBody = z.object({ query: z.string().trim().min(1).max(256) })
@@ -184,7 +187,7 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       // Asks for more of one chat's older history. Stored and paced by backfill;
       // no Telegram request here, but nothing would fetch it without credentials.
       label: 'POST /sessions/:id/backfill', method: 'POST', pattern: /^\/sessions\/([^/]+)\/backfill$/, access: 'session', needsTelegram: true,
-      handle: async ({ id, body }) => ({ status: 202, body: await manager.extendBackfill(id, parse(backfillBody, body).chatId) }),
+      handle: async ({ id, body }) => ({ status: 202, body: await manager.extendBackfill(id, parse(backfillBody, body)) }),
     },
     {
       label: 'POST /sessions/:id/resolve', method: 'POST', pattern: /^\/sessions\/([^/]+)\/resolve$/, access: 'session', needsTelegram: true,

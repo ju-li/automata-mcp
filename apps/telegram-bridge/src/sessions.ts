@@ -71,6 +71,12 @@ export interface SessionState {
      * The app reads it to confirm a cap it asked for was applied.
      */
     backfillDays: number
+    /**
+     * Whether broadcast channels' older history is fetched without being asked
+     * (`TELEGRAM_BACKFILL_BROADCAST`). False = only channels the owner opted in
+     * to, one at a time (`extendBackfill` with `channel`).
+     */
+    channelHistory: boolean
   }
 }
 
@@ -344,7 +350,7 @@ export class SessionManager {
       mode === 'skip' ? undefined : this.sessionCounts(id, mode === 'fresh'),
     ])
     const rt = this.runtime(id)
-    return describe(rt, row, this.config.telegram !== undefined, counts, this.backfillFor(row).days)
+    return describe(rt, row, this.config.telegram !== undefined, counts, this.backfillFor(row).days, this.config.backfill.includeBroadcast)
   }
 
   /**
@@ -609,15 +615,20 @@ export class SessionManager {
    * session's backfill in its usual order and at its usual pace — no Telegram
    * request is made here, so it works while disconnected and resumes on connect.
    *
+   * With `channel`, also a broadcast channel whose history was skipped
+   * (`TELEGRAM_BACKFILL_BROADCAST` off): the owner opted in to this one channel,
+   * and it is fetched like any other chat from then on.
+   *
    * The day limit is untouched: a chat that reaches it stops there (`days`)
    * however much more it was given. Refusals carry a `code` the app branches on:
    * `chat_unknown`, `backfill_not_stopped` (still fetching, or stopped for a
    * reason more messages cannot lift — `stopped` says which).
    */
-  async extendBackfill(id: string, chatId: string): Promise<{ chatId: string, count: number, limit: number }> {
+  async extendBackfill(id: string, request: { chatId: string, channel: boolean }): Promise<{ chatId: string, count: number, limit: number }> {
+    const { chatId, channel } = request
     await this.row(id)
     const more = this.config.backfill.maxPerChat
-    const result = await new SyncStore(this.sql, id).extendBackfill(chatId, more)
+    const result = await new SyncStore(this.sql, id).extendBackfill(chatId, more, channel)
     if (!result) throw new HttpError(404, 'This chat is not synced for this account.', 'chat_unknown')
     if (!result.extended) {
       throw new HttpError(409, extendRefusal(result.stopped), 'backfill_not_stopped')
@@ -1435,7 +1446,7 @@ export class SessionManager {
         const row = await this.findRow(rt.id)
         if (!row?.webhook_url) return
 
-        const state = describe(rt, row, this.config.telegram !== undefined, undefined, this.backfillFor(row).days)
+        const state = describe(rt, row, this.config.telegram !== undefined, undefined, this.backfillFor(row).days, this.config.backfill.includeBroadcast)
         const signature = [state.state, state.sessionLost, state.revoked, state.pairing ?? ''].join('|')
         if (signature === rt.lastPublished) return
         rt.lastPublished = signature
@@ -1478,7 +1489,7 @@ function clearRetry(rt: Runtime): void {
   rt.retryAt = undefined
 }
 
-function describe(rt: Runtime, row: SessionRow, telegramConfigured: boolean, counts: ReadCounts | undefined, backfillDays: number): SessionState {
+function describe(rt: Runtime, row: SessionRow, telegramConfigured: boolean, counts: ReadCounts | undefined, backfillDays: number, channelHistory: boolean): SessionState {
   const base = {
     sessionLost: false,
     revoked: rt.revoked || row.revoked_at !== null,
@@ -1494,6 +1505,7 @@ function describe(rt: Runtime, row: SessionRow, telegramConfigured: boolean, cou
       dialogsSyncedAt: row.dialogs_synced_at?.toISOString(),
       pendingBackfill: counts?.value.pending,
       backfillDays,
+      channelHistory,
     },
     me: row.me_id
       ? {
@@ -1650,7 +1662,7 @@ function extendRefusal(stopped: BackfillStop | null): string {
     case null: return 'Older history for this chat is still being fetched.'
     case 'start': return 'All of this chat\'s history is already synced.'
     case 'days': return 'This chat\'s history already reaches back as far as this account syncs.'
-    case 'skipped': return 'Older history is not fetched for broadcast channels.'
+    case 'skipped': return 'Older posts are not fetched for broadcast channels unless you import this channel\'s history.'
     case 'inaccessible': return 'Telegram does not allow this account to read this chat\'s older history.'
     case 'count': return 'Older history for this chat is already being fetched.'
   }
