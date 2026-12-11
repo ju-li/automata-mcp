@@ -180,6 +180,8 @@ function confirmWarning() {
  * anything arrived meanwhile.
  */
 const loadingMore = ref(new Set<string>())
+/** The chat under the pointer, so its row and its history row highlight together. */
+const hovered = ref<string>()
 const { run } = useApiAction()
 
 async function loadMore(chat: ScopedChat) {
@@ -337,103 +339,122 @@ function formatLastActivity(chat: ScopedChat): string {
             <!-- v-for and v-else cannot share an element: v-if wins the priority
                  contest and the v-else loses its adjacent branch. -->
             <template v-else>
-              <TableRow v-for="chat in table.rows.value" :key="chat.jid">
-                <TableCell class="max-w-[18rem]">
-                  <div class="flex items-center gap-3">
-                    <img
-                      v-if="chat.profilePicUrl"
-                      :src="chat.profilePicUrl"
-                      alt=""
-                      class="size-8 shrink-0 rounded-full object-cover"
-                    >
-                    <span v-else class="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-                      <UsersIcon v-if="chat.isGroup" class="size-3.5 text-muted-foreground" />
-                      <UserIcon v-else class="size-3.5 text-muted-foreground" />
-                    </span>
-                    <div class="min-w-0">
-                      <span class="flex items-center gap-1.5">
-                        <span class="truncate" :title="chat.name">{{ chat.name }}</span>
-                        <button
-                          v-if="kind === 'whatsapp' && chat.isGroup"
-                          type="button"
-                          class="shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-50"
-                          title="Refresh name — renamed in WhatsApp? Ask for the current name"
-                          aria-label="Refresh group name"
-                          :disabled="refreshing.has(chat.jid)"
-                          @click="refreshName(chat)"
-                        >
-                          <RefreshCwIcon class="size-3" :class="{ 'animate-spin': refreshing.has(chat.jid) }" />
-                        </button>
-                      </span>
-                      <span v-if="historyLine(chat)" class="block text-xs text-muted-foreground">
-                        {{ historyLine(chat) }}
-                        <template v-if="chat.historyStopped === 'count'">
-                          <button
-                            v-if="moreHistory === 'load'"
-                            type="button"
-                            class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
-                            :disabled="loadingMore.has(chat.jid)"
-                            @click="askToLoad(chat)"
-                          >
-                            Load {{ perChat }} more
-                          </button>
-                          <UpgradeLink v-else-if="moreHistory === 'upgrade'">
-                            to load more.
-                          </UpgradeLink>
-                        </template>
-                        <template v-else-if="chat.historyStopped === 'skipped'">
-                          <button
-                            v-if="moreHistory === 'load'"
-                            type="button"
-                            class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
-                            :disabled="loadingMore.has(chat.jid)"
-                            @click="askToLoad(chat)"
-                          >
-                            Import history
-                          </button>
-                          <UpgradeLink v-else-if="moreHistory === 'upgrade'">
-                            to import this channel's history.
-                          </UpgradeLink>
-                        </template>
-                      </span>
-                    </div>
-                  </div>
-                </TableCell>
-
+              <template v-for="chat in table.rows.value" :key="chat.jid">
                 <!--
-                  Digits only, deliberately. Formatting a number for reading needs
-                  country-specific rules, and this app never applies those locally.
+                  A chat whose history stopped short gets a second, full-width row
+                  for that line: inside the name cell it overflowed into the next
+                  columns. The pair hovers as one and shares one bottom border.
                 -->
-                <TableCell class="tabular-nums">
-                  <template v-if="kind === 'telegram'">
-                    {{ chat.username ? `@${chat.username}` : '—' }}
-                  </template>
-                  <template v-else>
-                    <span
-                      v-if="!chat.number && chat.phoneNumber"
-                      :title="(chat.jids?.length ?? 0) > 1
-                        ? 'WhatsApp stored this person\'s messages under two ids, their privacy alias (LID) and their phone number. Both are shown here as one conversation.'
-                        : 'This chat is addressed by a WhatsApp privacy alias (LID). WhatsApp revealed this number on a message in it.'"
-                    >
-                      +{{ chat.phoneNumber }}
-                      <span class="text-xs text-muted-foreground">{{ (chat.jids?.length ?? 0) > 1 ? '2 ids' : 'via LID' }}</span>
-                    </span>
-                    <template v-else>
-                      {{ secondaryId(chat) ? `+${secondaryId(chat)}` : '—' }}
+                <TableRow
+                  :class="[historyLine(chat) && 'border-b-0', hovered === chat.jid && 'bg-muted/50']"
+                  @mouseenter="hovered = chat.jid"
+                  @mouseleave="hovered = undefined"
+                >
+                  <TableCell class="max-w-[18rem]">
+                    <div class="flex items-center gap-3">
+                      <img
+                        v-if="chat.profilePicUrl"
+                        :src="chat.profilePicUrl"
+                        alt=""
+                        class="size-8 shrink-0 rounded-full object-cover"
+                      >
+                      <span v-else class="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
+                        <UsersIcon v-if="chat.isGroup" class="size-3.5 text-muted-foreground" />
+                        <UserIcon v-else class="size-3.5 text-muted-foreground" />
+                      </span>
+                      <div class="min-w-0">
+                        <span class="flex items-center gap-1.5">
+                          <span class="truncate" :title="chat.name">{{ chat.name }}</span>
+                          <button
+                            v-if="kind === 'whatsapp' && chat.isGroup"
+                            type="button"
+                            class="shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-50"
+                            title="Refresh name — renamed in WhatsApp? Ask for the current name"
+                            aria-label="Refresh group name"
+                            :disabled="refreshing.has(chat.jid)"
+                            @click="refreshName(chat)"
+                          >
+                            <RefreshCwIcon class="size-3" :class="{ 'animate-spin': refreshing.has(chat.jid) }" />
+                          </button>
+                        </span>
+                      </div>
+                    </div>
+                  </TableCell>
+
+                  <!--
+                    Digits only, deliberately. Formatting a number for reading needs
+                    country-specific rules, and this app never applies those locally.
+                  -->
+                  <TableCell class="tabular-nums">
+                    <template v-if="kind === 'telegram'">
+                      {{ chat.username ? `@${chat.username}` : '—' }}
                     </template>
-                  </template>
-                </TableCell>
+                    <template v-else>
+                      <span
+                        v-if="!chat.number && chat.phoneNumber"
+                        :title="(chat.jids?.length ?? 0) > 1
+                          ? 'WhatsApp stored this person\'s messages under two ids, their privacy alias (LID) and their phone number. Both are shown here as one conversation.'
+                          : 'This chat is addressed by a WhatsApp privacy alias (LID). WhatsApp revealed this number on a message in it.'"
+                      >
+                        +{{ chat.phoneNumber }}
+                        <span class="text-xs text-muted-foreground">{{ (chat.jids?.length ?? 0) > 1 ? '2 ids' : 'via LID' }}</span>
+                      </span>
+                      <template v-else>
+                        {{ secondaryId(chat) ? `+${secondaryId(chat)}` : '—' }}
+                      </template>
+                    </template>
+                  </TableCell>
 
-                <TableCell>
-                  <Badge :variant="chat.isGroup ? 'outline' : 'secondary'" class="text-[10px]">
-                    {{ isChannel(chat) ? 'channel' : chat.isGroup ? 'group' : 'contact' }}
-                  </Badge>
-                </TableCell>
+                  <TableCell>
+                    <Badge :variant="chat.isGroup ? 'outline' : 'secondary'" class="text-[10px]">
+                      {{ isChannel(chat) ? 'channel' : chat.isGroup ? 'group' : 'contact' }}
+                    </Badge>
+                  </TableCell>
 
-                <TableCell class="tabular-nums" :title="lastActivity(chat) ?? ''">
-                  {{ formatLastActivity(chat) }}
-                </TableCell>
-              </TableRow>
+                  <TableCell class="tabular-nums" :title="lastActivity(chat) ?? ''">
+                    {{ formatLastActivity(chat) }}
+                  </TableCell>
+                </TableRow>
+                <TableRow
+                  v-if="historyLine(chat)"
+                  :class="hovered === chat.jid && 'bg-muted/50'"
+                  @mouseenter="hovered = chat.jid"
+                  @mouseleave="hovered = undefined"
+                >
+                  <!-- pl lines the text up under the name, past the avatar. -->
+                  <TableCell colspan="4" class="pt-0 pl-[3.25rem] text-xs whitespace-normal text-muted-foreground">
+                    {{ historyLine(chat) }}
+                    <template v-if="chat.historyStopped === 'count'">
+                      <button
+                        v-if="moreHistory === 'load'"
+                        type="button"
+                        class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                        :disabled="loadingMore.has(chat.jid)"
+                        @click="askToLoad(chat)"
+                      >
+                        Load {{ perChat }} more
+                      </button>
+                      <UpgradeLink v-else-if="moreHistory === 'upgrade'">
+                        to load more.
+                      </UpgradeLink>
+                    </template>
+                    <template v-else-if="chat.historyStopped === 'skipped'">
+                      <button
+                        v-if="moreHistory === 'load'"
+                        type="button"
+                        class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                        :disabled="loadingMore.has(chat.jid)"
+                        @click="askToLoad(chat)"
+                      >
+                        Import history
+                      </button>
+                      <UpgradeLink v-else-if="moreHistory === 'upgrade'">
+                        to import this channel's history.
+                      </UpgradeLink>
+                    </template>
+                  </TableCell>
+                </TableRow>
+              </template>
             </template>
           </TableBody>
         </Table>
