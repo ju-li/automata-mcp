@@ -1,6 +1,10 @@
 import { assertNever } from '#shared/connection'
 import { randomBytes } from 'node:crypto'
 import { rememberBounded } from './lookup-cache'
+import { pairingRefusalOf } from './pairing-number'
+import type { PairingRefusal } from './pairing-number'
+import { LOGOUT_CODES, logoutReasonOf } from './whatsapp-logout'
+import type { LogoutReason } from './whatsapp-logout'
 import { durationWords } from '../emails/layout'
 import type { AppInstance } from './app-db'
 import type { EvolutionInstanceRecord, LastInbound } from './evolution-db'
@@ -58,6 +62,13 @@ export type InstanceStatus = {
   ownerJid?: string
   disconnectedAt?: string
   /**
+   * Why WhatsApp ended the linked session, when the account is closed after a
+   * close Evolution does not retry (401/402/403/406) that this app did not ask
+   * for. From Evolution's stored close (`logoutReasonOf`); absent when there is
+   * none, or it cannot be read.
+   */
+  logoutReason?: LogoutReason
+  /**
    * WhatsApp's timestamp of the newest live inbound message (#240) — the sign
    * that messages are still arriving, which the counts are not (cached, raw
    * rows, moved by a redelivered backlog). See `readLastInbound`. Absent when
@@ -90,6 +101,8 @@ export interface InstanceQr {
   base64?: string
   code?: string
   pairingCode?: string
+  /** WhatsApp refused the code request (evolution-api-reforged ≥ 3.6.1); see `pairingRefusalOf`. */
+  pairingCodeError?: PairingRefusal
   count?: number
 }
 
@@ -1300,6 +1313,9 @@ async function readStatus(
   })
   if (socket.spent && instance.socket_dead_seen_at) forgetSocketEvidence(instance.id, instance.socket_dead_seen_at)
   const sessionLost = isSessionLost(row, live, retryableClose)
+  const logoutReason = viaSql && !fromApi
+    ? await closedByWhatsapp(instance, { row, live, reasonCode })
+    : undefined
 
   // Evolution's own report, when the server has one (#306). Compared with the
   // app's signals on every read; it decides only in `use` mode
@@ -1331,6 +1347,7 @@ async function readStatus(
     number: row.number ?? row.ownerJid?.split('@')[0],
     ownerJid: row.ownerJid ?? undefined,
     disconnectedAt: row.disconnectionAt ?? undefined,
+    ...(logoutReason && { logoutReason }),
     ...(options.counts && inboundAt && { lastInboundAt: inboundAt }),
     ...(options.counts && !inboundAt && lastInbound && { noInboundSince: lastInbound.since }),
     stats,
@@ -1465,6 +1482,62 @@ async function sqlDisconnectionReason(instance: AppInstance): Promise<number | u
     })
     return undefined
   }
+}
+
+/** Last logout read per connection, keyed on the close it describes: one read and one log line per close. */
+const logoutReasons = new Map<string, { disconnectionAt: string, reason?: LogoutReason }>()
+/** A logout this app stamped up to this long before Evolution recorded the close is ours (`logoutInstance`). */
+const OWN_LOGOUT_SKEW_MS = 60_000
+
+/**
+ * Why WhatsApp ended this session (`logoutReasonOf`), read only when there is
+ * one to explain: the account was linked (`ownerJid`), Evolution recorded a
+ * close it does not retry and the account is still closed, and the close is
+ * not a logout this app made (`logged_out_at` — Log out, Import full history,
+ * a pairing-code switch). Read once per recorded close and cached on its time,
+ * since the dashboard polls every 15 s and the sweep every five minutes.
+ *
+ * Logged when first read — the operator's record of why an account dropped,
+ * which nothing else keeps: code, kind, WhatsApp's edge location and its own
+ * heading if sent. Never fails the status read.
+ */
+async function closedByWhatsapp(
+  instance: AppInstance,
+  facts: { row: EvolutionInstanceRecord, live: ConnectionState | undefined, reasonCode: number | undefined },
+): Promise<LogoutReason | undefined> {
+  const { row, live, reasonCode } = facts
+  const disconnectionAt = row.disconnectionAt ?? undefined
+  if (!row.ownerJid || row.connectionStatus !== 'close' || live === 'open' || !disconnectionAt) return undefined
+  if (reasonCode === undefined || !LOGOUT_CODES.has(reasonCode)) return undefined
+  const ownLogout = instance.logged_out_at ? Date.parse(instance.logged_out_at) : Number.NaN
+  if (!Number.isNaN(ownLogout) && Date.parse(disconnectionAt) <= ownLogout + OWN_LOGOUT_SKEW_MS) return undefined
+
+  const cached = logoutReasons.get(instance.id)
+  if (cached?.disconnectionAt === disconnectionAt) return cached.reason
+  if (sqlDenied('disconnection detail', instance)) return undefined
+
+  let stored: unknown
+  try {
+    stored = await readInstanceDisconnectionObject(instance)
+  }
+  catch (error) {
+    noteSqlFallback('disconnection detail', instance, error, {
+      denied: '[instances] the Evolution database role cannot read "Instance"."disconnectionObject", so the dashboard '
+        + 'cannot say why WhatsApp logged an account out. Add it to the status grants in docs/whatsapp.md '
+        + '"Reading and searching messages".',
+      failed: '[instances] could not read what Evolution stored about a WhatsApp logout; reason not shown:',
+    })
+    return undefined
+  }
+  const read = logoutReasonOf(reasonCode, stored, disconnectionAt)
+  rememberBounded(logoutReasons, instance.id, { disconnectionAt, reason: read?.reason }, MAX_COUNTS_ENTRIES)
+  if (read) {
+    const { code, kind, header, until } = read.reason
+    console.info(`[instances] WhatsApp ended the session of ${instance.id} (${instance.name}) at ${disconnectionAt}: `
+      + `${code} ${kind}${read.location ? ` at ${read.location}` : ''}${until ? ` until ${until}` : ''}`
+      + `${header ? ` — WhatsApp says: ${JSON.stringify(header)}` : ''}`)
+  }
+  return read?.reason
 }
 
 /**
@@ -2103,15 +2176,7 @@ export async function getInstanceQr(
         return { state: 'connecting', spent: true }
       }
     }
-    return {
-      state: 'connecting',
-      qr: {
-        base64: response.base64,
-        code: response.code,
-        pairingCode: response.pairingCode,
-        count: response.count,
-      },
-    }
+    return { state: 'connecting', qr: qrOf(instance, response) }
   }
 
   // Evolution returns an empty object in the moment between starting the
@@ -2208,13 +2273,42 @@ export async function startPairingCode(
 
   // Evolution answers after ~2 s, usually before the code exists: the code is
   // requested once the first QR arrives. The pairing poll picks it up.
-  if (response?.pairingCode) {
-    return {
-      state: 'connecting',
-      qr: { base64: response.base64, code: response.code, pairingCode: response.pairingCode, count: response.count },
-    }
+  if (response?.pairingCode || response?.pairingCodeError) {
+    return { state: 'connecting', qr: qrOf(instance, response) }
   }
   return { state: 'connecting' }
+}
+
+/** Last refusal logged per connection, so a poll every 2 s logs a refusal once, not every tick. */
+const loggedRefusals = new Map<string, { reason: string, at: number }>()
+const REFUSAL_RELOG_MS = 10 * 60_000
+
+/**
+ * The QR object Evolution answered, as the page gets it. A pairing-code refusal
+ * is logged here — handled, so nothing else would — once per connection per
+ * reason (again after 10 minutes): WhatsApp's reason and code only, never the
+ * number, which is the account owner's.
+ */
+function qrOf(instance: AppInstance, response: Record<string, any>): InstanceQr {
+  const refusal = response.pairingCode ? undefined : pairingRefusalOf(response.pairingCodeError)
+  if (refusal) {
+    const last = loggedRefusals.get(instance.id)
+    const now = Date.now()
+    if (!last || last.reason !== refusal.reason || now - last.at > REFUSAL_RELOG_MS) {
+      rememberBounded(loggedRefusals, instance.id, { reason: refusal.reason, at: now }, 1000)
+      console.warn(`[instances] pairing code for ${instance.id} (${instance.name}) refused by WhatsApp: ${refusal.reason}${refusal.code ? ` (${refusal.code})` : ''}`)
+    }
+  }
+  else if (response.pairingCode) {
+    loggedRefusals.delete(instance.id)
+  }
+  return {
+    base64: response.base64,
+    code: response.code,
+    pairingCode: response.pairingCode,
+    ...(refusal ? { pairingCodeError: refusal } : {}),
+    count: response.count,
+  }
 }
 
 /**

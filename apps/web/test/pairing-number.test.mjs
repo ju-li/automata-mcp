@@ -8,7 +8,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parsePairingNumber } from '../server/utils/pairing-number.ts'
+import { pairingRefusalOf, parsePairingNumber } from '../server/utils/pairing-number.ts'
 
 test('formatting a person types is dropped', () => {
   assert.deepEqual(parsePairingNumber('+1 (862) 241-0983'), { digits: '18622410983' })
@@ -33,4 +33,28 @@ test('bounds: 8 to 15 digits', () => {
   assert.ok('error' in parsePairingNumber('1234567'))
   assert.deepEqual(parsePairingNumber('123456789012345'), { digits: '123456789012345' })
   assert.ok('error' in parsePairingNumber('1234567890123456'))
+})
+
+test('a refused code keeps WhatsApp\'s reason and code, with our wording', () => {
+  const limited = pairingRefusalOf({ reason: 'rate-overlimit', code: 429 })
+  assert.equal(limited.reason, 'rate-overlimit')
+  assert.equal(limited.code, 429)
+  assert.match(limited.message, /too many requests/)
+  assert.match(pairingRefusalOf({ reason: 'bad-request', code: 400 }).message, /country code/)
+  assert.match(pairingRefusalOf({ reason: 'not-allowed' }).message, /\(not-allowed\)/)
+})
+
+test('a refusal\'s free text and odd codes never pass through', () => {
+  assert.equal(pairingRefusalOf({ reason: 'Error: <b>hi</b> call +15551234567' }).reason, 'unknown')
+  assert.equal(pairingRefusalOf({ reason: 'x'.repeat(41) }).reason, 'unknown')
+  assert.equal(pairingRefusalOf({ reason: 42 }).reason, 'unknown')
+  assert.equal('code' in pairingRefusalOf({ reason: 'bad-request', code: '400' }), false)
+  assert.equal('code' in pairingRefusalOf({ reason: 'bad-request', code: 4000 }), false)
+  assert.equal('code' in pairingRefusalOf({ reason: 'bad-request', code: 1.5 }), false)
+})
+
+test('no refusal field means no refusal', () => {
+  assert.equal(pairingRefusalOf(undefined), undefined)
+  assert.equal(pairingRefusalOf(null), undefined)
+  assert.equal(pairingRefusalOf('rate-overlimit'), undefined)
 })

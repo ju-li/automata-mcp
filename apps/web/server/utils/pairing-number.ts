@@ -46,3 +46,54 @@ export function parsePairingNumber(input: unknown): PairingNumberResult {
   }
   return { digits }
 }
+
+/**
+ * WhatsApp's refusal of a pairing-code request, as the page may show it.
+ *
+ * Since Baileys 7.2.0 `requestPairingCode` rejects when WhatsApp refuses (its
+ * error text, such as `rate-overlimit`, and numeric code), and
+ * evolution-api-reforged hands that on as `pairingCodeError: { reason, code? }`
+ * beside `pairingCode: null` in the QR object. Without it the page waited on
+ * "Asking WhatsApp for a code…" for a code that was never coming. Older
+ * Evolution answers no such field; nothing changes there.
+ *
+ * Evolution's answer is still read as untrusted input: only a short token is
+ * kept as the reason (anything else reads `unknown`) and only a plausible code,
+ * so no free text reaches the page or the log. The wording is ours.
+ */
+export interface PairingRefusal {
+  reason: string
+  code?: number
+  message: string
+}
+
+const REFUSAL_REASON = /^[a-z0-9][a-z0-9_-]{0,39}$/i
+
+export function pairingRefusalOf(raw: unknown): PairingRefusal | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const { reason: rawReason, code: rawCode } = raw as { reason?: unknown, code?: unknown }
+  const reason = typeof rawReason === 'string' && REFUSAL_REASON.test(rawReason.trim())
+    ? rawReason.trim().toLowerCase()
+    : 'unknown'
+  const code = typeof rawCode === 'number' && Number.isInteger(rawCode) && rawCode > 0 && rawCode < 1000
+    ? rawCode
+    : undefined
+  return code === undefined
+    ? { reason, message: refusalMessage(reason) }
+    : { reason, code, message: refusalMessage(reason) }
+}
+
+function refusalMessage(reason: string): string {
+  switch (reason) {
+    case 'rate-overlimit':
+      return 'WhatsApp is refusing new codes for this number for now, after too many requests. '
+        + 'Wait before asking again (WhatsApp does not say for how long), or scan the QR code instead.'
+    case 'bad-request':
+      return 'WhatsApp did not accept a code request for this number. '
+        + 'Check that it is the WhatsApp account\'s number, with its country code, then ask again.'
+    case 'unknown':
+      return 'WhatsApp refused to give a code for this number. Try again in a few minutes, or scan the QR code instead.'
+    default:
+      return `WhatsApp refused to give a code for this number (${reason}). Try again in a few minutes, or scan the QR code instead.`
+  }
+}

@@ -337,7 +337,7 @@ GRANT CONNECT ON DATABASE evolution TO wamcp_search;
 GRANT USAGE ON SCHEMA public TO wamcp_search;
 GRANT SELECT ON "Message" TO wamcp_search;
 -- Connection status: the account's own row and per-account counts.
-GRANT SELECT ("id", "connectionStatus", "ownerJid", "profileName", "profilePicUrl", "number", "disconnectionAt", "disconnectionReasonCode", "updatedAt")
+GRANT SELECT ("id", "connectionStatus", "ownerJid", "profileName", "profilePicUrl", "number", "disconnectionAt", "disconnectionReasonCode", "disconnectionObject", "updatedAt")
   ON "Instance" TO wamcp_search;
 GRANT SELECT ("instanceId") ON "Chat", "Contact" TO wamcp_search;
 -- Group names, read from Evolution's own chat rows.
@@ -385,6 +385,14 @@ to be scanned. Stock 2.3.7 never needs it. Without the grant, the log says the
 column is unreadable and, on the fork, a dropped session reads as needing a QR
 scan rather than as **Connection lost**. A role granted before this column was
 read: run the `"Instance"` line again with it added.
+
+`"disconnectionObject"` is what Evolution stored about a close it does not
+retry (401, 402, 403, 406): WhatsApp's reason, and sometimes its own wording.
+The dashboard and `get-connection-status` use it to say why WhatsApp ended a
+session (removed from Linked devices, every device signed out, banned), and the
+app logs it once per close (`[instances] WhatsApp ended the session of …`).
+Read only while such an account is closed, once per close. Without the grant
+the log says the column is unreadable and the reason is simply not shown.
 
 ```bash
 NUXT_EVOLUTION_DATABASE_URL=postgres://wamcp_search:change-me@localhost:5432/evolution
@@ -712,7 +720,7 @@ Worth knowing before you go looking for a bug:
   GRANT CONNECT ON DATABASE evolution TO evo_reader;
   GRANT USAGE ON SCHEMA public TO evo_reader;
   GRANT SELECT ON "Message" TO evo_reader;
-  GRANT SELECT ("id", "connectionStatus", "ownerJid", "profileName", "profilePicUrl", "number", "disconnectionAt", "disconnectionReasonCode", "updatedAt")
+  GRANT SELECT ("id", "connectionStatus", "ownerJid", "profileName", "profilePicUrl", "number", "disconnectionAt", "disconnectionReasonCode", "disconnectionObject", "updatedAt")
     ON "Instance" TO evo_reader;
   GRANT SELECT ("instanceId") ON "Chat", "Contact" TO evo_reader;
   GRANT SELECT ("remoteJid", "name") ON "Chat" TO evo_reader;

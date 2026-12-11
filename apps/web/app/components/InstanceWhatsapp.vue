@@ -41,6 +41,16 @@ interface StatusResponse {
   profileName?: string
   profilePicUrl?: string
   number?: string
+  /** Why WhatsApp ended the linked session, when it did and this app did not ask (`logoutReasonOf`). */
+  logoutReason?: {
+    code: number
+    kind: string
+    header?: string
+    detail?: string
+    until?: string
+    message: string
+    advice: string
+  }
   /** Absent when the counts could not be measured in time — unknown, not zero. */
   stats?: { messages: number, chats: number, contacts: number, asOf?: string }
   /** When the account last received a message; absent = unknown. */
@@ -56,7 +66,14 @@ interface StatusResponse {
 
 interface QrResponse {
   state: ConnectionState
-  qr?: { base64?: string, code?: string, pairingCode?: string, count?: number }
+  qr?: {
+    base64?: string
+    code?: string
+    pairingCode?: string
+    /** WhatsApp refused the code request; `message` is the server's wording (`pairingRefusalOf`). */
+    pairingCodeError?: { reason: string, code?: number, message: string }
+    count?: number
+  }
   /** The QR or code Evolution still holds belongs to a socket that closed — see `qrFromClosedSocket`. */
   spent?: boolean
 }
@@ -138,6 +155,12 @@ const flapping = computed(() => data.value?.flapping === true)
 // The server never sends `stalled` alongside `flapping`.
 const socketStuck = computed(() => data.value?.stalled === true)
 const operatorAlerted = computed(() => (flapping.value || socketStuck.value) && data.value?.operatorAlerted === true)
+/** Shown above the pairing screen (or a member's view) until the account is linked again. */
+const logoutReason = computed(() => connected.value || justPaired.value ? undefined : data.value?.logoutReason)
+const banEnds = computed(() => {
+  const until = logoutReason.value?.until
+  return until ? new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : undefined
+})
 
 const display = computed(() => describeState(state.value, 'whatsapp', {
   lost: mode.value === 'lost',
@@ -225,6 +248,7 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     if (result.qr?.base64 || result.qr?.pairingCode) qr.value = result.qr
     else if (result.state === 'close' || result.spent) qr.value = null
     if (result.qr?.pairingCode) codeSeen.value = true
+    noteRefusal(result.qr)
   }
   catch {
     // Transient. The next tick retries; a hard failure surfaces on the status poll.
@@ -388,18 +412,35 @@ const codeBusy = ref(false)
 /** A code reached the page since the last request. */
 const codeSeen = ref(false)
 const codeRequestedAt = ref(0)
+/**
+ * WhatsApp refused the code request, with the server's wording of why
+ * (`pairingRefusalOf`). Kept until the next request or a switch back to the QR:
+ * the socket is signed out on refusal, so later polls carry a plain QR again.
+ */
+const codeRefusal = ref<{ reason: string, code?: number, message: string } | null>(null)
+
+/**
+ * A refusal ends the code socket at once (`stopCodeRequests`): Evolution would
+ * otherwise ask again at every QR rotation, and asking a rate-limited number
+ * again only keeps it limited.
+ */
+function noteRefusal(next: QrResponse['qr']) {
+  if (pairMethod.value !== 'code' || codeRefusal.value || next?.pairingCode || !next?.pairingCodeError) return
+  codeRefusal.value = next.pairingCodeError
+  stopCodeRequests()
+}
 
 /**
  * The code on screen no longer works: the page stopped waiting, or a poll
  * brought a QR with no code — Evolution rebuilt the socket without the number
  * (its QR limit, or a code that ran out), so it is pairing by QR again.
  */
-const codeExpired = computed(() => pairMethod.value === 'code' && (
+const codeExpired = computed(() => pairMethod.value === 'code' && !codeRefusal.value && (
   pairingTimedOut.value || (codeSeen.value && !!qr.value?.base64 && !qr.value?.pairingCode)
 ))
 
 /** No code after a while: WhatsApp refused the number, or the phone has no WhatsApp account. */
-const codeSlow = computed(() => pairMethod.value === 'code' && !codeSeen.value && !codeExpired.value
+const codeSlow = computed(() => pairMethod.value === 'code' && !codeSeen.value && !codeExpired.value && !codeRefusal.value
   && codeRequestedAt.value > 0 && now.value.getTime() - codeRequestedAt.value > 45_000)
 
 /** Baileys answers 8 characters; shown as two groups of four, as WhatsApp prints it. */
@@ -413,6 +454,7 @@ async function requestPairingCode() {
   if (codeBusy.value) return
   codeBusy.value = true
   codeError.value = ''
+  codeRefusal.value = null
   // The poll would otherwise `connect` without the number in the moment the
   // server's logout leaves the socket in `close`.
   pauseQrPoll()
@@ -427,6 +469,7 @@ async function requestPairingCode() {
     codeRequestedAt.value = Date.now()
     qr.value = result.qr ?? null
     polledState.value = result.state
+    noteRefusal(result.qr)
   }
   catch (error) {
     codeError.value = apiErrorMessage(error, 'Could not get a pairing code.')
@@ -464,13 +507,14 @@ async function useQrInstead() {
   codeBusy.value = true
   pauseQrPoll()
   try {
-    if (pairMethod.value === 'code' && !codeExpired.value) {
+    if (pairMethod.value === 'code' && !codeExpired.value && !codeRefusal.value) {
       await $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' })
     }
     pairMethod.value = 'qr'
     codeFormOpen.value = false
     codeSeen.value = false
     codeError.value = ''
+    codeRefusal.value = null
     qr.value = null
     polledState.value = null
   }
@@ -542,6 +586,7 @@ function backToPairing(path: 'logout' | 'resync', success: string, failure: stri
       polledState.value = null
       pairMethod.value = 'qr'
       codeSeen.value = false
+      codeRefusal.value = null
       resetImport()
       pairingRequested.value = true
       restartPairing()
@@ -611,6 +656,26 @@ const importHistory = () => backToPairing(
       stuck, and the dashboard that follows would show counts of zero while the
       history is still arriving.
     -->
+    <!-- ── logged out by WhatsApp: why, before the QR to link it again ──── -->
+    <NoticeCard
+      v-if="logoutReason && !signingOut"
+      :title="logoutReason.header || 'WhatsApp ended this session'"
+      :tone="logoutReason.kind === 'device_removed' || logoutReason.kind === 'logged_out' ? 'warning' : 'error'"
+    >
+      <p class="text-sm">
+        {{ logoutReason.message }}
+      </p>
+      <p v-if="logoutReason.detail" class="text-sm text-muted-foreground">
+        WhatsApp says: {{ logoutReason.detail }}
+      </p>
+      <p v-if="banEnds" class="text-sm">
+        The ban ends {{ banEnds }}.
+      </p>
+      <p class="text-sm text-muted-foreground">
+        {{ canManage ? logoutReason.advice : 'Someone who manages this connection has to link it again.' }}
+      </p>
+    </NoticeCard>
+
     <!-- ── signing out: Disconnect / Import full history in flight ─────── -->
     <Card v-if="signingOut">
       <CardContent role="status" class="flex flex-col items-center gap-3 py-12 text-center">
@@ -677,7 +742,22 @@ const importHistory = () => backToPairing(
 
         <!-- ── pairing code ── -->
         <div v-else class="flex w-full max-w-sm flex-col items-center gap-2 text-center" role="status">
-          <template v-if="codeExpired">
+          <template v-if="codeRefusal">
+            <p class="font-medium">
+              WhatsApp didn't give a code.
+            </p>
+            <p class="text-sm text-muted-foreground">
+              {{ codeRefusal.message }}
+            </p>
+            <Button variant="outline" size="sm" :disabled="codeBusy" @click="requestPairingCode">
+              <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
+              Ask again
+            </Button>
+            <p v-if="codeError" class="text-sm text-destructive">
+              {{ codeError }}
+            </p>
+          </template>
+          <template v-else-if="codeExpired">
             <p class="font-medium">
               This code has expired.
             </p>

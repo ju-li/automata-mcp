@@ -359,6 +359,25 @@ export async function readInstanceDisconnectionReason(instance: AppInstance): Pr
 }
 
 /**
+ * What Evolution stored about its last recorded close (`"disconnectionObject"`,
+ * `JSON.stringify(lastDisconnect)` in a jsonb column) — read by
+ * `logoutReasonOf` for the closes it does not retry. Its own statement, like
+ * the reason code: a role granted before this column was read must lose only
+ * this, never the whole row read.
+ */
+export async function readInstanceDisconnectionObject(instance: AppInstance): Promise<unknown> {
+  const sql = await evolutionStatusDbFor(instance)
+  const instanceId = await resolveEvolutionInstanceId(instance)
+
+  const [row] = await sql<Array<{ disconnectionObject: unknown }>>`
+    SELECT "disconnectionObject"
+    FROM "Instance"
+    WHERE id = ${instanceId}
+  `
+  return row?.disconnectionObject ?? undefined
+}
+
+/**
  * This account's `"Instance"` row, by primary key — or `undefined` when there is
  * no such row.
  *
