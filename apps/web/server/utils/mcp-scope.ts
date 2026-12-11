@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import type { AppInstance } from './app-db'
 import type { McpAuth } from './mcp-auth'
+import { parseInstanceKind } from '#shared/connection'
 import type { InstanceKind } from '#shared/connection'
 import type { LidLinks } from './whatsapp-identity'
 import { canonicalJid, lidLinks, linkedJidOf, phoneNumberOf } from './whatsapp-identity'
@@ -39,17 +40,10 @@ export type { InstanceKind }
  * cannot interpret.
  */
 export function instanceKind(instance: Pick<AppInstance, 'kind'>): InstanceKind {
-  const kind = instance.kind as string | undefined
-  switch (kind) {
-    case 'whatsapp':
-    case 'postgres':
-    case 'telegram':
-    case 'imap':
-      return kind
-    default:
-      console.error(`[kind] connection kind ${JSON.stringify(kind)} is not supported by this build`)
-      throw createError({ statusCode: 500, statusMessage: 'Unsupported connection kind' })
-  }
+  const kind = parseInstanceKind(instance.kind)
+  if (kind) return kind
+  console.error(`[kind] connection kind ${JSON.stringify(instance.kind)} is not supported by this build`)
+  throw createError({ statusCode: 500, statusMessage: 'Unsupported connection kind' })
 }
 
 /**
@@ -374,9 +368,10 @@ export async function resolveNumberToJid(
  * A JID goes through the same lookup rather than being compared as typed, so
  * there is one path and Evolution's `createJid()` stays the only normaliser.
  * For a LID (`…@lid`), 2.3.7's `whatsappNumber()` answers with the LID itself
- * (Baileys is not asked) — *unless* the server keeps its optional on-WhatsApp
- * cache (`DATABASE_SAVE_IS_ON_WHATSAPP`, off in our compose files) and that
- * cache has linked the LID to a phone number, in which case it answers the
+ * (Baileys is not asked) — *unless* the server keeps its on-WhatsApp cache
+ * (`DATABASE_SAVE_IS_ON_WHATSAPP`: on in our deployments, set explicitly, and
+ * on in the fork's image even when unset, since it ships `.env.example` as
+ * `.env`) and that cache has linked the LID to a phone number, in which case it answers the
  * phone-number JID. A token scoped to the LID chat is then refused a send to
  * it, while one scoped to the phone-number chat may send to the LID, which that
  * cache says is the same person (#119).

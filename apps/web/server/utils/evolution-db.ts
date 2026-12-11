@@ -225,7 +225,7 @@ function resolveMessageDb(instance: AppInstance): { url: string, guard: boolean 
     // be indistinguishable from an empty conversation.
     throw createError({
       statusCode: 501,
-      statusMessage: 'Claude cannot read messages for this account yet. Add your Evolution '
+      statusMessage: 'Messages for this account cannot be read yet. Add your Evolution '
         + 'server\'s database connection string to this connection to enable reading and '
         + 'searching. Pairing, listing chats and sending already work without it.',
     })
@@ -356,6 +356,25 @@ export async function readInstanceDisconnectionReason(instance: AppInstance): Pr
     WHERE id = ${instanceId}
   `
   return row?.disconnectionReasonCode ?? undefined
+}
+
+/**
+ * What Evolution stored about its last recorded close (`"disconnectionObject"`,
+ * `JSON.stringify(lastDisconnect)` in a jsonb column) — read by
+ * `logoutReasonOf` for the closes it does not retry. Its own statement, like
+ * the reason code: a role granted before this column was read must lose only
+ * this, never the whole row read.
+ */
+export async function readInstanceDisconnectionObject(instance: AppInstance): Promise<unknown> {
+  const sql = await evolutionStatusDbFor(instance)
+  const instanceId = await resolveEvolutionInstanceId(instance)
+
+  const [row] = await sql<Array<{ disconnectionObject: unknown }>>`
+    SELECT "disconnectionObject"
+    FROM "Instance"
+    WHERE id = ${instanceId}
+  `
+  return row?.disconnectionObject ?? undefined
 }
 
 /**

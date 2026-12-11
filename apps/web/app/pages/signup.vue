@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CheckIcon } from '@lucide/vue'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
+import { FREE_TOOL_CALLS_PER_WEEK } from '#shared/plan-copy'
 
 const { refresh } = useSession()
 const route = useRoute()
@@ -48,7 +49,7 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
     name: 'Free',
     price: '$0',
     note: 'For trying it out on your own.',
-    features: ['1 connection', '1 connector token', 'Just you', 'Recent WhatsApp history', `Telegram history: last ${TELEGRAM_RECENT_HISTORY_DAYS} days, up to ${perChat} messages per chat`, 'Unlimited requests*', 'Telemetry, stored for 30 days'],
+    features: ['5 connections', '5 connector tokens', 'Just you', `${FREE_TOOL_CALLS_PER_WEEK.toLocaleString('en-US')} tool calls a week`, 'Recent WhatsApp history', `Telegram history: last ${TELEGRAM_RECENT_HISTORY_DAYS} days, up to ${perChat} messages per chat`, 'Telemetry, stored for 30 days'],
   },
   {
     id: 'pro',

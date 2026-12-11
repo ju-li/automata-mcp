@@ -41,6 +41,16 @@ interface StatusResponse {
   profileName?: string
   profilePicUrl?: string
   number?: string
+  /** Why WhatsApp ended the linked session, when it did and this app did not ask (`logoutReasonOf`). */
+  logoutReason?: {
+    code: number
+    kind: string
+    header?: string
+    detail?: string
+    until?: string
+    message: string
+    advice: string
+  }
   /** Absent when the counts could not be measured in time — unknown, not zero. */
   stats?: { messages: number, chats: number, contacts: number, asOf?: string }
   /** When the account last received a message; absent = unknown. */
@@ -56,7 +66,16 @@ interface StatusResponse {
 
 interface QrResponse {
   state: ConnectionState
-  qr?: { base64?: string, code?: string, pairingCode?: string, count?: number }
+  qr?: {
+    base64?: string
+    code?: string
+    pairingCode?: string
+    /** WhatsApp refused the code request; `message` is the server's wording (`pairingRefusalOf`). */
+    pairingCodeError?: { reason: string, code?: number, message: string }
+    count?: number
+  }
+  /** The QR or code Evolution still holds belongs to a socket that closed — see `qrFromClosedSocket`. */
+  spent?: boolean
 }
 
 const id = computed(() => props.id)
@@ -136,6 +155,12 @@ const flapping = computed(() => data.value?.flapping === true)
 // The server never sends `stalled` alongside `flapping`.
 const socketStuck = computed(() => data.value?.stalled === true)
 const operatorAlerted = computed(() => (flapping.value || socketStuck.value) && data.value?.operatorAlerted === true)
+/** Shown above the pairing screen (or a member's view) until the account is linked again. */
+const logoutReason = computed(() => connected.value || justPaired.value ? undefined : data.value?.logoutReason)
+const banEnds = computed(() => {
+  const until = logoutReason.value?.until
+  return until ? formatDateTime(until) : undefined
+})
 
 const display = computed(() => describeState(state.value, 'whatsapp', {
   lost: mode.value === 'lost',
@@ -191,6 +216,9 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
   if (Date.now() - pairingStartedAt.value > PAIRING_TIMEOUT_MS) {
     pairingTimedOut.value = true
     pauseQrPoll()
+    // In code mode Evolution asks WhatsApp for a new code at every QR rotation,
+    // and each one prompts the phone; with nobody here to read them, stop it.
+    if (pairMethod.value === 'code') stopCodeRequests()
     return
   }
 
@@ -215,8 +243,12 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     // does not flicker between polls. But `close` means the code on screen is
     // spent — just scanned, with Evolution restarting the link, or expired and
     // waiting out the server's connect hold — so it must not stay scannable.
-    if (result.qr?.base64) qr.value = result.qr
-    else if (result.state === 'close') qr.value = null
+    // Nor may a code whose socket closed while Evolution still reads
+    // `connecting` (`spent`): typed on the phone, it fails "Couldn't link device".
+    if (result.qr?.base64 || result.qr?.pairingCode) qr.value = result.qr
+    else if (result.state === 'close' || result.spent) qr.value = null
+    if (result.qr?.pairingCode) codeSeen.value = true
+    noteRefusal(result.qr)
   }
   catch {
     // Transient. The next tick retries; a hard failure surfaces on the status poll.
@@ -364,16 +396,168 @@ function restartPairing() {
   resumeQrPoll()
 }
 
+// ── pairing by phone-number code ───────────────────────────────────────────
 /**
- * "Scan not working?" under the QR (#258). A scan that fails on the phone —
- * camera app instead of WhatsApp, device limit, VPN or network, WhatsApp's
- * cooldown on linking —
- * sends us nothing, so the page cannot tell the user what went wrong; all it
- * can do is list the usual causes. Collapsed at first so the code stays the
- * focus, opened once by itself after a couple of minutes with no scan. Opened
- * only once: a user who closed it has read it.
+ * For phones that refuse the QR ("Check your connection and try again"), and
+ * for linking without a second screen: WhatsApp → Link a device → Link with
+ * phone number instead. The server rebuilds the pairing socket with the number
+ * (`startPairingCode`); from then on Evolution hands a code out with each QR
+ * rotation, and the ordinary QR poll carries it here.
+ */
+const pairMethod = ref<'qr' | 'code'>('qr')
+const codeFormOpen = ref(false)
+const pairingNumber = ref('')
+const codeError = ref('')
+const codeBusy = ref(false)
+/** A code reached the page since the last request. */
+const codeSeen = ref(false)
+const codeRequestedAt = ref(0)
+/**
+ * WhatsApp refused the code request, with the server's wording of why
+ * (`pairingRefusalOf`). Kept until the next request or a switch back to the QR:
+ * the socket is signed out on refusal, so later polls carry a plain QR again.
+ */
+const codeRefusal = ref<{ reason: string, code?: number, message: string } | null>(null)
+
+/**
+ * A refusal ends the code socket at once (`stopCodeRequests`): Evolution would
+ * otherwise ask again at every QR rotation, and asking a rate-limited number
+ * again only keeps it limited.
+ */
+function noteRefusal(next: QrResponse['qr']) {
+  if (pairMethod.value !== 'code' || codeRefusal.value || next?.pairingCode || !next?.pairingCodeError) return
+  codeRefusal.value = next.pairingCodeError
+  stopCodeRequests()
+}
+
+/**
+ * The code on screen no longer works: the page stopped waiting, or a poll
+ * brought a QR with no code — Evolution rebuilt the socket without the number
+ * (its QR limit, or a code that ran out), so it is pairing by QR again.
+ */
+const codeExpired = computed(() => pairMethod.value === 'code' && !codeRefusal.value && (
+  pairingTimedOut.value || (codeSeen.value && !!qr.value?.base64 && !qr.value?.pairingCode)
+))
+
+/**
+ * No code after a while: the number has no WhatsApp account, or WhatsApp refused
+ * to issue a code for it and the server is older than reforged 3.6.1, which
+ * sends the QR code with no pairing code and no reason (3.6.1+ names the
+ * refusal, `codeRefusal`).
+ */
+const codeSlow = computed(() => pairMethod.value === 'code' && !codeSeen.value && !codeExpired.value && !codeRefusal.value
+  && codeRequestedAt.value > 0 && now.value.getTime() - codeRequestedAt.value > 45_000)
+
+/** Baileys answers 8 characters; shown as two groups of four, as WhatsApp prints it. */
+const pairingCodeShown = computed(() => {
+  const code = qr.value?.pairingCode
+  if (!code) return ''
+  return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
+})
+
+async function requestPairingCode() {
+  if (codeBusy.value) return
+  codeBusy.value = true
+  codeError.value = ''
+  codeRefusal.value = null
+  // The poll would otherwise `connect` without the number in the moment the
+  // server's logout leaves the socket in `close`.
+  pauseQrPoll()
+  try {
+    const result = await $fetch<QrResponse>(`/api/instances/${id.value}/pairing-code`, {
+      method: 'POST',
+      body: { number: pairingNumber.value },
+    })
+    pairMethod.value = 'code'
+    codeFormOpen.value = false
+    codeSeen.value = !!result.qr?.pairingCode
+    codeRequestedAt.value = Date.now()
+    qr.value = result.qr ?? null
+    polledState.value = result.state
+    noteRefusal(result.qr)
+  }
+  catch (error) {
+    codeError.value = apiErrorMessage(error, 'Could not get a pairing code.')
+  }
+  finally {
+    codeBusy.value = false
+    restartPairing()
+  }
+}
+
+/**
+ * Chosen from "Having trouble connecting?" (ConnectTrouble.vue): the number
+ * form opens under the QR, where the code will show, and the panel closes.
+ */
+async function openCodeForm() {
+  codeFormOpen.value = true
+  scanHelpOpen.value = false
+  await nextTick()
+  document.getElementById('pairing-number')?.focus()
+}
+
+function closeCodeForm() {
+  codeFormOpen.value = false
+  codeError.value = ''
+}
+
+/** Ends the code socket so Evolution stops asking WhatsApp for codes. Best effort. */
+function stopCodeRequests() {
+  $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' }).catch(() => {})
+}
+
+/** Pairing method back to the QR code, with no code shown or refused. */
+function resetCodePairing() {
+  pairMethod.value = 'qr'
+  codeSeen.value = false
+  codeRefusal.value = null
+}
+
+/** Back to scanning: the code socket is signed out, and the poll's next `connect` builds a QR one. */
+async function useQrInstead() {
+  if (codeBusy.value) return
+  codeBusy.value = true
+  pauseQrPoll()
+  try {
+    if (pairMethod.value === 'code' && !codeExpired.value && !codeRefusal.value) {
+      await $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' })
+    }
+    resetCodePairing()
+    codeFormOpen.value = false
+    codeError.value = ''
+    qr.value = null
+    polledState.value = null
+  }
+  catch (error) {
+    toastApiError(error, 'Could not switch back to the QR code')
+  }
+  finally {
+    codeBusy.value = false
+    restartPairing()
+  }
+}
+
+/**
+ * "Having trouble connecting?" under the QR (ConnectTrouble.vue, #386). A scan
+ * that fails on the phone sends us nothing, so the page cannot tell the user
+ * what went wrong; it offers what gets people through instead — refresh, then
+ * delete and try again. Collapsed at first so the code stays the focus, opened
+ * once by itself after a couple of minutes with no scan. Opened only once: a
+ * user who closed it has read it.
  */
 const SCAN_HELP_AFTER_MS = 2 * 60 * 1000
+
+/**
+ * Refresh inside first-run setup: a page reload would end the run, so start
+ * pairing over in place — drop the code on screen and the polled state, re-read
+ * status, and poll for a fresh QR.
+ */
+async function restartInSetup() {
+  qr.value = null
+  polledState.value = null
+  restartPairing()
+  await refresh()
+}
 const scanHelpOpen = ref(false)
 let scanHelpAutoOpened = false
 watch(now, () => {
@@ -410,6 +594,7 @@ function backToPairing(path: 'logout' | 'resync', success: string, failure: stri
       await $fetch(`/api/instances/${id.value}/${path}`, { method: 'POST' })
       qr.value = null
       polledState.value = null
+      resetCodePairing()
       resetImport()
       pairingRequested.value = true
       restartPairing()
@@ -479,6 +664,26 @@ const importHistory = () => backToPairing(
       stuck, and the dashboard that follows would show counts of zero while the
       history is still arriving.
     -->
+    <!-- ── logged out by WhatsApp: why, before the QR to link it again ──── -->
+    <NoticeCard
+      v-if="logoutReason && !signingOut"
+      :title="logoutReason.header || 'WhatsApp ended this session'"
+      :tone="logoutReason.kind === 'device_removed' || logoutReason.kind === 'logged_out' ? 'warning' : 'error'"
+    >
+      <p class="text-sm">
+        {{ logoutReason.message }}
+      </p>
+      <p v-if="logoutReason.detail" class="text-sm text-muted-foreground">
+        WhatsApp says: {{ logoutReason.detail }}
+      </p>
+      <p v-if="banEnds" class="text-sm">
+        The ban ends {{ banEnds }}.
+      </p>
+      <p class="text-sm text-muted-foreground">
+        {{ canManage ? logoutReason.advice : 'Someone who manages this connection has to link it again.' }}
+      </p>
+    </NoticeCard>
+
     <!-- ── signing out: Disconnect / Import full history in flight ─────── -->
     <Card v-if="signingOut">
       <CardContent role="status" class="flex flex-col items-center gap-3 py-12 text-center">
@@ -522,53 +727,115 @@ const importHistory = () => backToPairing(
     <!-- ── pairing ─────────────────────────────────────────────────────── -->
     <Card v-else-if="mode === 'pairing'">
       <CardHeader>
-        <CardTitle>Scan to connect</CardTitle>
-        <CardDescription>
+        <CardTitle>{{ pairMethod === 'code' ? 'Enter the code on your phone' : 'Scan to connect' }}</CardTitle>
+        <CardDescription v-if="pairMethod === 'code'">
+          On the phone with this number, open WhatsApp, go to Linked devices (iPhone: Settings → Linked devices;
+          Android: ⋮ menu → Linked devices), tap Link a device, then Link with phone number instead,
+          and enter the code below.
+        </CardDescription>
+        <CardDescription v-else>
           Open WhatsApp on your phone, go to Linked devices (iPhone: Settings → Linked devices;
           Android: ⋮ menu → Linked devices), tap Link a device, and scan this code.
           Scan it from inside WhatsApp — the phone's camera app can't link a device.
         </CardDescription>
       </CardHeader>
       <CardContent class="flex flex-col items-center gap-4 pb-8">
-        <QrFrame :src="qr?.base64" alt="WhatsApp pairing QR code" :expired="pairingTimedOut" :waiting="qrWaiting" />
+        <QrFrame
+          v-if="pairMethod === 'qr'"
+          :src="qr?.base64"
+          alt="WhatsApp pairing QR code"
+          :expired="pairingTimedOut"
+          :waiting="qrWaiting"
+        />
 
-        <p v-if="qr?.pairingCode" class="text-sm text-muted-foreground">
-          Or enter code <code class="font-mono font-medium">{{ qr.pairingCode }}</code> on your phone.
-        </p>
+        <!-- ── pairing code ── -->
+        <div v-else class="flex w-full max-w-sm flex-col items-center gap-2 text-center" role="status">
+          <template v-if="codeRefusal || codeExpired">
+            <p class="font-medium">
+              {{ codeRefusal ? 'WhatsApp didn\'t give a code.' : 'This code has expired.' }}
+            </p>
+            <p v-if="codeRefusal" class="text-sm text-muted-foreground">
+              {{ codeRefusal.message }}
+            </p>
+            <Button variant="outline" size="sm" :disabled="codeBusy" @click="requestPairingCode">
+              <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
+              {{ codeRefusal ? 'Ask again' : 'Get a new code' }}
+            </Button>
+            <p v-if="codeError" class="text-sm text-destructive">
+              {{ codeError }}
+            </p>
+          </template>
+          <template v-else-if="pairingCodeShown">
+            <p class="rounded-md border bg-muted px-5 py-3 font-mono text-3xl font-semibold tracking-widest tabular-nums">
+              {{ pairingCodeShown }}
+            </p>
+            <p class="text-xs text-muted-foreground">
+              The code changes about once a minute. Enter the one shown here; this page updates by itself.
+            </p>
+          </template>
+          <template v-else>
+            <Loader2Icon class="size-6 animate-spin text-muted-foreground" />
+            <p class="text-sm text-muted-foreground">
+              Asking WhatsApp for a code…
+            </p>
+            <p v-if="codeSlow" class="text-sm text-muted-foreground">
+              No code yet. Check that the number is the WhatsApp account's, with its country code. If it is, WhatsApp may be refusing codes for it after too many requests: scan the QR code instead.
+            </p>
+          </template>
+        </div>
 
-        <details
-          class="w-full max-w-sm rounded-md border p-3 text-sm"
-          :open="scanHelpOpen"
-          @toggle="scanHelpOpen = ($event.target as HTMLDetailsElement).open"
-        >
-          <summary class="cursor-pointer font-medium">
-            Scan not working?
-          </summary>
-          <ul class="mt-2 list-disc space-y-1.5 pl-5 text-muted-foreground">
-            <li>
-              Scan from WhatsApp's Linked devices screen, not with the camera app.
-              A camera reads the code but can't link anything.
-            </li>
-            <li>Make sure WhatsApp is up to date and the phone is online.</li>
-            <li>
-              Turn off any VPN or data saver on the phone, or switch between Wi-Fi
-              and mobile data.
-            </li>
-            <li>
-              WhatsApp allows a limited number of linked devices. If Linked devices
-              already lists several, remove one you don't use and scan again.
-            </li>
-            <li>
-              Each code lasts under a minute and a new one replaces it here by itself.
-              Scan the one on screen now.
-            </li>
-            <li>
-              If WhatsApp says it couldn't link the device, stop and try again in a few
-              hours. WhatsApp limits how often a number can link devices, and more
-              attempts can extend the wait.
-            </li>
-          </ul>
-        </details>
+        <!-- ── switching method ── -->
+        <div class="flex w-full max-w-sm flex-col items-center gap-2">
+          <Button
+            v-if="pairMethod === 'code'"
+            variant="link"
+            size="sm"
+            :disabled="codeBusy"
+            @click="useQrInstead"
+          >
+            Scan a QR code instead
+          </Button>
+          <form v-else-if="codeFormOpen" class="w-full space-y-2" @submit.prevent="requestPairingCode">
+            <Label for="pairing-number">Phone number of the WhatsApp account</Label>
+            <div class="flex gap-2">
+              <Input
+                id="pairing-number"
+                v-model="pairingNumber"
+                type="tel"
+                autocomplete="tel"
+                inputmode="tel"
+                maxlength="40"
+                placeholder="+1 555 123 4567"
+                :disabled="codeBusy"
+                :aria-invalid="codeError ? true : undefined"
+              />
+              <Button type="submit" :disabled="codeBusy || !pairingNumber.trim()">
+                <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
+                Get code
+              </Button>
+              <Button type="button" variant="ghost" :disabled="codeBusy" @click="closeCodeForm">
+                Cancel
+              </Button>
+            </div>
+            <p v-if="codeError" class="text-sm text-destructive">
+              {{ codeError }}
+            </p>
+            <p v-else class="text-xs text-muted-foreground">
+              Include the country code. WhatsApp then shows a prompt on that phone to enter the code.
+            </p>
+          </form>
+        </div>
+
+        <ConnectTrouble
+          :id="id"
+          v-model:open="scanHelpOpen"
+          :label="data?.instance.label"
+          kind="whatsapp"
+          :setup="setup"
+          :phone-code="pairMethod === 'qr' && !codeFormOpen"
+          @restart="restartInSetup"
+          @phone-code="openCodeForm"
+        />
 
         <p v-if="removalMinutes !== undefined && removalMinutes > 0" class="max-w-sm text-center text-xs text-muted-foreground">
           A connection that isn't paired within an hour of being created is removed automatically.
@@ -588,7 +855,7 @@ const importHistory = () => backToPairing(
           </p>
         </div>
 
-        <div v-if="pairingTimedOut" class="text-center">
+        <div v-if="pairingTimedOut && pairMethod === 'qr'" class="text-center">
           <p class="text-sm text-muted-foreground">
             The code expired.
           </p>

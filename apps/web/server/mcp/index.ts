@@ -1,12 +1,15 @@
 /**
- * Default MCP handler. Applies to both routes:
+ * Default MCP handler. Applies to every route:
  *
- *   POST /mcp            Authorization: Bearer <token>
- *   POST /mcp/<token>    path-segment fallback, registered by
- *                        modules/mcp-token-route.ts
+ *   POST /mcp                  Authorization: Bearer <token>
+ *   POST /mcp/<connection id>  Authorization: Bearer <token>, token bound to
+ *                              that connection — one URL per connector
+ *   POST /mcp/<token>          path-segment fallback for header-less clients
+ *
+ * The last two are registered by modules/mcp-token-route.ts.
  *
  * `middleware` runs inside the route handler, after routing (so
- * `getRouterParam(event, 'token')` is populated) and before any tool is
+ * `getRouterParam(event, 'segment')` is populated) and before any tool is
  * registered. Returning a `Response` short-circuits — nothing downstream runs.
  */
 export default defineMcpHandler({
@@ -47,8 +50,18 @@ export default defineMcpHandler({
     // NUXT_REDIS_URL is set, in-process otherwise. See mcp-rate-limit.ts.
     // Decoded once here and handed to both readers below.
     const body = event.method === 'POST' ? await readRawBody(event, 'utf8') : undefined
-    const throttled = await takeMcpBudget(chargesFor(auth, rpcBodyOf(body)))
+    const rpc = rpcBodyOf(body)
+    const throttled = await takeMcpBudget(chargesFor(auth, rpc))
     if (throttled) return mcpRateLimited(throttled)
+
+    // The organization's weekly tool-call limit, where it has one (hosted Free):
+    // 429 + Retry-After to Monday, never 401. After the per-minute budgets, so
+    // a request they refuse takes nothing from the week; only tools/call
+    // messages count. No limit costs nothing. See weekly-tool-calls.ts.
+    const weekly = await takeWeeklyToolCalls(
+      event, auth.instance.org, auth.limits.max_tool_calls_per_week, rpc.calls.length,
+    )
+    if (weekly) return mcpWeeklyLimitReached(weekly)
 
     // Which client this token is used from, recorded on `initialize` only and
     // never awaited past the body read. Here rather than in a tool or hook: we

@@ -1,6 +1,10 @@
 import { assertNever } from '#shared/connection'
 import { randomBytes } from 'node:crypto'
 import { rememberBounded } from './lookup-cache'
+import { pairingRefusalOf } from './pairing-number'
+import type { PairingRefusal } from './pairing-number'
+import { LOGOUT_CODES, logoutReasonOf } from './whatsapp-logout'
+import type { LogoutReason } from './whatsapp-logout'
 import { durationWords } from '../emails/layout'
 import type { AppInstance } from './app-db'
 import type { EvolutionInstanceRecord, LastInbound } from './evolution-db'
@@ -58,6 +62,13 @@ export type InstanceStatus = {
   ownerJid?: string
   disconnectedAt?: string
   /**
+   * Why WhatsApp ended the linked session, when the account is closed after a
+   * close Evolution does not retry (401/402/403/406) that this app did not ask
+   * for. From Evolution's stored close (`logoutReasonOf`); absent when there is
+   * none, or it cannot be read.
+   */
+  logoutReason?: LogoutReason
+  /**
    * WhatsApp's timestamp of the newest live inbound message (#240) — the sign
    * that messages are still arriving, which the counts are not (cached, raw
    * rows, moved by a redelivered backlog). See `readLastInbound`. Absent when
@@ -90,6 +101,8 @@ export interface InstanceQr {
   base64?: string
   code?: string
   pairingCode?: string
+  /** WhatsApp refused the code request (evolution-api-reforged ≥ 3.6.1); see `pairingRefusalOf`. */
+  pairingCodeError?: PairingRefusal
   count?: number
 }
 
@@ -1104,8 +1117,6 @@ export function socketStalled(
 }
 
 // ── dropped sessions, as the fork records them ──────────────────────────────
-/** Closes Evolution never retries — stock 2.3.7 and the fork agree (`codesToNotReconnect`). */
-const NOT_RETRIED_CLOSES = new Set([401, 403, 402, 406])
 /**
  * Baileys' `restartRequired`: the restart right after a QR scan, which the fork
  * retries at once. Not a dropped session — on a re-pair after a logout the row
@@ -1139,7 +1150,8 @@ const DISCONNECTION_RECORD_SKEW_MS = 5_000
  *   - column `connecting` — the fork writes `close` only with a code it will
  *     not retry; a `close` carrying a retryable code is a stale reason left
  *     under a logout's cleanup (`cleaningUp` writes the column alone);
- *   - a reason code that is set, not one of `NOT_RETRIED_CLOSES`, and not
+ *   - a reason code that is set, not one of `LOGOUT_CODES` (the closes
+ *     Evolution never retries, `codesToNotReconnect`), and not
  *     `RESTART_REQUIRED`;
  *   - `disconnectionAt` within `DISCONNECTION_RECORD_SKEW_MS` of `updatedAt`,
  *     i.e. the row's newest write *is* that record. A logout during the backoff
@@ -1158,12 +1170,47 @@ export function recordedRetryableClose(row: {
 }): number | undefined {
   const code = row.disconnectionReasonCode
   if (row.connectionStatus !== 'connecting' || code === undefined) return undefined
-  if (NOT_RETRIED_CLOSES.has(code) || code === RESTART_REQUIRED) return undefined
+  if (LOGOUT_CODES.has(code) || code === RESTART_REQUIRED) return undefined
+  return closeRecordIsNewestWrite(row, DISCONNECTION_RECORD_SKEW_MS) ? code : undefined
+}
 
+/** The row's newest write is its close record: `disconnectionAt` within `skewMs` of `updatedAt`. Either time unreadable = no. */
+function closeRecordIsNewestWrite(row: { disconnectionAt?: string, rowWrittenAt?: string }, skewMs: number): boolean {
   const recordedAt = row.disconnectionAt ? Date.parse(row.disconnectionAt) : Number.NaN
   const writtenAt = row.rowWrittenAt ? Date.parse(row.rowWrittenAt) : Number.NaN
-  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return undefined
-  return Math.abs(writtenAt - recordedAt) <= DISCONNECTION_RECORD_SKEW_MS ? code : undefined
+  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return false
+  return Math.abs(writtenAt - recordedAt) <= skewMs
+}
+
+/**
+ * How far apart `disconnectionAt` and `updatedAt` may be for `qrFromClosedSocket`
+ * to read them as one write. Tighter than `DISCONNECTION_RECORD_SKEW_MS` on
+ * purpose: the next socket's first QR is written about a second after the close
+ * record (1 s backoff, then the connect), and that fresh QR must not read as
+ * spent. One `instance.update` sets both within milliseconds.
+ */
+const QR_SPENT_RECORD_SKEW_MS = 500
+
+/**
+ * The QR or pairing code Evolution hands out belongs to a socket that has
+ * already closed: the row's newest write is a close record, so no QR has been
+ * issued since.
+ *
+ * **Why `connect` serves a dead code.** On a close it retries (the pairing
+ * socket timing out, 428/408), the fork moves the state to `connecting` and
+ * leaves `instance.qrcode` as it was, so `GET /instance/connect` keeps returning
+ * the closed socket's code until the next socket's first `qr` event — which,
+ * once the QR limit is reached, never comes (the fork stops the pairing
+ * instead). A code typed in that window fails on the phone with "Couldn't link
+ * device" (seen 2026-12-10). Each QR rotation writes the row (`connecting`), so
+ * a fresh QR always moves `updatedAt` past the record.
+ *
+ * Fork only: stock 2.3.7 writes no record for a retried close, so this never
+ * matches there and its poll keeps today's behaviour. Either time unreadable =
+ * not spent.
+ */
+export function qrFromClosedSocket(row: { disconnectionAt?: string, rowWrittenAt?: string }): boolean {
+  return closeRecordIsNewestWrite(row, QR_SPENT_RECORD_SKEW_MS)
 }
 
 /**
@@ -1266,6 +1313,9 @@ async function readStatus(
   })
   if (socket.spent && instance.socket_dead_seen_at) forgetSocketEvidence(instance.id, instance.socket_dead_seen_at)
   const sessionLost = isSessionLost(row, live, retryableClose)
+  const logoutReason = viaSql && !fromApi
+    ? await closedByWhatsapp(instance, { row, live, reasonCode })
+    : undefined
 
   // Evolution's own report, when the server has one (#306). Compared with the
   // app's signals on every read; it decides only in `use` mode
@@ -1297,6 +1347,7 @@ async function readStatus(
     number: row.number ?? row.ownerJid?.split('@')[0],
     ownerJid: row.ownerJid ?? undefined,
     disconnectedAt: row.disconnectionAt ?? undefined,
+    ...(logoutReason && { logoutReason }),
     ...(options.counts && inboundAt && { lastInboundAt: inboundAt }),
     ...(options.counts && !inboundAt && lastInbound && { noInboundSince: lastInbound.since }),
     stats,
@@ -1431,6 +1482,62 @@ async function sqlDisconnectionReason(instance: AppInstance): Promise<number | u
     })
     return undefined
   }
+}
+
+/** Last logout read per connection, keyed on the close it describes: one read and one log line per close. */
+const logoutReasons = new Map<string, { disconnectionAt: string, reason?: LogoutReason }>()
+/** A logout this app stamped up to this long before Evolution recorded the close is ours (`logoutInstance`). */
+const OWN_LOGOUT_SKEW_MS = 60_000
+
+/**
+ * Why WhatsApp ended this session (`logoutReasonOf`), read only when there is
+ * one to explain: the account was linked (`ownerJid`), Evolution recorded a
+ * close it does not retry and the account is still closed, and the close is
+ * not a logout this app made (`logged_out_at` — Log out, Import full history,
+ * a pairing-code switch). Read once per recorded close and cached on its time,
+ * since the dashboard polls every 15 s and the sweep every five minutes.
+ *
+ * Logged when first read — the operator's record of why an account dropped,
+ * which nothing else keeps: code, kind, WhatsApp's edge location and its own
+ * heading if sent. Never fails the status read.
+ */
+async function closedByWhatsapp(
+  instance: AppInstance,
+  facts: { row: EvolutionInstanceRecord, live: ConnectionState | undefined, reasonCode: number | undefined },
+): Promise<LogoutReason | undefined> {
+  const { row, live, reasonCode } = facts
+  const disconnectionAt = row.disconnectionAt ?? undefined
+  if (!row.ownerJid || row.connectionStatus !== 'close' || live === 'open' || !disconnectionAt) return undefined
+  if (reasonCode === undefined || !LOGOUT_CODES.has(reasonCode)) return undefined
+  const ownLogout = instance.logged_out_at ? Date.parse(instance.logged_out_at) : Number.NaN
+  if (!Number.isNaN(ownLogout) && Date.parse(disconnectionAt) <= ownLogout + OWN_LOGOUT_SKEW_MS) return undefined
+
+  const cached = logoutReasons.get(instance.id)
+  if (cached?.disconnectionAt === disconnectionAt) return cached.reason
+  if (sqlDenied('disconnection detail', instance)) return undefined
+
+  let stored: unknown
+  try {
+    stored = await readInstanceDisconnectionObject(instance)
+  }
+  catch (error) {
+    noteSqlFallback('disconnection detail', instance, error, {
+      denied: '[instances] the Evolution database role cannot read "Instance"."disconnectionObject", so the dashboard '
+        + 'cannot say why WhatsApp logged an account out. Add it to the status grants in docs/whatsapp.md '
+        + '"Reading and searching messages".',
+      failed: '[instances] could not read what Evolution stored about a WhatsApp logout; reason not shown:',
+    })
+    return undefined
+  }
+  const read = logoutReasonOf(reasonCode, stored, disconnectionAt)
+  rememberBounded(logoutReasons, instance.id, { disconnectionAt, reason: read?.reason }, MAX_COUNTS_ENTRIES)
+  if (read) {
+    const { code, kind, header, until } = read.reason
+    console.info(`[instances] WhatsApp ended the session of ${instance.id} (${instance.name}) at ${disconnectionAt}: `
+      + `${code} ${kind}${read.location ? ` at ${read.location}` : ''}${until ? ` until ${until}` : ''}`
+      + `${header ? ` — WhatsApp says: ${JSON.stringify(header)}` : ''}`)
+  }
+  return read?.reason
 }
 
 /**
@@ -2024,7 +2131,9 @@ async function releaseConnectHold(instance: AppInstance): Promise<void> {
  * It is milliseconds wide against the second-wide window this closes; shutting
  * it would need Evolution to stop leaking the socket it replaces.
  */
-export async function getInstanceQr(instance: AppInstance): Promise<{ state: ConnectionState, qr?: InstanceQr }> {
+export async function getInstanceQr(
+  instance: AppInstance,
+): Promise<{ state: ConnectionState, qr?: InstanceQr, spent?: boolean }> {
   const evolution = evolutionClientForInstance(instance)
 
   const before = await liveConnectionState(evolution, instance)
@@ -2058,20 +2167,148 @@ export async function getInstanceQr(instance: AppInstance): Promise<{ state: Con
   }
 
   if (response?.base64 || response?.code || response?.pairingCode) {
-    return {
-      state: 'connecting',
-      qr: {
-        base64: response.base64,
-        code: response.code,
-        pairingCode: response.pairingCode,
-        count: response.count,
-      },
+    // In `connecting` this is Evolution's cached QR, which may be the closed
+    // socket's (`qrFromClosedSocket`). Said explicitly, so the page drops the
+    // code it shows rather than keeping it until the next one arrives.
+    if (before === 'connecting' && canReadMessages(instance)) {
+      const [record, rowWrittenAt] = await Promise.all([sqlInstanceRecord(instance), sqlRowWrittenAt(instance)])
+      if (qrFromClosedSocket({ disconnectionAt: record?.disconnectionAt, rowWrittenAt })) {
+        return { state: 'connecting', spent: true }
+      }
     }
+    return { state: 'connecting', qr: qrOf(instance, response) }
   }
 
   // Evolution returns an empty object in the moment between starting the
   // connection and the first QR being generated. Not an error — poll again.
   return { state: 'connecting' }
+}
+
+/** How long `startPairingCode` waits for a logout to leave the socket `close`. */
+const PAIRING_CODE_LOGOUT_WAIT_MS = 15_000
+
+/**
+ * Switch pairing from a QR scan to a phone-number pairing code (WhatsApp:
+ * Linked devices → Link a device → Link with phone number instead). For phones
+ * that refuse the QR, and for linking without a second screen.
+ *
+ * **Evolution takes the number only when it builds a socket.** `GET
+ * /instance/connect?number=` in `close` builds one in pairing-code mode, and
+ * from then on Evolution asks WhatsApp for a code at every QR rotation (the
+ * code changes with it) and hands it out with the QR object, so the ordinary
+ * poll (`getInstanceQr`) carries it from here. In `connecting` the same call
+ * returns the cached QR and ignores the number — so a socket already pairing by
+ * QR is logged out first. That logout is safe only on a socket that is not
+ * linked: a session that dropped (`sessionLost`) and is retrying sits in
+ * `connecting` too, and signing it out would cost the owner a re-link. Refused
+ * instead.
+ *
+ * Same `connect` discipline as everything else (`claimConnect`, #122): the
+ * logout releases the hold, so the claim right after it normally wins; when it
+ * does not, something else just connected and the caller is told to retry.
+ *
+ * A `connect` without the number later (the poll, after the QR limit or a code
+ * that ran out) builds a QR socket again; the page offers a new code then.
+ */
+export async function startPairingCode(
+  instance: AppInstance,
+  digits: string,
+): Promise<{ state: ConnectionState, qr?: InstanceQr }> {
+  const evolution = evolutionClientForInstance(instance)
+
+  const health = await getInstanceHealth(instance)
+  if (health.state === 'open') {
+    throw createError({ statusCode: 409, statusMessage: 'This WhatsApp account is already linked.' })
+  }
+  if (health.state === 'unknown') {
+    throw createError({
+      statusCode: 503,
+      statusMessage: 'Evolution did not say what state this account is in. Try again in a moment.',
+    })
+  }
+  if (health.sessionLost) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'This account is still linked and reconnecting, so it needs no new code. Reconnect it instead.',
+    })
+  }
+
+  if (health.state === 'connecting') {
+    await logoutInstance(instance)
+    const deadline = Date.now() + PAIRING_CODE_LOGOUT_WAIT_MS
+    let state: ConnectionState = await liveConnectionState(evolution, instance)
+    while (state !== 'close' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      state = await liveConnectionState(evolution, instance)
+    }
+    if (state !== 'close') {
+      console.warn(`[instances] pairing code for ${instance.id} (${instance.name}): still ${state} ${PAIRING_CODE_LOGOUT_WAIT_MS / 1000}s after logout`)
+      throw createError({
+        statusCode: 503,
+        statusMessage: 'WhatsApp is still releasing the previous code. Try again in a few seconds.',
+      })
+    }
+  }
+
+  if (!(await claimConnect(instance))) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'This account was asked to connect a moment ago. Wait a few seconds and try again.',
+    })
+  }
+  forgetInstanceStatus(instance.id)
+  await applyHistoryLimitBeforePairing(instance)
+
+  const response = await evolution<Record<string, any>>(
+    `/instance/connect/${encodeURIComponent(instance.name)}`,
+    { query: { number: digits } },
+  )
+
+  if (response?.error) {
+    // Handled, so Nitro would log nothing; the message is Evolution's own.
+    // The number is not logged: it is the account owner's.
+    console.error(`[instances] pairing-code connect of ${instance.id} (${instance.name}) failed: ${response.message}`)
+    throw createError({ statusCode: 502, statusMessage: 'Evolution could not start pairing by code' })
+  }
+
+  // Evolution answers after ~2 s, usually before the code exists: the code is
+  // requested once the first QR arrives. The pairing poll picks it up.
+  if (response?.pairingCode || response?.pairingCodeError) {
+    return { state: 'connecting', qr: qrOf(instance, response) }
+  }
+  return { state: 'connecting' }
+}
+
+/** Last refusal logged per connection, so a poll every 2 s logs a refusal once, not every tick. */
+const loggedRefusals = new Map<string, { reason: string, at: number }>()
+const REFUSAL_RELOG_MS = 10 * 60_000
+
+/**
+ * The QR object Evolution answered, as the page gets it. A pairing-code refusal
+ * is logged here — handled, so nothing else would — once per connection per
+ * reason (again after 10 minutes): WhatsApp's reason and code only, never the
+ * number, which is the account owner's.
+ */
+function qrOf(instance: AppInstance, response: Record<string, any>): InstanceQr {
+  const refusal = response.pairingCode ? undefined : pairingRefusalOf(response.pairingCodeError)
+  if (refusal) {
+    const last = loggedRefusals.get(instance.id)
+    const now = Date.now()
+    if (!last || last.reason !== refusal.reason || now - last.at > REFUSAL_RELOG_MS) {
+      rememberBounded(loggedRefusals, instance.id, { reason: refusal.reason, at: now }, 1000)
+      console.warn(`[instances] pairing code for ${instance.id} (${instance.name}) refused by WhatsApp: ${refusal.reason}${refusal.code ? ` (${refusal.code})` : ''}`)
+    }
+  }
+  else if (response.pairingCode) {
+    loggedRefusals.delete(instance.id)
+  }
+  return {
+    base64: response.base64,
+    code: response.code,
+    pairingCode: response.pairingCode,
+    ...(refusal ? { pairingCodeError: refusal } : {}),
+    count: response.count,
+  }
 }
 
 /**
