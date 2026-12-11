@@ -2334,7 +2334,7 @@ export async function logoutInstance(instance: AppInstance): Promise<void> {
   try {
     await evolution(`/instance/logout/${encodeURIComponent(instance.name)}`, { method: 'DELETE' })
   } catch (error) {
-    if (httpStatusOf(error) !== 400) throw error
+    if (httpStatusOf(error) !== 400) throw logoutFailure(instance, error)
   }
   // Display names held in shared caches go with the session: the next pairing
   // may be a different WhatsApp account (CLAUDE.md, "Shared caches").
@@ -2347,6 +2347,34 @@ export async function logoutInstance(instance: AppInstance): Promise<void> {
   // Best effort: a hold left running only delays the next QR by its length.
   await releaseConnectHold(instance).catch(error =>
     console.error(`[instances] could not release the connect hold of ${instance.id}:`, error))
+}
+
+/**
+ * Evolution refused a logout for a reason other than "already disconnected".
+ *
+ * Seen in production: the socket had just dropped (`Connection Closed`, 428
+ * inside Evolution) while Evolution was still retrying it, and Baileys' logout
+ * has nothing to send on — Evolution answers that as a bare 500. Left
+ * unhandled it reached the owner as "500 Internal Server Error" with nothing
+ * to act on. A handled 503 says the account is as it was and to try again;
+ * handled errors are not logged by Nitro, so the cause is logged here.
+ */
+function logoutFailure(instance: AppInstance, error: unknown): Error {
+  const status = httpStatusOf(error)
+  if (status === undefined) {
+    console.error(`[instances] logout of ${instance.id} (${instance.name}) failed before Evolution answered:`, error)
+  } else {
+    const message = (error as { data?: { response?: { message?: unknown } } }).data?.response?.message
+    console.error(
+      `[instances] Evolution refused the logout of ${instance.id} (${instance.name}) with ${status}`
+      + (message === undefined ? '' : `: ${JSON.stringify(message).slice(0, 300)}`),
+    )
+  }
+  return createError({
+    statusCode: 503,
+    statusMessage: 'WhatsApp could not sign this device out right now — the connection may be reconnecting. '
+      + 'Nothing was changed; try again in a minute.',
+  })
 }
 
 async function recordLoggedOut(instance: AppInstance): Promise<void> {
@@ -2375,12 +2403,24 @@ export async function enableFullHistorySync(instance: AppInstance): Promise<void
   // Before anything changes: refused, the account stays linked.
   if (await historyLimited(instance)) throw fullHistoryLimitError()
 
-  await writeSyncFullHistory(instance, true)
+  const changed = await writeSyncFullHistory(instance, true)
 
   // The new setting only reaches Baileys when the socket is next constructed, and
   // that only counts as a fresh device link — the thing that triggers a history
   // sync — if the stored credentials are gone. Logging out removes them.
-  await logoutInstance(instance)
+  try {
+    await logoutInstance(instance)
+  } catch (error) {
+    // Still linked from the earlier, partial import: left on, the setting would
+    // make `recentHistoryOnly()` call that history full — to the model and to
+    // the dashboard, which then hides Import full history. Best effort; a
+    // failure here is logged and the logout's own error stands.
+    if (changed) {
+      await writeSyncFullHistory(instance, false).catch(revertError =>
+        console.error(`[instances] could not turn full-history sync back off for ${instance.id} after its logout failed:`, revertError))
+    }
+    throw error
+  }
 }
 
 /**
