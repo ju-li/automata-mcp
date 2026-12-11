@@ -64,7 +64,7 @@ services:
     networks: [app]
 
   evolution:
-    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.0@sha256:029b8e5d48a94df667cbf8fc832f5278a3ae50835252ad9298bc8f4be04da7d6
+    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:21ff286a69e2445718d1d7b4111e5c1e889644d5efd8299422a1489d71f3b79a
     profiles: [whatsapp]
     restart: unless-stopped
     depends_on:

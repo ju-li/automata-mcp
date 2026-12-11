@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.0**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.3**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -186,10 +186,28 @@ What the fork changes, and why we run it:
   - **A refused pairing code no longer stops the QR code.** When WhatsApp
     refuses a code (for example `rate-overlimit`), Evolution logs
     `Pairing code request refused: …` and still sends the QR code, with no
-    pairing code. The pairing screen then waits, and after 45 s says no code
-    came; one already on screen reads as expired.
+    pairing code. On 3.6.0 the pairing screen can only wait, and after 45 s
+    says no code came; 3.6.1 says why (below).
   - **Receipts no longer set a timestamp in `messages.update`.** The app reads
     only the receipt's status from `"MessageUpdate"`, so nothing changes.
+- **Refusals say what they are** (3.6.1–3.6.3, no database migration):
+  - **Pairing code** (3.6.1). `GET /instance/connect` carries
+    `pairingCodeError: { reason }` beside `pairingCode: null` when WhatsApp
+    refused the code. The pairing screen shows the reason at once and signs
+    the code socket out, so Evolution stops asking (see "Pairing with a
+    phone-number code").
+  - **Routes that need WhatsApp answer `400 The "<name>" instance is not
+    connected`** for an account with no socket (3.6.2): one stored `close`,
+    which Evolution loads at boot without connecting. Sends report it as the
+    connection being down, as before, but it does not count as evidence of a
+    stuck socket.
+  - **Group lookups answer by status** (3.6.2, 3.6.3). A group the account
+    is not in answers `403`, an unknown group `404`; before, both were a
+    `404` whose second line held WhatsApp's error. Anything else is a `500`
+    whose `reason` (3.6.3) says `rate-overlimit`, `connection-closed`,
+    `timed-out` or `unknown`. The app reads both formats, so a stock 2.3.7
+    server keeps working. On 3.6.2 alone the `500` names no reason: a
+    rate limit or dead socket there reads as an ordinary failed lookup.
 
 ### Moving from stock Evolution 2.3.7
 
