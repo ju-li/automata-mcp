@@ -1080,4 +1080,24 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX mcp_weekly_usage_week_idx ON app.mcp_weekly_usage (week_start);
     `,
   },
+  {
+    name: '0035_whatsapp_group_refresh_requests',
+    sql: /* sql */ `
+      -- When someone last asked for this group's name to be looked up again:
+      -- the Refresh name button in the dashboard's Chats list, or Evolution's
+      -- groups.update webhook (a rename). A request newer than checked_at puts
+      -- the group first in the account's next lookup run, ahead of the
+      -- seven-day refresh; the run's own pacing is unchanged. The lookup that
+      -- follows moves checked_at past it, which is what spends it.
+      --
+      -- checked_at becomes nullable: a group Evolution named from "Chat".name
+      -- and no lookup ever touched gets its row from the request, before any
+      -- lookup — NULL there means never looked up, which is what the code
+      -- already read an absent row as.
+      ALTER TABLE app.whatsapp_groups
+        ALTER COLUMN checked_at DROP NOT NULL,
+        ALTER COLUMN checked_at DROP DEFAULT,
+        ADD COLUMN requested_at timestamptz;
+    `,
+  },
 ]
