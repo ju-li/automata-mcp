@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpDownIcon, ChevronDownIcon, ChevronUpIcon, SearchIcon, UserIcon, UsersIcon } from '@lucide/vue'
+import { ArrowUpDownIcon, ChevronDownIcon, ChevronUpIcon, RefreshCwIcon, SearchIcon, UserIcon, UsersIcon } from '@lucide/vue'
 import { TELEGRAM_HISTORY_MESSAGES_PER_CHAT } from '#shared/history'
 
 /**
@@ -166,6 +166,27 @@ async function loadMore(chat: ScopedChat) {
   }
   loadingMore.value.delete(chat.jid)
 }
+/**
+ * WhatsApp groups: ask for the group's name to be looked up again — a rename
+ * otherwise shows only after the weekly refresh. The server queues it first in
+ * the account's next paced lookup and never asks WhatsApp itself, so the new
+ * name arrives later, not in this response. One pending per row here.
+ */
+const refreshing = ref(new Set<string>())
+
+async function refreshName(chat: ScopedChat) {
+  if (refreshing.value.has(chat.jid)) return
+  refreshing.value.add(chat.jid)
+  await run(
+    () => $fetch<{ queued: boolean }>(`/api/instances/${props.instanceId}/chats/refresh-name`, { method: 'POST', body: { jid: chat.jid } }),
+    {
+      success: `Asking WhatsApp for this group's current name. It shows here within 15 minutes — reopen the list to see it.`,
+      failure: 'Could not refresh the group name',
+    },
+  )
+  refreshing.value.delete(chat.jid)
+}
+
 const stamp = new Intl.DateTimeFormat(undefined, {
   day: '2-digit',
   month: 'short',
@@ -285,7 +306,20 @@ function formatLastActivity(chat: ScopedChat): string {
                       <UserIcon v-else class="size-3.5 text-muted-foreground" />
                     </span>
                     <div class="min-w-0">
-                      <span class="block truncate" :title="chat.name">{{ chat.name }}</span>
+                      <span class="flex items-center gap-1.5">
+                        <span class="truncate" :title="chat.name">{{ chat.name }}</span>
+                        <button
+                          v-if="kind === 'whatsapp' && chat.isGroup"
+                          type="button"
+                          class="shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-50"
+                          title="Refresh name — renamed in WhatsApp? Ask for the current name"
+                          aria-label="Refresh group name"
+                          :disabled="refreshing.has(chat.jid)"
+                          @click="refreshName(chat)"
+                        >
+                          <RefreshCwIcon class="size-3" :class="{ 'animate-spin': refreshing.has(chat.jid) }" />
+                        </button>
+                      </span>
                       <span v-if="historyLine(chat)" class="block text-xs text-muted-foreground">
                         {{ historyLine(chat) }}
                         <template v-if="chat.historyStopped === 'count'">

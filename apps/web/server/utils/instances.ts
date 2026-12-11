@@ -376,7 +376,8 @@ export async function provisionWhatsappInstance(
 let webhookUrlWarned = false
 
 /**
- * Subscribe this connection's Evolution instance to `CONNECTION_UPDATE`.
+ * Subscribe this connection's Evolution instance to `CONNECTION_UPDATE`, and to
+ * `GROUPS_UPDATE` where the server accepts it.
  *
  * Per-instance rather than global, for two separate reasons:
  *
@@ -389,6 +390,14 @@ let webhookUrlWarned = false
  *   `WEBHOOK_GLOBAL_URL` pointing at this deployment, and no reason to: it is
  *   the user's own server. Without this call those connections would deliver
  *   nothing, and their owners would be the only ones not told when they broke.
+ *
+ * **`GROUPS_UPDATE` with a fallback.** Evolution emits `groups.update` (a group
+ * renamed) under that name, but its `/webhook/set` validator lists only
+ * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.5
+ * answer 400 to `GROUPS_UPDATE`, so no per-instance webhook can receive renames
+ * there. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
+ * keeps its disconnect alerts and group names fall back to the paced
+ * refresh. The retry costs one request an hour per such connection.
  *
  * Uses the instance's own token. Evolution's guard accepts it for this route, so
  * the no-global-key rule in `credentialsForInstance()` is not in play.
@@ -418,8 +427,7 @@ export async function registerConnectionWebhook(instance: AppInstance): Promise<
   if (!creds) return
 
   const evolution = createEvolutionClient(creds)
-
-  await evolution(`/webhook/set/${encodeURIComponent(instance.name)}`, {
+  const register = (events: string[]) => evolution(`/webhook/set/${encodeURIComponent(instance.name)}`, {
     method: 'POST',
     body: {
       webhook: {
@@ -432,12 +440,21 @@ export async function registerConnectionWebhook(instance: AppInstance): Promise<
         // One URL for every event, not one path per event.
         byEvents: false,
         base64: false,
-        // Only this one. `MESSAGES_UPSERT` would deliver every message this
-        // account receives to an endpoint that has no use for them.
-        events: ['CONNECTION_UPDATE'],
+        // `MESSAGES_UPSERT` would deliver every message this account receives
+        // to an endpoint that has no use for them; `GROUPS_UPDATE` is rare (a
+        // group's subject or settings changed) and only queues a lookup.
+        events,
       },
     },
   })
+
+  try {
+    await register(['CONNECTION_UPDATE', 'GROUPS_UPDATE'])
+  }
+  catch (error) {
+    if (httpStatusOf(error) !== 400) throw error
+    await register(['CONNECTION_UPDATE'])
+  }
 }
 
 /**

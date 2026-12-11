@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AppInstance } from './app-db'
 import type { EvolutionClient } from './evolution'
+import { createEvolutionClient, credentialsForInstance } from './evolution'
 import { canReadMessages, readGroupChatNames } from './evolution-db'
 import { classifyGroupLookupFailure } from './group-lookup-failure'
 import { rememberBounded } from './lookup-cache'
@@ -54,6 +55,19 @@ import { rememberBounded } from './lookup-cache'
  * Groups the account is no longer in are not looked up for
  * `GROUP_GONE_RETRY_MS` (`gone_at`), once WhatsApp has said so.
  *
+ * **A rename can jump the queue, never the pacing** (`requestGroupRefresh`).
+ * Two things ask: the Refresh name button in the dashboard's Chats list, and
+ * Evolution's `groups.update` webhook, which Baileys emits when a group's
+ * subject changes. Either writes `requested_at`; a request newer than the
+ * group's last lookup puts it first in the next run — ahead of unnamed groups,
+ * past the seven-day wait and past `gone_at` (an event about the group says the
+ * account may be back in it). The run itself is the same: same lease, same
+ * interval, same four lookups, and the lookup is what spends the request. The
+ * webhook is unsigned when no secret is set, so its payload is a hint and
+ * nothing more: the new subject is read from WhatsApp, never from the delivery,
+ * and only groups this account already knows can be asked for — a forged post
+ * can reorder the account's own queue, not add to it.
+ *
  * At the rates below an account costs WhatsApp at most a few dozen queries an
  * hour, spaced out, and a few hundred groups refresh over a working day each
  * week.
@@ -91,8 +105,11 @@ import { rememberBounded } from './lookup-cache'
  *
  * Staleness, stated once and relied on by `chats.ts`:
  *
- *   - a renamed group shows its old subject until its next lookup — up to
- *     `GROUP_REFRESH_AGE_MS`, longer while the account is disconnected;
+ *   - a renamed group shows its old subject until its next lookup: the next
+ *     run after a request (the webhook, the button) — up to
+ *     `GROUP_LOOKUP_INTERVAL_MS`, and the run starts with a read — else up to
+ *     `GROUP_REFRESH_AGE_MS`; longer either way while the account is
+ *     disconnected;
  *   - a group the account left keeps whatever name it had; its lookups are
  *     refused, so after `GROUP_MAX_AGE_MS` only `"Chat".name` names it;
  *   - logging out clears nothing — a subject belongs to the group, not to the
@@ -134,6 +151,10 @@ const GROUP_LOOKUP_FAILURE_EXPONENT_CAP = 10
 const GROUP_MAX_AGE_MS = 30 * 24 * 60 * 60_000
 /** A group WhatsApp said the account is not in is asked about again after this long — in case it rejoined. */
 const GROUP_GONE_RETRY_MS = 30 * 24 * 60 * 60_000
+/** Most groups one `requestGroupRefresh` call asks about; a run takes four anyway. */
+const MAX_REQUESTED_PER_CALL = 50
+/** Shortest gap between two refreshes a request starts for one account, per process. */
+const GROUP_REQUEST_KICK_MS = 30_000
 /** Groups remembered per account as asked for and unnamed (`noteUnnamed`). */
 const MAX_NOTED_UNNAMED = 500
 /** What Evolution's `groupJidSchema` accepts; anything else is never looked up. */
@@ -207,13 +228,71 @@ function noteUnnamed(instanceId: string, jids: readonly string[]): void {
   for (const jid of usable) rememberBounded(noted, jid, true, MAX_NOTED_UNNAMED)
 }
 
+// ── requests ────────────────────────────────────────────────────────────────
+
+/** Per account, when this process last started a refresh for a request. */
+const lastRequestKick = new Map<string, number>()
+
+/**
+ * Ask for these groups' names to be looked up again, first in the account's
+ * next run — see the header. Answers how many were queued, or `undefined` when
+ * the app database could not be read or written (logged).
+ *
+ * Only groups this account already knows count — a `"Chat"` row, a stored row,
+ * or a group a caller recently asked to name — since the webhook that calls
+ * this may be a stranger's post, and an unknown id would otherwise join the
+ * account's queue for good. The rest are dropped silently: answering which ids
+ * are known would turn the webhook into an oracle.
+ *
+ * Then the process cache is marked stale and, at most once per
+ * `GROUP_REQUEST_KICK_MS` per account, a refresh is started — which runs the
+ * lookup now if the account's lease is free, else leaves the request for the
+ * next run a read starts. Never waits on WhatsApp.
+ */
+export async function requestGroupRefresh(instance: AppInstance, jids: readonly string[]): Promise<number | undefined> {
+  const asked = [...new Set(jids.filter(jid => GROUP_JID.test(jid)))].slice(0, MAX_REQUESTED_PER_CALL)
+  if (!asked.length) return 0
+
+  const sources = await groupSources(instance)
+  if (!sources) return undefined
+  const noted = unnamedByAccount.get(instance.id)
+  const known = new Set([...sources.chatJids, ...sources.stored.keys(), ...(noted?.keys() ?? [])])
+  const wanted = asked.filter(jid => known.has(jid))
+  if (!wanted.length) return 0
+
+  try {
+    const sql = await appDb()
+    await sql`
+      INSERT INTO app.whatsapp_groups (instance_id, jid, requested_at)
+      SELECT ${instance.id}, jid, now() FROM unnest(${wanted}::text[]) AS jid
+      ON CONFLICT (instance_id, jid) DO UPDATE SET requested_at = now()`
+  }
+  catch (error) {
+    console.warn(`[groups] could not store a group refresh request for connection ${instance.id}:`, error instanceof Error ? error.message : error)
+    return undefined
+  }
+
+  groupCache.expire(instance.id)
+  const now = Date.now()
+  const creds = credentialsForInstance(instance)
+  if (creds && now - (lastRequestKick.get(instance.id) ?? 0) >= GROUP_REQUEST_KICK_MS) {
+    rememberBounded(lastRequestKick, instance.id, now, MAX_NOTED_ACCOUNTS)
+    // Serves the cached names and starts the refresh in the background; a cold
+    // process waits only on the two database reads of the seed.
+    await groupNamesFor(instance, createEvolutionClient(creds), [])
+  }
+  return wanted.length
+}
+
 // ── sources ─────────────────────────────────────────────────────────────────
 
 interface StoredGroup extends GroupInfo {
   /** The last successful lookup. Absent when every lookup of it failed. */
   fetchedAt?: string
-  /** The last lookup, successful or not. */
-  checkedAt: string
+  /** The last lookup, successful or not. Absent when a request made the row before any lookup. */
+  checkedAt?: string
+  /** The last request to look it up again (`requestGroupRefresh`); open while newer than `checkedAt`. */
+  requestedAt?: string
   /** When WhatsApp last said the account is not in this group; cleared by an answer. */
   goneAt?: string
 }
@@ -292,8 +371,8 @@ async function readChatNames(instance: AppInstance): Promise<Map<string, string 
 async function readStoredGroups(instanceId: string): Promise<Map<string, StoredGroup> | undefined> {
   try {
     const sql = await appDb()
-    const rows = await sql<Array<{ jid: string, subject?: string, size?: number, fetched_at?: string, checked_at: string, gone_at?: string }>>`
-      SELECT jid, subject, size, fetched_at, checked_at, gone_at
+    const rows = await sql<Array<{ jid: string, subject?: string, size?: number, fetched_at?: string, checked_at?: string, gone_at?: string, requested_at?: string }>>`
+      SELECT jid, subject, size, fetched_at, checked_at, gone_at, requested_at
       FROM app.whatsapp_groups
       WHERE instance_id = ${instanceId}`
 
@@ -303,6 +382,7 @@ async function readStoredGroups(instanceId: string): Promise<Map<string, StoredG
       fetchedAt: row.fetched_at,
       checkedAt: row.checked_at,
       goneAt: row.gone_at,
+      requestedAt: row.requested_at,
     }]))
   }
   catch (error) {
@@ -424,7 +504,9 @@ function classifyLookupFailure(error: unknown): LookupFailure {
 /**
  * Which groups this run asks about, best first, at most `GROUP_LOOKUPS_PER_RUN`.
  *
- * Unnamed groups first — those a caller asked to label before the rest — then
+ * Groups with an open refresh request first (`requestGroupRefresh`), whatever
+ * their age or `gone_at`, oldest request first. Then unnamed groups — those a
+ * caller asked to label before the rest — then
  * named ones due a refresh: oldest lookup first among groups a lookup has
  * answered, then groups no lookup ever answered or one said the account left
  * (mostly dead, #178). Groups seen gone within `GROUP_GONE_RETRY_MS` are not
@@ -434,22 +516,27 @@ function dueLookups(sources: GroupSources, noted: ReadonlyMap<string, true>): st
   const now = Date.now()
   const known = new Set([...sources.chatJids, ...sources.stored.keys(), ...noted.keys()])
 
-  const candidates: Array<{ jid: string, rank: number, checkedAt: number }> = []
+  const candidates: Array<{ jid: string, rank: number, order: number }> = []
   for (const jid of known) {
     if (!GROUP_JID.test(jid)) continue
     const stored = sources.stored.get(jid)
-    if (stored?.goneAt && now - Date.parse(stored.goneAt) < GROUP_GONE_RETRY_MS) continue
     const checkedAt = stored?.checkedAt ? Date.parse(stored.checkedAt) : Number.NEGATIVE_INFINITY
+    const requestedAt = stored?.requestedAt ? Date.parse(stored.requestedAt) : Number.NaN
+    if (requestedAt > checkedAt) {
+      candidates.push({ jid, rank: -1, order: requestedAt })
+      continue
+    }
+    if (stored?.goneAt && now - Date.parse(stored.goneAt) < GROUP_GONE_RETRY_MS) continue
     const named = Boolean(sources.merged.get(jid)?.subject)
     const age = now - checkedAt
     if (named ? age < GROUP_REFRESH_AGE_MS : age < GROUP_UNNAMED_RETRY_MS) continue
     const answeredBefore = Boolean(stored?.fetchedAt) && !stored?.goneAt
     const rank = !named ? (noted.has(jid) ? 0 : 1) : answeredBefore ? 2 : 3
-    candidates.push({ jid, rank, checkedAt })
+    candidates.push({ jid, rank, order: checkedAt })
   }
 
   return candidates
-    .sort((a, b) => a.rank - b.rank || a.checkedAt - b.checkedAt)
+    .sort((a, b) => a.rank - b.rank || a.order - b.order)
     .slice(0, GROUP_LOOKUPS_PER_RUN)
     .map(candidate => candidate.jid)
 }

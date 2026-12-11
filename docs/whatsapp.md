@@ -730,6 +730,19 @@ Worth knowing before you go looking for a bug:
   alone, and a warning says so in the log. Chats and their last messages are
   read live; only group names lag.
 
+  Two things move a renamed group to the front of that queue, so its new name
+  shows within about 15 minutes instead of a week: **Refresh name** (the small
+  arrow beside a group in the dashboard's Chats list, open to anyone who can
+  see the connection), and Evolution's `groups.update` webhook, which it sends
+  when a group is renamed. Neither asks WhatsApp anything itself — the next
+  paced run does, at the same rate as always — and the webhook's payload is
+  only a hint: the name shown is the one WhatsApp gives that lookup. The
+  webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a
+  per-instance webhook: stock 2.3.7 and `evolution-api-reforged` up to 3.6.5
+  list only `GROUP_UPDATE`, which never fires, and refuse the real name. The
+  app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
+  servers renames wait for Refresh name or the weekly lookup.
+
   Groups the account has left keep a chat row, so they get looked up too, and
   WhatsApp refuses: such a group is marked gone, keeps its last name, and is
   not asked about again for 30 days. The log says so at info level — that is
