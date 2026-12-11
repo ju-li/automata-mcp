@@ -62,7 +62,7 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
   if (code === undefined || !LOGOUT_CODES.has(code)) return undefined
 
   const error = errorOf(stored)
-  if (typeof error?.message === 'string' && error.message === 'Intentional Logout') return undefined
+  if (boomMessage(error) === 'Intentional Logout') return undefined
   const data = error?.data && typeof error.data === 'object' ? error.data as Record<string, unknown> : {}
   const location = token(data.location)
 
@@ -138,6 +138,18 @@ function errorOf(stored: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object') return undefined
   const error = (value as { error?: unknown }).error
   return error && typeof error === 'object' ? error as Record<string, unknown> : undefined
+}
+
+/**
+ * The Boom's message. `JSON.stringify` drops `Error.message` (not enumerable),
+ * so the stored object carries it only as `output.payload.message`; a bare
+ * `message` is read too, should a serialiser ever keep it.
+ */
+function boomMessage(error: Record<string, unknown> | undefined): string | undefined {
+  const output = error?.output && typeof error.output === 'object' ? error.output as Record<string, unknown> : undefined
+  const payload = output?.payload && typeof output.payload === 'object' ? output.payload as Record<string, unknown> : undefined
+  const message = payload?.message ?? error?.message
+  return typeof message === 'string' ? message : undefined
 }
 
 function token(value: unknown): string | undefined {
