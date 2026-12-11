@@ -22,6 +22,7 @@
     "test:jid": "node --test apps/web/test/chat-jid.test.mjs",
     "test:pairing-number": "node --test apps/web/test/pairing-number.test.mjs",
     "test:whatsapp-logout": "node --test apps/web/test/whatsapp-logout.test.mjs",
+    "test:group-lookup": "node --test apps/web/test/group-lookup-failure.test.mjs",
     "bridge:dev": "pnpm --filter telegram-bridge dev",
     "bridge:typecheck": "pnpm --filter telegram-bridge typecheck",
     "cloud:dev": "pnpm --filter cloud dev",
