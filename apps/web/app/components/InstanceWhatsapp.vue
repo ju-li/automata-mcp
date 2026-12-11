@@ -62,6 +62,11 @@ interface StatusResponse {
    * and refuses a full-history import. Decided by the server.
    */
   historyLimitedByPlan?: boolean
+  /**
+   * The current pairing asked WhatsApp for the full history, so it has been
+   * imported or is still arriving. Absent = unknown. Decided by the server.
+   */
+  fullHistoryImported?: boolean
 }
 
 interface QrResponse {
@@ -575,9 +580,9 @@ watch(now, () => {
  * link. So they differ in the endpoint they call and in what to tell the user,
  * and in nothing else.
  *
- * The failure text is a generic on purpose — these answer "Not found" or a bare
- * Evolution status, which is a worse thing to show someone than the sentence
- * below.
+ * The failure toast shows the server's message under the title: a logout
+ * Evolution refused answers a 503 that says nothing changed and to retry
+ * (`logoutFailure`), which is what the owner needs to read.
  */
 /**
  * Which of the two is signing the device out right now. Evolution's logout
@@ -600,7 +605,7 @@ function backToPairing(path: 'logout' | 'resync', success: string, failure: stri
       restartPairing()
       await refresh()
     },
-    { success, failure, preferServerMessage: false },
+    { success, failure },
   ).finally(() => {
     signingOut.value = null
   })
@@ -1002,6 +1007,11 @@ const importHistory = () => backToPairing(
           to import an account's full history.
         </UpgradeLink>
       </p>
+      <p v-else-if="data?.fullHistoryImported" class="text-xs text-muted-foreground">
+        This account was linked with its full history, which WhatsApp hands over
+        in batches after the scan — on a large account older conversations keep
+        arriving for an hour or more, so these counts can still be climbing.
+      </p>
       <p v-else class="text-xs text-muted-foreground">
         WhatsApp hands over its history only at the moment a device is linked, so
         these counts are the import from pairing plus everything since.
@@ -1057,9 +1067,11 @@ const importHistory = () => backToPairing(
 
           <!-- Hidden rather than left to fail: the server refuses it with 402
                on a plan limited to recent history, and the note above says
-               why and where to upgrade. -->
+               why and where to upgrade. Hidden too once the pairing already
+               asked for the full history: pressed then, it signs the device
+               out mid-import and starts over at the next scan. -->
           <ConfirmAction
-            v-if="!data?.historyLimitedByPlan"
+            v-if="!data?.historyLimitedByPlan && !data?.fullHistoryImported"
             label="Import full history"
             title="Import this account's full history?"
             confirm-label="Disconnect and import"
