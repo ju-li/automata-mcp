@@ -12,9 +12,14 @@
  *   - **reforged ≥ 3.6.2** (fork #116): WhatsApp's `forbidden` is 403
  *     `This account is not a participant of group "<jid>"`, `item-not-found`
  *     is 404 `Group "<jid>" not found`, and everything else is 500
- *     `Error fetching group info` with **no cause text** — so a rate limit or
- *     a dead socket cannot be told from any other failure there (fork #120
- *     asks for a reason token).
+ *     `Error fetching group info` with **no cause text**.
+ *   - **reforged ≥ 3.6.3** (fork #120/#121): that 500 also carries
+ *     `response.reason`, one of `rate-overlimit`, `connection-closed`,
+ *     `timed-out`, `unknown` — chosen by Evolution from a fixed set, never its
+ *     error text. Read only on a 500 and only from that set: `rate-overlimit`
+ *     = throttled, `connection-closed` = dead-socket evidence, the rest (and
+ *     anything else) = other. On 3.6.2 it is absent, and a rate limit or a dead
+ *     socket reads as any other failure.
  *
  * **Gone only on an exact match**, status and text both: an unrecognised
  * answer must fail safe into the account's back-off, never skip it.
@@ -32,7 +37,12 @@ export interface GroupLookupVerdict {
    * are Evolution's wording, not the cause.
    */
   causes: string[]
+  /** Evolution named a dead socket itself (3.6.3 `reason: 'connection-closed'`). */
+  deadSocket?: boolean
 }
+
+/** reforged ≥ 3.6.3's `response.reason` on a failed group query's 500. */
+const REASONS = new Set(['rate-overlimit', 'connection-closed', 'timed-out', 'unknown'])
 
 /** WhatsApp's answers meaning "the account is not in this group" — standard XMPP error conditions (2.3.7 shape). */
 const NOT_A_MEMBER = /^(?:Error: )?(?:forbidden|item-not-found|not-authorized)$/i
@@ -49,6 +59,7 @@ export function classifyGroupLookupFailure(
   status: number | undefined,
   entries: readonly unknown[],
   fallback: string,
+  reasonField?: unknown,
 ): GroupLookupVerdict {
   const texts = entries.filter((e): e is string => typeof e === 'string').map(e => e.trim())
   const stock = texts.length > 1 && STOCK_ENVELOPE.test(texts[0]!)
@@ -65,5 +76,9 @@ export function classifyGroupLookupFailure(
     if (status === 403 && NOT_A_PARTICIPANT.test(texts[0]!)) return { kind: 'gone', reason, causes }
     if (status === 404 && GROUP_NOT_FOUND.test(texts[0]!)) return { kind: 'gone', reason, causes }
   }
-  return { kind: 'other', reason, causes }
+  const named = status === 500 && typeof reasonField === 'string' && REASONS.has(reasonField) ? reasonField : undefined
+  const logged = named ? `${reason} (${named})`.slice(0, MAX_REASON) : reason
+  if (named === 'rate-overlimit') return { kind: 'throttled', reason: logged, causes }
+  if (named === 'connection-closed') return { kind: 'other', reason: logged, causes, deadSocket: true }
+  return { kind: 'other', reason: logged, causes }
 }

@@ -62,3 +62,33 @@ test('no body: the request error is the reason', () => {
   assert.equal(verdict.kind, 'other')
   assert.equal(verdict.reason, 'fetch failed')
 })
+
+test('reforged >= 3.6.3: the 500\'s reason names a rate limit or a dead socket', () => {
+  const generic = ['Error fetching group info']
+  const limited = classifyGroupLookupFailure(500, generic, 'x', 'rate-overlimit')
+  assert.equal(limited.kind, 'throttled')
+  assert.equal(limited.reason, 'Error fetching group info (rate-overlimit)')
+
+  const dead = classifyGroupLookupFailure(500, generic, 'x', 'connection-closed')
+  assert.equal(dead.kind, 'other')
+  assert.equal(dead.deadSocket, true)
+
+  for (const reason of ['timed-out', 'unknown']) {
+    const verdict = classifyGroupLookupFailure(500, generic, 'x', reason)
+    assert.equal(verdict.kind, 'other')
+    assert.equal(verdict.deadSocket, undefined)
+  }
+})
+
+test('a reason outside the set, or off a 500, is ignored', () => {
+  const generic = ['Error fetching group info']
+  assert.equal(classifyGroupLookupFailure(500, generic, 'x', 'Rate-Overlimit').kind, 'other')
+  assert.equal(classifyGroupLookupFailure(500, generic, 'x', 'connection-closed; drop table').deadSocket, undefined)
+  assert.equal(classifyGroupLookupFailure(500, generic, 'x', 42).kind, 'other')
+  assert.equal(classifyGroupLookupFailure(400, ['The "i-abc" instance is not connected'], 'x', 'connection-closed').deadSocket, undefined)
+  assert.equal(classifyGroupLookupFailure(503, generic, 'x', 'rate-overlimit').kind, 'other')
+})
+
+test('a reason never turns a 403/404 into anything but gone', () => {
+  assert.equal(classifyGroupLookupFailure(403, [`This account is not a participant of group "${JID}"`], 'x', 'rate-overlimit').kind, 'gone')
+})
