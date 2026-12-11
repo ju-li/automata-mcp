@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CheckIcon } from '@lucide/vue'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
-import { FREE_TOOL_CALLS_PER_WEEK } from '#shared/plan-copy'
+import { FREE_TOOL_CALLS_PER_WEEK, PRO_PRICE_USD } from '#shared/plan-copy'
 
 const { refresh } = useSession()
 const route = useRoute()
@@ -57,7 +57,7 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
   {
     id: 'pro',
     name: 'Pro',
-    price: '$19/month',
+    price: `${formatUsd(PRO_PRICE_USD)}/month`,
     note: '7-day free trial. Card required; cancel any time before it ends.',
     features: [
       'Unlimited connections',
@@ -71,6 +71,19 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
   },
 ]
 const chosen = computed(() => plans.find(p => p.id === plan.value))
+
+// The running promotion's price for Pro, when Stripe has the code live (the
+// signup policy carries `discount` only then). Checkout applies the same code,
+// so the price shown is the price charged — base price only; seats past the
+// included five are billed on top either way.
+const proOffer = computed(() => {
+  const promo = policy.value?.promo
+  const offer = promo?.discount && discountedPrice(PRO_PRICE_USD, promo.discount)
+  if (!offer) return undefined
+  const base = formatUsd(PRO_PRICE_USD)
+  const terms = offer.term ? `${offer.price}/month ${offer.term}, then ${base}.` : `${offer.price}/month.`
+  return { price: offer.price, line: `${promo.holiday} offer: ${terms} ${promo.code} is applied at checkout.` }
+})
 
 async function submit() {
   error.value = ''
@@ -128,10 +141,16 @@ async function submit() {
           <h2 class="font-heading text-lg font-semibold">
             {{ option.name }}
           </h2>
-          <span class="text-sm font-medium">{{ option.price }}</span>
+          <span v-if="option.id === 'pro' && proOffer" class="text-sm font-medium">
+            <s class="mr-1 font-normal text-muted-foreground">{{ formatUsd(PRO_PRICE_USD) }}</s>{{ proOffer.price }}/month
+          </span>
+          <span v-else class="text-sm font-medium">{{ option.price }}</span>
         </div>
         <p class="pb-2 text-sm text-muted-foreground">
           {{ option.note }}
+          <span v-if="option.id === 'pro' && proOffer" class="mt-1 block font-medium text-foreground">
+            {{ proOffer.line }}
+          </span>
         </p>
         <ul class="grid grid-rows-subgrid text-sm" :style="{ gridRow: `span ${option.features.length}` }">
           <li v-for="feature in option.features" :key="feature" class="flex items-start gap-2">

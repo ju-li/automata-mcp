@@ -5,14 +5,17 @@
  * `billing` tells it to ask for a plan first — only ever true on the hosted
  * offering; a self-hosted deployment never shows a plan picker. `promo` is the
  * running promotion (NUXT_PROMO, utils/promo.ts), hosted only, so the plan
- * picker can carry the same banner a signed-in Free organization sees. Public
- * on purpose: the banner exists to advertise the code.
+ * picker can carry the same banner a signed-in Free organization sees, with
+ * `discount` (from Stripe, via the cloud service) when the code is live there,
+ * for the Pro price. Public on purpose: the banner exists to advertise the code.
  */
 export default defineEventHandler(async () => {
+  const promo = hostedMode() ? activePromo() : undefined
+  const discount = promo && await promoDiscount(promo.code)
   return {
     selfSignup: await selfSignupPolicy(),
     verification: emailVerificationRequired(),
     billing: hostedMode(),
-    ...(hostedMode() && { promo: activePromo() }),
+    ...(promo && { promo: { ...promo, ...(discount && { discount }) } }),
   }
 })

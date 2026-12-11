@@ -13,6 +13,18 @@ export interface SessionPromo {
   endsOn: string
   code: string
   details: string
+  /**
+   * What it takes off, from Stripe — signup policy only, and only when the
+   * code is live there (server/utils/promo.ts `promoDiscount`).
+   */
+  discount?: {
+    percentOff?: number
+    /** Smallest currency unit, with `currency`. */
+    amountOff?: number
+    currency?: string
+    duration: 'once' | 'repeating' | 'forever'
+    durationInMonths?: number
+  }
 }
 
 export interface SessionMembership {

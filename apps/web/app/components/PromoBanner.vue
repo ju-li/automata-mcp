@@ -12,8 +12,9 @@
 // fetches that policy under the same key; this component fetches it too, since
 // on a server render it is rendered before the page has run.
 //
-// The code is a Stripe promotion code typed on the Checkout page. Only admins
-// can reach Billing; members are told to ask one.
+// The code is a Stripe promotion code, applied at Checkout for the customer
+// while the promotion runs (billing/checkout.post.ts). Only admins can reach
+// Billing; members are told to ask one.
 const route = useRoute()
 const { user, isAdmin } = useSession()
 const { promo: orgPromo } = usePlan()
@@ -34,7 +35,7 @@ const promo = computed(() => {
       {{ promo.holiday }} offer: {{ promo.details }} with code
       <code class="rounded bg-primary-foreground/10 px-1.5 py-0.5 font-mono font-semibold">{{ promo.code }}</code>.
       <template v-if="!user">
-        Choose Pro and enter it at checkout.
+        Choose Pro and it's applied at checkout.
       </template>
       <NuxtLink v-else-if="isAdmin" to="/billing" class="font-medium underline underline-offset-4">
         Upgrade to Pro
