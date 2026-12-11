@@ -159,7 +159,7 @@ const operatorAlerted = computed(() => (flapping.value || socketStuck.value) && 
 const logoutReason = computed(() => connected.value || justPaired.value ? undefined : data.value?.logoutReason)
 const banEnds = computed(() => {
   const until = logoutReason.value?.until
-  return until ? new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : undefined
+  return until ? formatDateTime(until) : undefined
 })
 
 const display = computed(() => describeState(state.value, 'whatsapp', {
@@ -506,6 +506,13 @@ function stopCodeRequests() {
   $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' }).catch(() => {})
 }
 
+/** Pairing method back to the QR code, with no code shown or refused. */
+function resetCodePairing() {
+  pairMethod.value = 'qr'
+  codeSeen.value = false
+  codeRefusal.value = null
+}
+
 /** Back to scanning: the code socket is signed out, and the poll's next `connect` builds a QR one. */
 async function useQrInstead() {
   if (codeBusy.value) return
@@ -515,11 +522,9 @@ async function useQrInstead() {
     if (pairMethod.value === 'code' && !codeExpired.value && !codeRefusal.value) {
       await $fetch(`/api/instances/${id.value}/logout`, { method: 'POST' })
     }
-    pairMethod.value = 'qr'
+    resetCodePairing()
     codeFormOpen.value = false
-    codeSeen.value = false
     codeError.value = ''
-    codeRefusal.value = null
     qr.value = null
     polledState.value = null
   }
@@ -589,9 +594,7 @@ function backToPairing(path: 'logout' | 'resync', success: string, failure: stri
       await $fetch(`/api/instances/${id.value}/${path}`, { method: 'POST' })
       qr.value = null
       polledState.value = null
-      pairMethod.value = 'qr'
-      codeSeen.value = false
-      codeRefusal.value = null
+      resetCodePairing()
       resetImport()
       pairingRequested.value = true
       restartPairing()
@@ -747,28 +750,16 @@ const importHistory = () => backToPairing(
 
         <!-- ── pairing code ── -->
         <div v-else class="flex w-full max-w-sm flex-col items-center gap-2 text-center" role="status">
-          <template v-if="codeRefusal">
+          <template v-if="codeRefusal || codeExpired">
             <p class="font-medium">
-              WhatsApp didn't give a code.
+              {{ codeRefusal ? 'WhatsApp didn\'t give a code.' : 'This code has expired.' }}
             </p>
-            <p class="text-sm text-muted-foreground">
+            <p v-if="codeRefusal" class="text-sm text-muted-foreground">
               {{ codeRefusal.message }}
             </p>
             <Button variant="outline" size="sm" :disabled="codeBusy" @click="requestPairingCode">
               <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
-              Ask again
-            </Button>
-            <p v-if="codeError" class="text-sm text-destructive">
-              {{ codeError }}
-            </p>
-          </template>
-          <template v-else-if="codeExpired">
-            <p class="font-medium">
-              This code has expired.
-            </p>
-            <Button variant="outline" size="sm" :disabled="codeBusy" @click="requestPairingCode">
-              <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
-              Get a new code
+              {{ codeRefusal ? 'Ask again' : 'Get a new code' }}
             </Button>
             <p v-if="codeError" class="text-sm text-destructive">
               {{ codeError }}
@@ -804,37 +795,35 @@ const importHistory = () => backToPairing(
           >
             Scan a QR code instead
           </Button>
-          <template v-else>
-            <form v-if="codeFormOpen" class="w-full space-y-2" @submit.prevent="requestPairingCode">
-              <Label for="pairing-number">Phone number of the WhatsApp account</Label>
-              <div class="flex gap-2">
-                <Input
-                  id="pairing-number"
-                  v-model="pairingNumber"
-                  type="tel"
-                  autocomplete="tel"
-                  inputmode="tel"
-                  maxlength="40"
-                  placeholder="+1 555 123 4567"
-                  :disabled="codeBusy"
-                  :aria-invalid="codeError ? true : undefined"
-                />
-                <Button type="submit" :disabled="codeBusy || !pairingNumber.trim()">
-                  <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
-                  Get code
-                </Button>
-                <Button type="button" variant="ghost" :disabled="codeBusy" @click="closeCodeForm">
-                  Cancel
-                </Button>
-              </div>
-              <p v-if="codeError" class="text-sm text-destructive">
-                {{ codeError }}
-              </p>
-              <p v-else class="text-xs text-muted-foreground">
-                Include the country code. WhatsApp then shows a prompt on that phone to enter the code.
-              </p>
-            </form>
-          </template>
+          <form v-else-if="codeFormOpen" class="w-full space-y-2" @submit.prevent="requestPairingCode">
+            <Label for="pairing-number">Phone number of the WhatsApp account</Label>
+            <div class="flex gap-2">
+              <Input
+                id="pairing-number"
+                v-model="pairingNumber"
+                type="tel"
+                autocomplete="tel"
+                inputmode="tel"
+                maxlength="40"
+                placeholder="+1 555 123 4567"
+                :disabled="codeBusy"
+                :aria-invalid="codeError ? true : undefined"
+              />
+              <Button type="submit" :disabled="codeBusy || !pairingNumber.trim()">
+                <Loader2Icon v-if="codeBusy" class="size-4 animate-spin" />
+                Get code
+              </Button>
+              <Button type="button" variant="ghost" :disabled="codeBusy" @click="closeCodeForm">
+                Cancel
+              </Button>
+            </div>
+            <p v-if="codeError" class="text-sm text-destructive">
+              {{ codeError }}
+            </p>
+            <p v-else class="text-xs text-muted-foreground">
+              Include the country code. WhatsApp then shows a prompt on that phone to enter the code.
+            </p>
+          </form>
         </div>
 
         <ConnectTrouble

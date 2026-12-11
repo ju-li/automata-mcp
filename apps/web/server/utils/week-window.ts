@@ -23,11 +23,6 @@ export function nextWeekStartUtc(now: number): number {
   return weekStartUtc(now) + 7 * DAY_MS
 }
 
-/** Milliseconds until the next week starts. Always > 0. */
-export function msUntilNextWeek(now: number): number {
-  return nextWeekStartUtc(now) - now
-}
-
 /** The week's first day as `YYYY-MM-DD`, the counter row's `week_start`. */
 export function weekStartDate(now: number): string {
   return new Date(weekStartUtc(now)).toISOString().slice(0, 10)

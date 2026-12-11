@@ -71,10 +71,7 @@ const id = computed(() => props.id)
  * just-linked account's counts are small, so these reads are cheap.
  */
 const FRESH_COUNTS_AFTER_LINK_MS = 3 * 60 * 1000
-const freshCounts = ref(false)
-const { start: startFreshCounts } = useTimeoutFn(() => {
-  freshCounts.value = false
-}, FRESH_COUNTS_AFTER_LINK_MS, { immediate: false })
+const { isPending: freshCounts, start: startFreshCounts } = useTimeoutFn(() => {}, FRESH_COUNTS_AFTER_LINK_MS, { immediate: false })
 
 const { data, refresh } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
@@ -163,7 +160,6 @@ async function applyPairing(view: PairingView) {
     pairingError.value = view.error ?? 'Linking did not complete. Start again to get a new QR code.'
   }
   else {
-    freshCounts.value = true
     startFreshCounts()
   }
   await refresh()

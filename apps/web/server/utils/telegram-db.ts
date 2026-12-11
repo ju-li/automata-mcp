@@ -4,7 +4,7 @@ import type { McpScope } from './mcp-scope'
 import type { SharedPool } from './pg-pool'
 import type { TelegramTermKind } from './telegram-search'
 import { assertNever } from '#shared/connection'
-import { PRIMARY_TELEGRAM_BRIDGE } from './telegram-bridges'
+import { telegramBridgeDatabaseSetting, telegramBridgePoolKey } from './telegram-bridges'
 
 /**
  * Read-only access to a Telegram bridge's database — every Telegram message this
@@ -125,27 +125,20 @@ export function canReadTelegramMessages(instance: AppInstance): boolean {
  * **that bridge's** reader URL, unguarded because it is our own infrastructure
  * and `net-guard` would rightly refuse it; anything else has no answer.
  *
- * `pool` keys the shared pool per bridge: the primary keeps `tg:default`, an
- * extra bridge gets `tg:default:<name>`. One key per database matters — the
- * pool cache treats a different URL under one key as a rotated secret and
- * would rebuild the pool on every alternating read.
+ * `pool` keys the shared pool per bridge (`telegramBridgePoolKey`).
  */
 function telegramDbUrlFor(instance: AppInstance): { url: string, guard: boolean, pool: string } | undefined {
   if (instance.telegram_db_url) return { url: instance.telegram_db_url, guard: true, pool: `tg:${instance.id}` }
   const bridge = deploymentBridgeOf(instance)
   if (!bridge?.databaseUrl) return undefined
-  const pool = bridge.name === PRIMARY_TELEGRAM_BRIDGE ? 'tg:default' : `tg:default:${bridge.name}`
-  return { url: bridge.databaseUrl, guard: false, pool }
+  return { url: bridge.databaseUrl, guard: false, pool: telegramBridgePoolKey(bridge) }
 }
 
-async function telegramDbFor(instance: AppInstance): Promise<SharedPool> {
+async function telegramDbFor(instance: AppInstance): Promise<SharedPool & { dbKey: string }> {
   const resolved = telegramDbUrlFor(instance)
   if (!resolved) {
     if (onDeploymentBridge(instance)) {
-      const bridge = deploymentBridgeOf(instance)
-      const setting = !bridge || bridge.name === PRIMARY_TELEGRAM_BRIDGE
-        ? 'NUXT_TELEGRAM_DATABASE_URL'
-        : `"databaseUrl" of bridge "${bridge.name}" in NUXT_TELEGRAM_EXTRA_BRIDGES`
+      const setting = telegramBridgeDatabaseSetting(deploymentBridgeOf(instance))
       console.error(
         `[telegram-db] ${setting} is not set — Telegram chats cannot be listed, `
         + 'read or searched for connections on this deployment\'s bridge.',
@@ -173,7 +166,7 @@ async function telegramDbFor(instance: AppInstance): Promise<SharedPool> {
   )
   // Shared by every connection on the same one of our bridges: one statement in
   // flight per connection, as `evolutionDbFor` (GHSA-fpmx-gmx5-84vc).
-  return sharedPoolFor(sql, !resolved.guard, `tg:${instance.id}`)
+  return { ...sharedPoolFor(sql, !resolved.guard, `tg:${instance.id}`), dbKey: resolved.pool }
 }
 
 /** Keyed by the connection's message pool: one answer per database. Built on first use (a top-level call into another server/utils file is the #287 shape). */
@@ -192,8 +185,7 @@ const fullTextMissingReported = new Set<string>()
  * for a minute, which keeps the path that works everywhere. Absence is logged
  * once per database per process, naming the pool, never its URL.
  */
-async function fullTextSearchReady(instance: AppInstance, query: SharedPool['query']): Promise<boolean> {
-  const key = telegramDbUrlFor(instance)?.pool ?? `tg:${instance.id}`
+async function fullTextSearchReady(key: string, query: SharedPool['query']): Promise<boolean> {
   fullTextPresence ??= staleWhileFailing<boolean>({ ttlMs: 10 * 60_000, retryTtlMs: 60_000, empty: false })
 
   return await fullTextPresence(key, async () => {
@@ -225,12 +217,14 @@ async function fullTextSearchReady(instance: AppInstance, query: SharedPool['que
   })
 }
 
+type TelegramSearchPlan = ReadonlyArray<{ term: string, kind: Exclude<TelegramTermKind, 'refuse'> }>
+
 /**
  * Every term's kind for a full-text search, decided before any SQL runs, so a
  * term nothing can find is refused with a reason rather than answered with an
  * empty page or a scan of the whole account.
  */
-function telegramSearchPlan(terms: readonly string[], field: string): Array<{ term: string, kind: Exclude<TelegramTermKind, 'refuse'> }> {
+function telegramSearchPlan(terms: readonly string[], field: string): TelegramSearchPlan {
   return terms.map((term) => {
     const kind = classifyTelegramTerm(term)
     if (kind === 'refuse') {
@@ -243,8 +237,6 @@ function telegramSearchPlan(terms: readonly string[], field: string): Array<{ te
     return { term, kind }
   })
 }
-
-type TelegramSearchPlan = ReadonlyArray<{ term: string, kind: Exclude<TelegramTermKind, 'refuse'> }>
 
 /**
  * A planned search split in two: `index`, the clauses `messages_text_fts` serves
@@ -259,33 +251,32 @@ function fullTextClauses(
   text: PendingQuery<Row[]>,
   plan: TelegramSearchPlan,
 ): { index: PendingQuery<Row[]>, rest: PendingQuery<Row[]>, indexed: boolean, rechecked: boolean } {
-  const like = (term: string) => `%${escapeLike(term)}%`
-  const index: Array<PendingQuery<Row[]>> = []
-  const rest: Array<PendingQuery<Row[]>> = []
-  const filtered: string[] = []
+  const indexed: string[] = []
+  const checked: string[] = []
   for (const { term, kind } of plan) {
     switch (kind) {
-      case 'index':
-        index.push(sql`AND telegram.search_vector(${text}) @@ telegram.search_query(${term})`)
-        break
       case 'index-recheck':
-        index.push(sql`AND telegram.search_vector(${text}) @@ telegram.search_query(${term})`)
-        rest.push(sql`AND ${text} ILIKE ${like(term)}`)
+        checked.push(term)
+        // falls through: the index finds it, the ILIKE confirms it
+      case 'index':
+        indexed.push(term)
         break
       case 'filter':
-        filtered.push(term)
+        checked.push(term)
         break
       default:
         assertNever(kind, 'search term kind')
     }
   }
-  if (filtered.length) rest.push(sql`AND ${text} ILIKE ALL (${filtered.map(like)}::text[])`)
-  const all = (clauses: Array<PendingQuery<Row[]>>) => clauses.reduce((joined, clause) => sql`${joined} ${clause}`, sql``)
+  const index = indexed.reduce(
+    (joined, term) => sql`${joined} AND telegram.search_vector(${text}) @@ telegram.search_query(${term})`,
+    sql``,
+  )
   return {
-    index: index.length ? sql`AND ${text} IS NOT NULL ${all(index)}` : sql``,
-    rest: all(rest),
-    indexed: index.length > 0,
-    rechecked: rest.length > 0,
+    index: indexed.length ? sql`AND ${text} IS NOT NULL ${index}` : sql``,
+    rest: textMatchesAll(sql, text, checked),
+    indexed: indexed.length > 0,
+    rechecked: checked.length > 0,
   }
 }
 
@@ -720,7 +711,9 @@ export async function listTelegramMessagesPage(
   const hasMore = rows.length > options.limit
   const page = rows.slice(0, options.limit)
 
-  const counts = await chatWindowCounts(query, instance, sql => sql`
+  // Nothing to count on the last page when nothing is excluded: the total is
+  // free and both excluded counts are zero.
+  const counts = !hasMore && options.includeDeleted && options.includeService ? undefined : await chatWindowCounts(query, instance, sql => sql`
     SELECT count(*)::int AS scanned,
            count(*) FILTER (WHERE ${options.includeDeleted ? sql`TRUE` : sql`w.deleted_at IS NULL`}
                               AND ${options.includeService ? sql`TRUE` : sql`w.service_action IS NULL`})::int AS matching,
@@ -825,11 +818,11 @@ export async function listTelegramAccountMessages(
   options: TelegramAccountPageOptions,
 ): Promise<{ messages: TelegramMessage[], hasMore: boolean, total?: number, totalAtLeast?: boolean }> {
   if (options.terms) assertSearchTerms(options.terms)
-  const { query } = await telegramDbFor(instance)
+  const { query, dbKey } = await telegramDbFor(instance)
   const sessionId = sessionIdOf(instance)
   const terms = options.terms?.length ? options.terms : undefined
   const oldest = options.order === 'oldest'
-  const plan = terms && await fullTextSearchReady(instance, query) ? telegramSearchPlan(terms, 'q') : undefined
+  const plan = terms && await fullTextSearchReady(dbKey, query) ? telegramSearchPlan(terms, 'q') : undefined
 
   // The ordered window (`messages_session_date`), then the service filter.
   const window = (sql: Sql) => sql`
@@ -915,12 +908,12 @@ export async function searchTelegramMessages(
   options: TelegramSearchOptions,
 ): Promise<{ hits: TelegramSearchHit[], truncated: boolean }> {
   if (options.chatId) assertTelegramChatId(options.chatId)
-  const { query } = await telegramDbFor(instance)
+  const { query, dbKey } = await telegramDbFor(instance)
   const sessionId = sessionIdOf(instance)
   const since = parseDateBound(options.since, 'since')
   const until = parseDateBound(options.until, 'until')
   assertSearchTerms(options.terms)
-  const plan = await fullTextSearchReady(instance, query) ? telegramSearchPlan(options.terms, 'query') : undefined
+  const plan = await fullTextSearchReady(dbKey, query) ? telegramSearchPlan(options.terms, 'query') : undefined
 
   // The full-text path's recent window takes what an ordered index answers —
   // the session, one chat by `=` (`messages_page`), the date range — so a

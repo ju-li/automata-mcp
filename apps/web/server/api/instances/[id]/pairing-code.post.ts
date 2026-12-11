@@ -42,11 +42,7 @@ export default defineEventHandler(async (event) => {
   const retryAt = Math.max(connectionStarts().blockedUntil(connectionKey, now), orgStarts().blockedUntil(orgKey, now))
   if (retryAt) {
     const minutes = Math.max(1, Math.ceil((retryAt - now) / 60_000))
-    setResponseHeader(event, 'Retry-After', Math.ceil((retryAt - now) / 1000))
-    throw createError({
-      statusCode: 429,
-      statusMessage: `Too many pairing codes requested. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}, or scan the QR code instead.`,
-    })
+    throwThrottled(event, retryAt - now, `Too many pairing codes requested. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}, or scan the QR code instead.`)
   }
   connectionStarts().add(connectionKey, now)
   orgStarts().add(orgKey, now)
