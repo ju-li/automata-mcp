@@ -414,7 +414,21 @@ export function mcpBodyRefused(status: 400 | 413): Response {
  * clients can surface something useful. Never return 200 on an auth failure —
  * a 200 with an error body reads as "the tool ran and said no".
  */
-export function mcpUnauthorized(reason = 'invalid_token'): Response {
+export function mcpUnauthorized(reason = 'invalid_token', event?: H3Event): Response {
+  // THROWAWAY spike (#413): point OAuth-capable clients at our protected-resource
+  // metadata (RFC 9728), and leave `error` out when no credential was presented
+  // (RFC 6750 §3.1). A token-shaped path segment is never echoed.
+  let challenge = `Bearer realm="claude-whatsapp-mcp", error="${reason}"`
+  if (event) {
+    const segment = getRouterParam(event, 'segment')
+    const tokenShaped = segment !== undefined && /^(wamcp_|amcp_)/.test(segment)
+    const presented = Boolean(getRequestHeader(event, 'authorization')) || tokenShaped
+    const resourcePath = segment && !tokenShaped ? `/mcp/${encodeURIComponent(segment)}` : '/mcp'
+    const metadata = `${spikeOrigin(event)}/.well-known/oauth-protected-resource${resourcePath}`
+    challenge = presented
+      ? `Bearer realm="claude-whatsapp-mcp", error="${reason}", resource_metadata="${metadata}"`
+      : `Bearer realm="claude-whatsapp-mcp", resource_metadata="${metadata}"`
+  }
   return new Response(
     JSON.stringify({
       jsonrpc: '2.0',
@@ -425,7 +439,7 @@ export function mcpUnauthorized(reason = 'invalid_token'): Response {
       status: 401,
       headers: {
         'content-type': 'application/json',
-        'www-authenticate': `Bearer realm="claude-whatsapp-mcp", error="${reason}"`,
+        'www-authenticate': challenge,
       },
     },
   )
