@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { rpcBodyOf } from '../server/utils/mcp-rpc-body.ts'
 import { decideBuckets } from '../server/utils/token-bucket.ts'
-import { msUntilNextWeek, noticesCrossed, weekStartDate, weekStartUtc } from '../server/utils/week-window.ts'
+import { nextWeekStartUtc, noticesCrossed, weekStartDate, weekStartUtc } from '../server/utils/week-window.ts'
 
 const call = (id, name = 'list-tables') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })
 
@@ -88,8 +88,8 @@ test('a week starts Monday 00:00 UTC, whatever day it is now', () => {
 
 test('the wait for the next week is never zero and never over a week', () => {
   const monday = Date.UTC(2026, 11, 7)
-  assert.equal(msUntilNextWeek(monday), 7 * 86_400_000)
-  assert.equal(msUntilNextWeek(monday + 7 * 86_400_000 - 1), 1)
+  assert.equal(nextWeekStartUtc(monday) - monday, 7 * 86_400_000)
+  assert.equal(nextWeekStartUtc(monday + 7 * 86_400_000 - 1) - (monday + 7 * 86_400_000 - 1), 1)
 })
 
 test('a week crossing the year keeps Monday', () => {

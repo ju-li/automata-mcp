@@ -125,37 +125,36 @@ export interface PlanChange {
  */
 export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<PlanChange[]> {
   const pro = [...PRO_STATUSES]
-  const v1 = FREE_TIERS[1]
-  const v2 = FREE_TIERS[2]
+  const tiers = Object.entries(FREE_TIERS).map(([tier, limits]) => ({ tier: Number(tier), ...limits }))
   const rows = await db<PlanChange[]>`
-    WITH next AS (
-      SELECT id, plan_label AS previous, free_tier,
-             COALESCE(subscription_status = ANY(${pro}), false) AS is_pro,
+    WITH tier AS (
+      SELECT * FROM jsonb_to_recordset(${db.json(tiers)}::jsonb) AS t(
+        tier int, connections int, tokens int, members int, "toolCallsPerWeek" int, "recentHistoryOnly" boolean)
+    ),
+    next AS (
+      SELECT o.id, o.plan_label AS previous, f.*,
+             COALESCE(o.subscription_status = ANY(${pro}), false) AS is_pro,
              CASE
-               WHEN subscription_status = 'trialing' THEN 'Pro (trial)'
-               WHEN subscription_status = ANY(${pro}) THEN 'Pro'
+               WHEN o.subscription_status = 'trialing' THEN 'Pro (trial)'
+               WHEN o.subscription_status = ANY(${pro}) THEN 'Pro'
                ELSE 'Free'
              END AS label
-      FROM app.organizations
-      WHERE ${orgId ?? null}::text IS NULL OR id = ${orgId ?? null}
+      FROM app.organizations o
+      -- The organization's own Free version; v1 for a version this build
+      -- doesn't know, never no limits at all.
+      CROSS JOIN LATERAL (
+        SELECT * FROM tier WHERE tier.tier IN (o.free_tier, 1)
+        ORDER BY tier.tier = o.free_tier DESC LIMIT 1
+      ) f
+      WHERE ${orgId ?? null}::text IS NULL OR o.id = ${orgId ?? null}
     )
     UPDATE app.organizations o SET
-      max_connections     = CASE WHEN next.is_pro THEN NULL
-                                 WHEN next.free_tier = 2 THEN ${v2.connections}::int
-                                 ELSE ${v1.connections}::int END,
-      max_tokens          = CASE WHEN next.is_pro THEN NULL
-                                 WHEN next.free_tier = 2 THEN ${v2.tokens}::int
-                                 ELSE ${v1.tokens}::int END,
-      max_members         = CASE WHEN next.is_pro THEN NULL
-                                 WHEN next.free_tier = 2 THEN ${v2.members}::int
-                                 ELSE ${v1.members}::int END,
-      max_tool_calls_per_week = CASE WHEN next.is_pro THEN NULL
-                                 WHEN next.free_tier = 2 THEN ${v2.toolCallsPerWeek}::int
-                                 ELSE ${v1.toolCallsPerWeek}::int END,
+      max_connections     = CASE WHEN next.is_pro THEN NULL ELSE next.connections END,
+      max_tokens          = CASE WHEN next.is_pro THEN NULL ELSE next.tokens END,
+      max_members         = CASE WHEN next.is_pro THEN NULL ELSE next.members END,
+      max_tool_calls_per_week = CASE WHEN next.is_pro THEN NULL ELSE next."toolCallsPerWeek" END,
       tool_calls_required = NOT next.is_pro,
-      recent_history_only = CASE WHEN next.is_pro THEN false
-                                 WHEN next.free_tier = 2 THEN ${v2.recentHistoryOnly}::boolean
-                                 ELSE ${v1.recentHistoryOnly}::boolean END,
+      recent_history_only = NOT next.is_pro AND next."recentHistoryOnly",
       plan_label          = next.label
     FROM next
     WHERE o.id = next.id

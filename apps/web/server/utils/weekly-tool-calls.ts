@@ -67,6 +67,7 @@ export async function takeWeeklyToolCalls(
 
   let taken: number | undefined
   let used: number | undefined
+  let announced = false
   try {
     const sql = await appDb()
     // The SELECT … WHERE refuses a first write that alone passes the limit;
@@ -82,10 +83,12 @@ export async function takeWeeklyToolCalls(
     `
     taken = row?.calls
     if (taken == null) {
-      const [current] = await sql<{ calls: number }[]>`
-        SELECT calls FROM app.mcp_weekly_usage WHERE org = ${orgId} AND week_start = ${week}::date
+      const [current] = await sql<{ calls: number, announced: boolean }[]>`
+        SELECT calls, exhausted_at IS NOT NULL AS announced
+        FROM app.mcp_weekly_usage WHERE org = ${orgId} AND week_start = ${week}::date
       `
       used = current?.calls ?? 0
+      announced = current?.announced ?? false
     }
   }
   catch (error) {
@@ -103,11 +106,11 @@ export async function takeWeeklyToolCalls(
   // Refused. The "reached" notice goes out here only when the week really is
   // full: a batch refused at 9 of 10 leaves single calls working, and a mail
   // saying every connector now errors would be wrong. A week that is full was
-  // normally announced by the call that filled it; claimed already, this is
-  // one UPDATE matching nothing.
+  // normally announced by the call that filled it, so a claimed notice is
+  // skipped here rather than re-claimed on every refused request.
   const usedNow = used ?? limit
   console.warn(`[weekly-tool-calls] organization ${orgId} refused: ${usedNow} of ${limit} tool calls used this week`)
-  if (usedNow >= limit) notify(event, orgId, week, 'exhausted', usedNow, limit, resetsAt)
+  if (usedNow >= limit && !announced) notify(event, orgId, week, 'exhausted', usedNow, limit, resetsAt)
   return { limit, used: usedNow, resetsAt }
 }
 

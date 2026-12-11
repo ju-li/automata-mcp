@@ -1117,8 +1117,6 @@ export function socketStalled(
 }
 
 // ── dropped sessions, as the fork records them ──────────────────────────────
-/** Closes Evolution never retries — stock 2.3.7 and the fork agree (`codesToNotReconnect`). */
-const NOT_RETRIED_CLOSES = new Set([401, 403, 402, 406])
 /**
  * Baileys' `restartRequired`: the restart right after a QR scan, which the fork
  * retries at once. Not a dropped session — on a re-pair after a logout the row
@@ -1152,7 +1150,8 @@ const DISCONNECTION_RECORD_SKEW_MS = 5_000
  *   - column `connecting` — the fork writes `close` only with a code it will
  *     not retry; a `close` carrying a retryable code is a stale reason left
  *     under a logout's cleanup (`cleaningUp` writes the column alone);
- *   - a reason code that is set, not one of `NOT_RETRIED_CLOSES`, and not
+ *   - a reason code that is set, not one of `LOGOUT_CODES` (the closes
+ *     Evolution never retries, `codesToNotReconnect`), and not
  *     `RESTART_REQUIRED`;
  *   - `disconnectionAt` within `DISCONNECTION_RECORD_SKEW_MS` of `updatedAt`,
  *     i.e. the row's newest write *is* that record. A logout during the backoff
@@ -1171,12 +1170,16 @@ export function recordedRetryableClose(row: {
 }): number | undefined {
   const code = row.disconnectionReasonCode
   if (row.connectionStatus !== 'connecting' || code === undefined) return undefined
-  if (NOT_RETRIED_CLOSES.has(code) || code === RESTART_REQUIRED) return undefined
+  if (LOGOUT_CODES.has(code) || code === RESTART_REQUIRED) return undefined
+  return closeRecordIsNewestWrite(row, DISCONNECTION_RECORD_SKEW_MS) ? code : undefined
+}
 
+/** The row's newest write is its close record: `disconnectionAt` within `skewMs` of `updatedAt`. Either time unreadable = no. */
+function closeRecordIsNewestWrite(row: { disconnectionAt?: string, rowWrittenAt?: string }, skewMs: number): boolean {
   const recordedAt = row.disconnectionAt ? Date.parse(row.disconnectionAt) : Number.NaN
   const writtenAt = row.rowWrittenAt ? Date.parse(row.rowWrittenAt) : Number.NaN
-  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return undefined
-  return Math.abs(writtenAt - recordedAt) <= DISCONNECTION_RECORD_SKEW_MS ? code : undefined
+  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return false
+  return Math.abs(writtenAt - recordedAt) <= skewMs
 }
 
 /**
@@ -1207,10 +1210,7 @@ const QR_SPENT_RECORD_SKEW_MS = 500
  * not spent.
  */
 export function qrFromClosedSocket(row: { disconnectionAt?: string, rowWrittenAt?: string }): boolean {
-  const recordedAt = row.disconnectionAt ? Date.parse(row.disconnectionAt) : Number.NaN
-  const writtenAt = row.rowWrittenAt ? Date.parse(row.rowWrittenAt) : Number.NaN
-  if (Number.isNaN(recordedAt) || Number.isNaN(writtenAt)) return false
-  return Math.abs(writtenAt - recordedAt) <= QR_SPENT_RECORD_SKEW_MS
+  return closeRecordIsNewestWrite(row, QR_SPENT_RECORD_SKEW_MS)
 }
 
 /**
