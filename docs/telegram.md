@@ -208,6 +208,17 @@ offers it as **Load more** in a connection's Chats list, to whoever manages the
 connection, and refuses it (402) where the plan syncs recent history only — so
 on the hosted offering it is Pro's, and anywhere else it is always available.
 
+A broadcast channel skipped by backfill can be imported the same way, one
+channel at a time: `{ "chatId": "…", "channel": true }` also lifts a `skipped`
+stop, giving that channel a ceiling of `TELEGRAM_BACKFILL_MAX_PER_CHAT`, after
+which it is fetched like any other chat (and **Load more** works on it). The
+app offers it as **Import history** on a skipped channel's row, behind a
+warning shown every time — many channels' history is the pattern Telegram
+restricts accounts for — with the same managers-only and plan rules as Load
+more. The session's state reports `sync.channelHistory` (=
+`TELEGRAM_BACKFILL_BROADCAST`); when it is false the dashboard says channels
+are not imported by default.
+
 The day limit is a limit on what is stored, not only on how far backfill walks:
 the page that crosses it is cut at it, and a chat whose newest message is older
 than the limit gets no message from the dialog list either. Live messages and

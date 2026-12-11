@@ -47,6 +47,8 @@ export interface ScopedChat {
   historyStopped?: 'count' | 'days' | 'skipped' | 'inaccessible'
   /** Telegram only: the oldest message synced, when `historyStopped` is set. */
   historyFrom?: string
+  /** Telegram only: the chat's kind — a `channel` is a broadcast channel. */
+  telegramType?: 'private' | 'bot' | 'group' | 'supergroup' | 'channel'
 }
 
 /** One reachable Postgres relation, `schema.table`, case-sensitive. */

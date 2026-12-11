@@ -177,9 +177,10 @@ export type BridgeSessionState = {
    * `backfillDays` is how far back the session's backfill reaches. Absent from a
    * bridge older than per-session caps, which is how `startTelegramPairing`
    * tells that a cap it needs would be ignored. `pendingBackfill` is absent
-   * whenever `stats` is.
+   * whenever `stats` is. `channelHistory`: whether broadcast channels' older
+   * posts are fetched without being asked; absent from an older bridge.
    */
-  sync: { backfilling: boolean, pausedUntil?: string, dialogsSyncedAt?: string, pendingBackfill?: number, backfillDays?: number }
+  sync: { backfilling: boolean, pausedUntil?: string, dialogsSyncedAt?: string, pendingBackfill?: number, backfillDays?: number, channelHistory?: boolean }
 }
 
 /**
@@ -290,8 +291,9 @@ export function createTelegramBridge(creds: TelegramCredentials) {
     logout: () => client<BridgeSessionState>(`${session}/logout`, { method: 'POST', timeout: BRIDGE_SESSION_WIPE_DEADLINE_MS }),
     resolve: (query: string) => client<BridgeResolved>(`${session}/resolve`, { method: 'POST', body: { query } }),
     // More older history for one chat whose backfill stopped at its message
-    // count. The bridge stores it and fetches at backfill's own pace.
-    backfill: (chatId: string) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId } }),
+    // count — or, with `channel`, a broadcast channel's history the owner opted
+    // in to. The bridge stores it and fetches at backfill's own pace.
+    backfill: (chatId: string, channel: boolean) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId, channel } }),
     send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }),
     // One photo as base64 in JSON, like every other bridge route; the bridge
     // caps this route's body to fit `MAX_SEND_IMAGE_BYTES`. Longer deadline:
@@ -485,8 +487,10 @@ export type TelegramStatus = {
   /**
    * `historyDays`: how far back this account's history is fetched, in days.
    * Absent from an older bridge. `pendingBackfill` is absent whenever `stats` is.
+   * `channelHistory`: false = broadcast channels' older posts are not imported
+   * unless asked for one channel at a time; absent from an older bridge.
    */
-  sync?: { backfilling: boolean, pendingBackfill?: number, dialogsSyncedAt?: string, pausedUntil?: string, historyDays?: number }
+  sync?: { backfilling: boolean, pendingBackfill?: number, dialogsSyncedAt?: string, pausedUntil?: string, historyDays?: number, channelHistory?: boolean }
 }
 
 /** `TelegramStatus` without counts — what health checks read. */
@@ -556,6 +560,7 @@ async function readTelegramStatus(instance: AppInstance, counts: BridgeCounts): 
       ...(bridge.sync.dialogsSyncedAt && { dialogsSyncedAt: bridge.sync.dialogsSyncedAt }),
       ...(bridge.sync.pausedUntil && { pausedUntil: bridge.sync.pausedUntil }),
       ...(typeof bridge.sync.backfillDays === 'number' && { historyDays: bridge.sync.backfillDays }),
+      ...(typeof bridge.sync.channelHistory === 'boolean' && { channelHistory: bridge.sync.channelHistory }),
     },
   }
 }

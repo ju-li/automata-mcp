@@ -35,6 +35,12 @@ const props = defineProps<{
    * server refuses regardless.
    */
   moreHistory?: 'load' | 'upgrade' | 'view'
+  /**
+   * Telegram only: broadcast channels' older posts are not imported unless a
+   * manager imports one channel at a time (the bridge's `channelHistory` false).
+   * Said once at the top, beside the per-row line.
+   */
+  channelsSkipped?: boolean
 }>()
 
 const emit = defineEmits<{ 'update:open': [boolean] }>()
@@ -136,16 +142,42 @@ function historyLine(chat: ScopedChat): string | undefined {
     case 'days':
       return from ? `Synced back to ${from} (this account's history limit)` : undefined
     case 'skipped':
-      return 'Older posts are not fetched for channels'
+      return 'Older posts not imported (channels are skipped by default)'
     case 'inaccessible':
       return 'Telegram does not allow reading older history here'
   }
 }
 
+/** A broadcast channel: fetching its history is what this warns about each time. */
+function isChannel(chat: ScopedChat): boolean {
+  return props.kind === 'telegram' && chat.telegramType === 'channel'
+}
+
 /**
- * Asks the bridge for another page of this chat's history. The row is updated
- * in place — it is fetching again — rather than reloading the page, which would
- * move the row if anything arrived meanwhile.
+ * The channel waiting on the warning. Asked **every time**, one channel at a
+ * time — fetching many channels' history is the pattern Telegram restricts
+ * accounts for, so nothing here imports more than the one row confirmed.
+ */
+const warningFor = ref<ScopedChat>()
+// Apart from `warningFor`, so the title keeps its name while the dialog closes.
+const warningOpen = ref(false)
+
+function askToLoad(chat: ScopedChat) {
+  if (!isChannel(chat)) return void loadMore(chat)
+  warningFor.value = chat
+  warningOpen.value = true
+}
+
+function confirmWarning() {
+  warningOpen.value = false
+  if (warningFor.value) void loadMore(warningFor.value)
+}
+
+/**
+ * Asks the bridge for another page of this chat's history — or, for a channel
+ * skipped by default, its history at all. The row is updated in place — it is
+ * fetching again — rather than reloading the page, which would move the row if
+ * anything arrived meanwhile.
  */
 const loadingMore = ref(new Set<string>())
 const { run } = useApiAction()
@@ -153,12 +185,21 @@ const { run } = useApiAction()
 async function loadMore(chat: ScopedChat) {
   if (loadingMore.value.has(chat.jid)) return
   loadingMore.value.add(chat.jid)
+  const importing = chat.historyStopped === 'skipped'
   const done = await run(
-    () => $fetch<{ chatId: string, count: number, limit: number }>(`/api/instances/${props.instanceId}/telegram/backfill`, { method: 'POST', body: { chatId: chat.jid } }),
-    {
-      success: `Loading up to ${perChat} more messages for ${chat.name}. They arrive over the next few minutes.`,
-      failure: 'Could not load more history',
-    },
+    () => $fetch<{ chatId: string, count: number, limit: number }>(`/api/instances/${props.instanceId}/telegram/backfill`, {
+      method: 'POST',
+      body: { chatId: chat.jid, channel: importing },
+    }),
+    importing
+      ? {
+          success: `Importing up to ${perChat} older posts from ${chat.name}. They arrive gradually, alongside the rest of this account's history.`,
+          failure: 'Could not import this channel\'s history',
+        }
+      : {
+          success: `Loading up to ${perChat} more messages for ${chat.name}. They arrive over the next few minutes.`,
+          failure: 'Could not load more history',
+        },
   )
   if (done) {
     chat.historyStopped = undefined
@@ -190,6 +231,10 @@ function formatLastActivity(chat: ScopedChat): string {
         <DialogDescription v-if="kind === 'telegram'">
           Every chat synced for this account — new messages as they arrive, and older
           history within this connection's sync limits.
+          <template v-if="channelsSkipped">
+            Broadcast channels are the exception: only posts that arrived after linking
+            are imported, unless you import a channel's older posts from its row.
+          </template>
         </DialogDescription>
         <DialogDescription v-else>
           Every conversation this account has recorded — the history imported at
@@ -294,12 +339,26 @@ function formatLastActivity(chat: ScopedChat): string {
                             type="button"
                             class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
                             :disabled="loadingMore.has(chat.jid)"
-                            @click="loadMore(chat)"
+                            @click="askToLoad(chat)"
                           >
                             Load {{ perChat }} more
                           </button>
                           <UpgradeLink v-else-if="moreHistory === 'upgrade'">
                             to load more.
+                          </UpgradeLink>
+                        </template>
+                        <template v-else-if="chat.historyStopped === 'skipped'">
+                          <button
+                            v-if="moreHistory === 'load'"
+                            type="button"
+                            class="cursor-pointer underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                            :disabled="loadingMore.has(chat.jid)"
+                            @click="askToLoad(chat)"
+                          >
+                            Import history
+                          </button>
+                          <UpgradeLink v-else-if="moreHistory === 'upgrade'">
+                            to import this channel's history.
                           </UpgradeLink>
                         </template>
                       </span>
@@ -333,7 +392,7 @@ function formatLastActivity(chat: ScopedChat): string {
 
                 <TableCell>
                   <Badge :variant="chat.isGroup ? 'outline' : 'secondary'" class="text-[10px]">
-                    {{ chat.isGroup ? 'group' : 'contact' }}
+                    {{ isChannel(chat) ? 'channel' : chat.isGroup ? 'group' : 'contact' }}
                   </Badge>
                 </TableCell>
 
@@ -378,6 +437,36 @@ function formatLastActivity(chat: ScopedChat): string {
           records; the rest have no messages stored, so there is nothing to list.
         </p>
       </div>
+
+      <!-- One channel per confirmation, every time: never remembered, never batched. -->
+      <AlertDialog v-model:open="warningOpen">
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {{ warningFor?.historyStopped === 'skipped' ? `Import ${warningFor?.name}'s history?` : `Load more of ${warningFor?.name}'s history?` }}
+            </AlertDialogTitle>
+            <AlertDialogDescription class="space-y-2">
+              <span class="block">
+                Fetching a channel's older posts sends many requests to Telegram from your
+                account. Telegram watches unofficial clients like this one closely, and heavy
+                history fetching can get an account restricted.<template v-if="warningFor?.historyStopped === 'skipped'">
+                  That is why channels are not imported by default.
+                </template>
+              </span>
+              <span class="block">
+                Import only the channels you need, one at a time. Up to {{ perChat }} posts
+                arrive gradually, at the same slow pace as the rest of your history.
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction @click="confirmWarning">
+              {{ warningFor?.historyStopped === 'skipped' ? 'Import history' : 'Load more' }}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </DialogContent>
   </Dialog>
 </template>
