@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.5.1**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.3**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -13,7 +13,7 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.1.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0). On rc.9, one
+- **Baileys 7.2.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -170,6 +170,44 @@ What the fork changes, and why we run it:
   table's unique index and lose its LID link; now the writes merge. With
   `DATABASE_SAVE_IS_ON_WHATSAPP` on, a LID chat's scope check therefore
   resolves to the phone JID more often (see "Chats addressed by LID").
+- **Baileys 7.2.0** (3.6.0, no database migration). Stored sessions keep
+  working, no QR scan. Brings upstream's fix for WhatsApp's
+  `companion_reg_refresh` notification, which retires the secret behind a QR
+  code on screen. Baileys 7.1 ignored it, which is the leading suspect for
+  scans the phone refuses ("Couldn't link device", "Check your connection")
+  with nothing in Evolution's log. Three differences the app sees:
+  - **A `<conflict>` other than `replaced`** (the device removed from the
+    phone, for one) **and stream error 516 now close with 401**, so Evolution
+    logs the instance out and cleans up its session instead of retrying it as
+    440 until `RECONNECT_CONFLICT_LIMIT`. The account needs a new QR scan, and
+    the outage is mailed like any logout from the phone. A stream error with
+    neither a code nor a conflict closes with 408 instead of 500; both are
+    retried, and the app treats them the same.
+  - **A refused pairing code no longer stops the QR code.** When WhatsApp
+    refuses a code (for example `rate-overlimit`), Evolution logs
+    `Pairing code request refused: …` and still sends the QR code, with no
+    pairing code. On 3.6.0 the pairing screen can only wait, and after 45 s
+    says no code came; 3.6.1 says why (below).
+  - **Receipts no longer set a timestamp in `messages.update`.** The app reads
+    only the receipt's status from `"MessageUpdate"`, so nothing changes.
+- **Refusals say what they are** (3.6.1–3.6.3, no database migration):
+  - **Pairing code** (3.6.1). `GET /instance/connect` carries
+    `pairingCodeError: { reason }` beside `pairingCode: null` when WhatsApp
+    refused the code. The pairing screen shows the reason at once and signs
+    the code socket out, so Evolution stops asking (see "Pairing with a
+    phone-number code").
+  - **Routes that need WhatsApp answer `400 The "<name>" instance is not
+    connected`** for an account with no socket (3.6.2): one stored `close`,
+    which Evolution loads at boot without connecting. Sends report it as the
+    connection being down, as before, but it does not count as evidence of a
+    stuck socket.
+  - **Group lookups answer by status** (3.6.2, 3.6.3). A group the account
+    is not in answers `403`, an unknown group `404`; before, both were a
+    `404` whose second line held WhatsApp's error. Anything else is a `500`
+    whose `reason` (3.6.3) says `rate-overlimit`, `connection-closed`,
+    `timed-out` or `unknown`. The app reads both formats, so a stock 2.3.7
+    server keeps working. On 3.6.2 alone the `500` names no reason: a
+    rate limit or dead socket there reads as an ordinary failed lookup.
 
 ### Moving from stock Evolution 2.3.7
 

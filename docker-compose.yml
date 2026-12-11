@@ -118,7 +118,7 @@ services:
       retries: 10
 
   evolution:
-    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.5.1@sha256:27ac44d7b6a31d8df585ace63039555e27339fa847b80afde6b9f438045b6fe2
+    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:21ff286a69e2445718d1d7b4111e5c1e889644d5efd8299422a1489d71f3b79a
     profiles: [whatsapp]
     restart: unless-stopped
     depends_on:
