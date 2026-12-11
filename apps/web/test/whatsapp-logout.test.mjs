@@ -48,7 +48,18 @@ test('401 tells a removed device from another logout', () => {
 })
 
 test('a logout we asked for needs no explaining', () => {
-  assert.equal(logoutReasonOf(401, { error: { message: 'Intentional Logout', output: { statusCode: 401 } } }), undefined)
+  // As JSON.stringify leaves a Boom: Error.message is not enumerable, so only output.payload carries it.
+  const stored = JSON.stringify({
+    error: { isBoom: true, isServer: false, output: { statusCode: 401, payload: { statusCode: 401, error: 'Unauthorized', message: 'Intentional Logout' }, headers: {} } },
+  })
+  assert.equal(logoutReasonOf(401, stored), undefined)
+  assert.equal(logoutReasonOf(401, { error: { message: 'Intentional Logout' } }), undefined)
+})
+
+test('WhatsApp\'s own 401 failure is still a logout, though its payload has a message too', () => {
+  // Production row, 2026-11-29: a <failure reason="401">, not ours.
+  const stored = { error: { data: { reason: '401', location: 'cln' }, isBoom: true, output: { statusCode: 401, payload: { statusCode: 401, error: 'Unauthorized', message: 'Connection Failure' }, headers: {} } } }
+  assert.equal(logoutReasonOf(401, stored).reason.kind, 'logged_out')
 })
 
 test('402 gives the ban\'s end only from a sane expire and a known close time', () => {
