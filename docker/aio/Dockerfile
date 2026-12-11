@@ -61,7 +61,14 @@ ARG S6_OVERLAY_NOARCH_SHA256=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec580
 # linux/amd64 only, like the other published images.
 ARG S6_OVERLAY_X86_64_SHA256=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae9284599e8aa2408
 
-RUN apk add --no-cache postgresql16 postgresql16-client postgresql16-contrib xz \
+# Postgres stays on 16: /data/postgres of every existing install is a 16
+# cluster, and a newer major refuses to open it (needs pg_upgrade). The base
+# moved to Alpine 3.25 (reforged 3.5.0), which ships only postgresql17+, so the
+# three packages come from 3.24 under a repository tag; their dependencies still
+# resolve from 3.25.
+RUN echo "@pg16 https://cdn.alpinelinux.org/v3.24/main" >> /etc/apk/repositories \
+ && echo "@pg16 https://cdn.alpinelinux.org/v3.24/community" >> /etc/apk/repositories \
+ && apk add --no-cache postgresql16@pg16 postgresql16-client@pg16 postgresql16-contrib@pg16 xz \
  && cd /tmp \
  && wget -q https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz \
  && wget -q https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-x86_64.tar.xz \
@@ -91,7 +98,7 @@ COPY docker/aio/rootfs/ /
 # Fails the build, not the first boot, if a copied binary cannot run here.
 RUN /opt/node22/bin/node --version \
  && redis-server --version \
- && postgres --version \
+ && postgres --version | grep -q "(PostgreSQL) 16\." \
  && pg_isready --version
 
 # NITRO_PORT is deliberately not set, as in apps/web/Dockerfile: the web app

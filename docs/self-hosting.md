@@ -37,7 +37,7 @@ cut that short.
 | Process | Version | Listens on (inside the container) |
 |---|---|---|
 | Web app | this release | `3000`, or `$PORT` — the only port to publish |
-| Postgres | 16 (Alpine's `postgresql16`) | loopback, port `5432` |
+| Postgres | 16 (Alpine 3.24's `postgresql16`) | loopback, port `5432` |
 | Redis | 8.2.9 | `127.0.0.1:6379` |
 | Evolution API | 3.6.3 ([evolution-api-reforged](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged)) | `18080` |
 | Telegram bridge | this release | `18095` |
