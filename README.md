@@ -188,7 +188,7 @@ Automata has 26 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `read-messages` | One chat's messages, newest first, paged, with optional date range |
 | | `search-messages` | Messages containing every word of a query |
 | | `send-text-message` | Send a text message (**write**) |
-| | `send-whatsapp-image` | Send a JPEG or PNG image with an optional caption (**write**) |
+| | `send-whatsapp-media` | Send one or several images or PDF documents, with an optional caption (**write**) |
 | | `download-whatsapp-media` | The photo, video, voice note or file a message carries (opt-in) |
 | Telegram | `get-telegram-status` | Whether the account is linked and online, and sync progress |
 | | `list-telegram-chats` | Synced chats in scope: private chats, groups, supergroups, channels |

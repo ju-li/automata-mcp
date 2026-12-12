@@ -996,9 +996,9 @@
       }
     },
     {
-      "name": "send-whatsapp-image",
-      "title": "Send WhatsApp image",
-      "description": "[WhatsApp] Send one image (JPEG or PNG, at most 5 MB) from the connected WhatsApp account, with an optional caption. Pass the image as `imageUrl` (a public link this server downloads) or as `imageBase64` — exactly one. Recipient rules are those of send-text-message: to reply in an existing conversation, pass its `jid` from list-chats or read-messages as `number`, exactly as returned; never strip an `@lid` suffix or send to its digits alone. The account must be in the `open` state — check with get-connection-status first. Messages cannot be unsent once delivered. The account owner may have set a disclaimer line that is appended to every caption automatically; when one was, the response names it in `disclaimerAppended`.",
+      "name": "send-whatsapp-media",
+      "title": "Send WhatsApp media",
+      "description": "[WhatsApp] Send one image (JPEG or PNG, at most 5 MB) or one PDF document (at most 25 MB) from the connected WhatsApp account, with an optional caption — or several files in one call via `items` (at most 5; recommended whenever you send more than one file: one tool call instead of a burst of calls that runs into rate limits). Files are loaded and checked before anything is sent; one invalid file refuses the whole call. Each file goes out as its own WhatsApp message, about 1.5 s apart, the caption on the first one. The type is detected from the file content, not its name. For PDFs pass `fileName` — WhatsApp shows it on the document bubble (e.g. \"invoice-2043.pdf\"). Pass each file as `mediaUrl` (a public link this server downloads) or as `mediaBase64` — exactly one of the two per file. Recipient rules are those of send-text-message: to reply in an existing conversation, pass its `jid` from list-chats or read-messages as `number`, exactly as returned; never strip an `@lid` suffix or send to its digits alone. The account must be in the `open` state — check with get-connection-status first. Messages cannot be unsent once delivered. The account owner may have set a disclaimer line that is appended to the caption automatically; when one was, the response names it in `disclaimerAppended`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1007,22 +1007,53 @@
             "minLength": 1,
             "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it, or, for someone with no existing chat, a phone number in international format — country code included, digits only, e.g. 5511999999999"
           },
-          "imageUrl": {
+          "mediaUrl": {
             "type": "string",
             "format": "uri",
             "maxLength": 2048,
-            "description": "Public http(s) URL of a JPEG or PNG image (at most 5 MB). It is downloaded by this server, so it must be reachable without signing in."
+            "description": "Public http(s) URL of a JPEG, PNG or PDF file (images at most 5 MB, PDFs at most 25 MB). It is downloaded by this server, so it must be reachable without signing in."
           },
-          "imageBase64": {
+          "mediaBase64": {
             "type": "string",
             "minLength": 1,
             "maxLength": 6991532,
-            "description": "Instead of imageUrl: the JPEG or PNG file itself, base64-encoded (a data: URL prefix is accepted). Requests are capped at 2 MB, so this suits images up to about 1.5 MB."
+            "description": "Instead of mediaUrl: the file itself, base64-encoded (a data: URL prefix is accepted). Requests are capped at 2 MB, so this suits files up to about 1.5 MB."
+          },
+          "fileName": {
+            "type": "string",
+            "description": "File name shown in WhatsApp for PDF documents (e.g. \"invoice-2043.pdf\"). Ignored for images. Defaults to the URL file name, or \"document.pdf\" for base64."
           },
           "caption": {
             "type": "string",
             "maxLength": 4096,
-            "description": "Text shown under the image"
+            "description": "Text shown with the message: under the image, with the document — for `items` on the first message (text first, then the files)"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "Several files in one call (at most 5): each entry has mediaUrl or mediaBase64 (exactly one) and an optional fileName. All files are checked before the first send; one invalid file refuses the whole call. Prefer this over calling the tool in a loop: the rate limit counts calls, not files.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mediaUrl": {
+                  "type": "string",
+                  "format": "uri",
+                  "maxLength": 2048,
+                  "description": "Public http(s) URL of a JPEG, PNG or PDF file (images at most 5 MB, PDFs at most 25 MB). It is downloaded by this server, so it must be reachable without signing in."
+                },
+                "mediaBase64": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 6991532,
+                  "description": "Instead of mediaUrl: the file itself, base64-encoded (a data: URL prefix is accepted). Requests are capped at 2 MB, so this suits files up to about 1.5 MB."
+                },
+                "fileName": {
+                  "type": "string",
+                  "description": "File name shown in WhatsApp for PDF documents (e.g. \"invoice-2043.pdf\"). Ignored for images. Defaults to the URL file name, or \"document.pdf\" for base64."
+                }
+              }
+            }
           }
         },
         "required": [

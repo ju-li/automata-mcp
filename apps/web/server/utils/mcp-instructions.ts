@@ -49,7 +49,7 @@ export const WHATSAPP_INSTRUCTIONS = [
   'in `@g.us` is a group; one ending in `@lid` is a LID, WhatsApp\'s privacy alias for a person.',
   'A LID\'s digits are not a phone number and carry no country code: never present them as one,',
   'and never send to them as one, which would reach whoever owns that number. To reply in a chat,',
-  'pass its full `jid` to `send-text-message` (or `send-whatsapp-image` for a picture). The person\'s phone number may be unknown to this',
+  'pass its full `jid` to `send-text-message` (or `send-whatsapp-media` for a picture or a PDF document). The person\'s phone number may be unknown to this',
   'connector; say so rather than guessing it from the digits. `list-chats` gives a LID chat a',
   '`phoneNumber` only when WhatsApp has revealed it; quote that when present, and still reply by',
   'the `jid`.',
