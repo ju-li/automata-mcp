@@ -1100,4 +1100,78 @@ export const APP_MIGRATIONS: AppMigration[] = [
         ADD COLUMN requested_at timestamptz;
     `,
   },
+  {
+    name: '0036_oauth',
+    sql: /* sql */ `
+      -- OAuth 2.1 for MCP connectors (#413). The app is its own authorization
+      -- server: a client (ChatGPT, Claude, Cursor) signs a user in, the user
+      -- approves on the consent page, and the approval becomes an ordinary
+      -- mcp_tokens row (oauth_client_id set). Access and refresh tokens are
+      -- short-lived credentials FOR that row, never a second authorization
+      -- model: scope, limits, revocation and everything else stay on the row.
+
+      -- One row per OAuth client we have seen. id = client_id: the https URL
+      -- of a Client ID Metadata Document (ChatGPT, Claude.ai, Claude Code), or
+      -- oac_<random> handed out by dynamic registration (Cursor, which
+      -- registers again on every connect, so unused ones are pruned).
+      CREATE TABLE app.oauth_clients (
+        id                  text PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 512),
+        kind                text NOT NULL CHECK (kind IN ('cimd', 'dcr')),
+        client_name         text CHECK (client_name IS NULL OR length(client_name) <= 200),
+        redirect_uris       jsonb NOT NULL DEFAULT '[]'::jsonb,
+        metadata_fetched_at timestamptz,
+        last_used_at        timestamptz,
+        created             timestamptz NOT NULL DEFAULT now()
+      );
+
+      -- A grant is a token row with these set. oauth_client_key = who the
+      -- grant is for across registrations: the CIMD URL, or for DCR the
+      -- redirect origin, since DCR mints a new client_id every time. RESTRICT:
+      -- a client still named by a grant is never pruned.
+      ALTER TABLE app.mcp_tokens
+        ADD COLUMN oauth_client_id text REFERENCES app.oauth_clients (id) ON DELETE RESTRICT,
+        ADD COLUMN oauth_client_key text CHECK (oauth_client_key IS NULL OR length(oauth_client_key) <= 512),
+        ADD CONSTRAINT mcp_tokens_oauth_client_pair
+          CHECK ((oauth_client_id IS NULL) = (oauth_client_key IS NULL));
+      CREATE INDEX mcp_tokens_oauth_client_idx ON app.mcp_tokens (oauth_client_id)
+        WHERE oauth_client_id IS NOT NULL;
+
+      -- Authorization codes, stored hashed, single use (spent by
+      -- DELETE ... RETURNING inside the exchange's transaction). A code either
+      -- collects an existing token row (token_id) or carries what the consent
+      -- screen approved for a new one (new_grant), never both.
+      CREATE TABLE app.oauth_codes (
+        code_hash      text PRIMARY KEY CHECK (length(code_hash) = 64),
+        client_id      text NOT NULL REFERENCES app.oauth_clients (id) ON DELETE CASCADE,
+        user_id        text NOT NULL REFERENCES app.users (id) ON DELETE CASCADE,
+        redirect_uri   text NOT NULL CHECK (length(redirect_uri) <= 2048),
+        code_challenge text NOT NULL CHECK (length(code_challenge) BETWEEN 43 AND 128),
+        resource       text NOT NULL CHECK (length(resource) <= 2048),
+        token_id       text REFERENCES app.mcp_tokens (id) ON DELETE CASCADE,
+        new_grant      jsonb,
+        expires_at     timestamptz NOT NULL,
+        created        timestamptz NOT NULL DEFAULT now(),
+        CHECK ((token_id IS NULL) <> (new_grant IS NULL))
+      );
+      CREATE INDEX oauth_codes_expires_idx ON app.oauth_codes (expires_at);
+
+      -- Access and refresh tokens, stored as SHA-256 hashes like every other
+      -- credential here. family = one sign-in's refresh chain; used_at and
+      -- replaced_by spend a refresh token and point at its successor, so a
+      -- retried refresh can be told from a stolen one.
+      CREATE TABLE app.oauth_tokens (
+        hash        text PRIMARY KEY CHECK (length(hash) = 64),
+        token_id    text NOT NULL REFERENCES app.mcp_tokens (id) ON DELETE CASCADE,
+        kind        text NOT NULL CHECK (kind IN ('access', 'refresh')),
+        family      text NOT NULL,
+        expires_at  timestamptz NOT NULL,
+        used_at     timestamptz,
+        replaced_by text,
+        created     timestamptz NOT NULL DEFAULT now(),
+        CHECK (kind = 'refresh' OR (used_at IS NULL AND replaced_by IS NULL))
+      );
+      CREATE INDEX oauth_tokens_token_idx ON app.oauth_tokens (token_id);
+      CREATE INDEX oauth_tokens_expires_idx ON app.oauth_tokens (expires_at);
+    `,
+  },
 ]

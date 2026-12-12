@@ -60,6 +60,8 @@ export default defineNuxtConfig({
       '*/2 * * * *': ['imap:sync'],
       // Recorded tool calls past their 30 days. Idempotent, so replicas are fine.
       '23 4 * * *': ['mcp:prune-tool-calls'],
+      // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
+      '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour. Leased per row, so
       // replicas are fine. See server/utils/unpaired-reaper.ts.
       '*/10 * * * *': ['instances:reap-unpaired'],
@@ -197,6 +199,9 @@ export default defineNuxtConfig({
     // NUXT_SMTP_HOST is set), `required` or `off`; anything else is read as
     // required. See server/utils/email-verification.ts.
     emailVerification: 'auto',
+    // OAuth sign-in for MCP connectors (#413). Off unless `on`, and then only
+    // when NUXT_PUBLIC_APP_URL is a usable issuer. See server/utils/oauth.ts.
+    oauth: '',
 
     webhookUrl: '',
     webhookSecret: '',
