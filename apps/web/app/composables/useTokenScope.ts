@@ -175,7 +175,7 @@ export const DEFAULT_SEND_DISCLAIMER = 'Sent using Automata'
 function sendToolsOf(kind: InstanceKind): readonly string[] {
   switch (kind) {
     case 'whatsapp':
-      return ['send-text-message', 'send-whatsapp-image']
+      return ['send-text-message', 'send-whatsapp-media']
     case 'telegram':
       return ['send-telegram-message', 'send-telegram-image']
     case 'postgres':
