@@ -3,13 +3,22 @@ import { ImapFlow } from 'imapflow'
 import type { ImapFlowError, MessageStructureObject } from 'imapflow'
 import type { AppInstance } from './app-db'
 import { htmlToText } from './html-text'
+import {
+  bodyProbeEncodingRank,
+  bodyProbeWord,
+  bodySearchVerdict,
+  judgeBodyProbe,
+  newBodyProbeForms,
+} from './imap-body-search'
+import type { BodyProbeOutcome, BodyProbeSearch, BodySearchJudgement } from './imap-body-search'
 
 /**
  * Everything that speaks IMAP to a user's mail server: opening a connection,
  * proving credentials, the three things fetched live — a message body, an
- * attachment, a server-side body search — and the one write, appending a
- * draft. The sync (imap-sync.ts) opens its own connections through `openImap`
- * too, so the host guard and TLS rules live once.
+ * attachment, a server-side body search — the probe of whether that search
+ * works, and the one write, appending a draft. The sync (imap-sync.ts) opens
+ * its own connections through `openImap` too, so the host guard and TLS rules
+ * live once.
  *
  * Rules easy to undo:
  *
@@ -710,11 +719,16 @@ export interface BodySearchResult {
  * the model rather than papered over. Bounded by folder count and wall clock,
  * and every folder not searched is named in `skipped`, since "no match" from a
  * search that did not run reads as "no such email".
+ *
+ * `form` is what the sync's probe found to work: `text` sends `TEXT` (body and
+ * headers) for a server whose `BODY` finds nothing. Gmail is told by its
+ * capability, whatever was stored.
  */
 export async function searchMessageBodies(
   instance: AppInstance,
   folders: BodySearchFolder[],
   text: string,
+  form: 'body' | 'text' = 'body',
 ): Promise<BodySearchResult> {
   let client = await imapFor(instance)
   if (!client.usable) {
@@ -739,7 +753,8 @@ export async function searchMessageBodies(
         result.skipped.push(folder.path)
         continue
       }
-      const uids = await client.search(gmail ? { gmraw: text } : { body: text }, { uid: true })
+      const query = gmail ? { gmraw: text } : form === 'text' ? { text } : { body: text }
+      const uids = await client.search(query, { uid: true })
       result.searched.push(folder.path)
       if (uids && uids.length) result.matches.push({ path: folder.path, uids })
     }
@@ -752,4 +767,115 @@ export async function searchMessageBodies(
     }
   }
   return result
+}
+
+// ── does the server search text at all ────────────────────────────────────
+
+/** A synced message a probe may download and search for. */
+export interface BodyProbeCandidate {
+  folderPath: string
+  uidvalidity: string
+  uid: number
+  textPart: string
+  /** Subject, sender and recipients. A probe word never comes from these. */
+  headers: string[]
+}
+
+export interface BodyProbeReport extends BodySearchJudgement {
+  /** One entry per message judged. Never the words searched for. */
+  outcomes: BodyProbeOutcome[]
+}
+
+/** Messages judged per probe: enough for a majority, few enough to be cheap. */
+const PROBE_MESSAGES = 3
+const PROBE_BUDGET_MS = 20_000
+/** What a probe downloads of one text part; it picks a word from the first few KB. */
+const PROBE_BODY_BYTES = 64 * 1024
+
+/**
+ * Find out whether this server's SEARCH finds a word that is in a message's
+ * text, and with which key (imap-body-search.ts has the rules). Runs on the
+ * sync's own connection, inside its run — never on a tool's path.
+ *
+ * Every candidate must be from one folder, opened read-only; text parts are
+ * downloaded with BODY.PEEK like `read-email`, held for the length of one
+ * probe, never stored. Gmail is `supported` without asking: `X-GM-RAW` is its
+ * own search engine. Throws when the connection drops; the caller records that
+ * as undecided.
+ */
+export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCandidate[]): Promise<BodyProbeReport> {
+  if (client.capabilities.has('X-GM-EXT-1')) return { verdict: 'supported', form: 'gmail', outcomes: [] }
+  const folderPath = candidates[0]?.folderPath
+  if (!folderPath) return { verdict: 'unknown', outcomes: [] }
+
+  const deadline = Date.now() + PROBE_BUDGET_MS
+  const lock = await client.getMailboxLock(folderPath, { readOnly: true, acquireTimeout: 30_000 })
+  try {
+    const mailbox = client.mailbox
+    const current = candidates.filter(c => c.folderPath === folderPath && mailbox && c.uidvalidity === String(mailbox.uidValidity))
+    if (!current.length) return { verdict: 'unknown', outcomes: [] }
+
+    // Plain transfer encodings first (see bodyProbeEncodingRank). A UID the
+    // server no longer returns was expunged and is dropped here.
+    const rank = new Map<number, number>()
+    const byUid = new Map(current.map(c => [c.uid, c]))
+    for await (const message of client.fetch(current.map(c => c.uid), { uid: true, bodyStructure: true }, { uid: true })) {
+      const candidate = byUid.get(message.uid)
+      if (candidate) rank.set(message.uid, bodyProbeEncodingRank(partEncoding(message.bodyStructure, candidate.textPart)))
+    }
+    const ordered = current
+      .filter(c => rank.has(c.uid))
+      .sort((a, b) => rank.get(a.uid)! - rank.get(b.uid)!)
+
+    // imapflow answers a refused SEARCH with `false`. On a live connection
+    // that is the server saying no to this key; on a dead one, the run is over.
+    const search: BodyProbeSearch = async (uid, form, word) => {
+      const query = form === 'text' ? { uid: String(uid), text: word } : { uid: String(uid), body: word }
+      const result = await client.search(query, { uid: true })
+      if (Array.isArray(result)) return result.includes(uid)
+      if (!client.usable) throw Object.assign(new Error('The connection closed during the body search probe'), { code: 'NoConnection' })
+      return undefined
+    }
+
+    const forms = newBodyProbeForms()
+    const outcomes: BodyProbeOutcome[] = []
+    for (const candidate of ordered) {
+      if (outcomes.length >= PROBE_MESSAGES || Date.now() > deadline) break
+      let text: string
+      try {
+        const download = await client.download(String(candidate.uid), candidate.textPart, { uid: true, maxBytes: PROBE_BODY_BYTES })
+        if (!download.content) continue
+        text = (await collect(download.content, PROBE_BODY_BYTES)).buffer.toString('utf8')
+      }
+      catch (cause) {
+        // One message the server will not hand over (expunged since the
+        // sync) says nothing about search; a dropped connection ends it.
+        if (!client.usable) throw cause
+        continue
+      }
+      const word = bodyProbeWord(text, candidate.headers)
+      if (!word) continue
+      outcomes.push(await judgeBodyProbe(search, candidate.uid, word, forms))
+    }
+    return { ...bodySearchVerdict(outcomes), outcomes }
+  }
+  finally {
+    lock.release()
+  }
+}
+
+/** The transfer encoding of `part`, as `messagePartsOf` numbers parts. */
+function partEncoding(structure: MessageStructureObject | undefined, part: string): string | undefined {
+  if (!structure) return undefined
+  const visit = (node: MessageStructureObject, root: boolean): string | undefined => {
+    if (node.childNodes?.length) {
+      for (const child of node.childNodes) {
+        const found = visit(child, false)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    return (node.part ?? (root ? '1' : undefined)) === part ? node.encoding ?? '' : undefined
+  }
+  return visit(structure, true) || undefined
 }

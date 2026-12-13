@@ -1128,4 +1128,19 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX send_uploads_expires_idx ON app.send_uploads (expires_at);
     `,
   },
+  {
+    name: '0037_imap_body_search',
+    sql: /* sql */ `
+      -- Whether the mail server really searches message text (#330). Lark
+      -- Suite accepts UID SEARCH BODY and answers nothing for every word, so
+      -- search-emails' text read as "no such email" there. The sync probes it
+      -- (imap-client.ts probeBodySearch): body_search NULL = never probed;
+      -- body_search_form = which search worked ('gmail' = X-GM-RAW, never
+      -- probed). Nothing from the probed messages is stored.
+      ALTER TABLE app.mail_sync_state
+        ADD COLUMN body_search text CHECK (body_search IN ('supported', 'unsupported', 'unknown')),
+        ADD COLUMN body_search_form text CHECK (body_search_form IN ('body', 'text', 'gmail')),
+        ADD COLUMN body_search_checked_at timestamptz;
+    `,
+  },
 ]
