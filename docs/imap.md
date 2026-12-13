@@ -126,8 +126,8 @@ Gmail matches whole words using its own search syntax. The search covers at most
 
 **Some servers cannot search message text at all**, and say nothing about it:
 Lark Suite accepts the search and answers with no matches for every word. So
-the sync checks. Once INBOX holds synced mail (the second sync after
-connecting), it takes up to three recent INBOX emails with a plain-text part,
+the sync checks. Right after it syncs INBOX — on a new connection, within
+a minute or so of connecting — it takes up to three recent INBOX emails with a plain-text part,
 downloads that part read-only, picks one word from it (not one in the subject or
 addresses), and asks the server to find that exact email by that word — `BODY`
 first, then `TEXT`. A search for a made-up word must *not* find it, or the

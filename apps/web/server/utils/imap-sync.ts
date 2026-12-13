@@ -42,9 +42,11 @@ import type { MailAddress } from './imap-db'
  *   anyone means by "my mail". They still appear in `list-mail-folders` with
  *   `synced: false`, so their existence is not hidden.
  * - **Whether the server searches text is probed here, never on a tool's path**
- *   (`checkBodySearch`, #330): after login and before the folders, so a long
- *   backfill cannot starve it; monthly, a day after an undecided one, and on
- *   every Sync now. A probe that fails never fails the run.
+ *   (`checkBodySearch`, #330): right after INBOX, which syncs first, so a new
+ *   connection's first run answers it within a minute of connecting and a long
+ *   backfill of other folders cannot starve it; then monthly, a day after an
+ *   undecided one, and on every Sync now. A probe that fails never fails the
+ *   run.
  */
 
 const LEASE_MS = 10 * 60_000
@@ -195,8 +197,7 @@ async function runClaimed(instance: AppInstance, lease: Lease, options: { probeB
     client = await openImap(lease.target, undefined, { signal: abort.signal })
     if (cutOff) throw new DeadlineExceededError(`syncing mailbox ${instance.id}`, RUN_HARD_LIMIT_MS)
     loggedIn = true
-    await checkBodySearch(instance, client, options.probeBodySearch ?? false)
-    const folderFailed = await syncFolders(instance, client, lease, deadline)
+    const folderFailed = await syncFolders(instance, client, lease, deadline, options.probeBodySearch ?? false)
     if (folderFailed) {
       // Not a success: last_success_at is what `syncedAt`, `staleSyncNote`
       // and the dashboard read as "listings are current up to here", and a
@@ -277,9 +278,10 @@ const PROBE_CANDIDATES = 10
 /**
  * Ask whether the server searches message text, when it is due (#330).
  *
- * Probes INBOX messages the sync already stored, so the first run on a new
- * connection, with nothing stored yet, writes nothing and the next one probes.
- * An INBOX holding only HTML mail has nothing to probe with: undecided.
+ * Probes INBOX messages the sync has stored — called right after INBOX is
+ * synced, so a new connection's first run already has some. An empty INBOX
+ * writes nothing and a later run probes; one holding only HTML mail has
+ * nothing to probe with: undecided.
  *
  * Never fails the run, and never makes a decided verdict undecided: a probe
  * that cannot tell (a dropped connection, too few usable messages) leaves a
@@ -349,7 +351,13 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
 }
 
 /** Answers the error code of the first folder that failed, or nothing when none did. */
-async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease, deadline: number): Promise<string | undefined> {
+async function syncFolders(
+  instance: AppInstance,
+  client: ImapFlow,
+  lease: Lease,
+  deadline: number,
+  probeBodySearch: boolean,
+): Promise<string | undefined> {
   const sql = await appDb()
   const listed = uniqueFolders(await client.list())
 
@@ -398,6 +406,9 @@ async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease
       console.error(`[imap-sync] connection ${instance.id}: a folder failed (${code})`, cause)
       failed ??= code
     }
+    // Straight after INBOX, which syncs first: on a new connection that is
+    // the first run, a minute after connecting, and the probe has rows to use.
+    if (folder.path.toUpperCase() === 'INBOX') await checkBodySearch(instance, client, probeBodySearch)
   }
   return failed
 }
