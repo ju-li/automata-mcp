@@ -30,7 +30,9 @@ const code = ref('')
 
 async function finish() {
   await refresh()
-  await navigateTo('/instances')
+  // Back to an app's sign-in request when that is what sent them here; never
+  // anywhere else a link could name.
+  await navigateTo(oauthReturn(route.query.redirect) ?? '/instances')
 }
 
 function errorCode(err: unknown): string | undefined {

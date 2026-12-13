@@ -1,13 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  cleanClientName,
+  clientHost,
+  clientKeyFor,
+  hostOfClientKey,
   isTokenShaped,
   issuerFrom,
   looksLikeConnectionId,
   parseResource,
   protectedResourceMetadataUrl,
+  redirectLeavesClientHost,
   redirectMatches,
+  redirectTarget,
+  validateClientMetadata,
+  validCimdUrl,
   validRedirectUri,
+  validRegistrationRedirects,
   verifyPkceS256,
 } from '../server/utils/oauth-rules.ts'
 
@@ -134,4 +143,94 @@ test('PKCE S256: RFC 7636 Appendix B vector', () => {
   assert.ok(!verifyPkceS256(`${verifier}!`, challenge))
   assert.ok(!verifyPkceS256(undefined, challenge))
   assert.ok(!verifyPkceS256(verifier, 'not-a-challenge'))
+})
+
+const CLAUDE = 'https://claude.ai/oauth/mcp-oauth-client-metadata'
+const CLAUDE_CODE = 'https://claude.ai/oauth/claude-code-client-metadata'
+
+test('CIMD URL: https with a path, nothing else', () => {
+  assert.ok(validCimdUrl(CLAUDE))
+  assert.ok(validCimdUrl('https://chatgpt.com/oauth/client.json'))
+  assert.ok(!validCimdUrl('http://claude.ai/oauth/x'))
+  assert.ok(!validCimdUrl('https://claude.ai/'))
+  assert.ok(!validCimdUrl('https://claude.ai'))
+  assert.ok(!validCimdUrl('https://claude.ai/x?y=1'))
+  assert.ok(!validCimdUrl('https://claude.ai/x#y'))
+  assert.ok(!validCimdUrl('https://u:p@claude.ai/x'))
+  assert.ok(!validCimdUrl('https://127.0.0.1/x'))
+  assert.ok(!validCimdUrl('https://[::1]/x'))
+  // Not in canonical form: two spellings would be two clients.
+  assert.ok(!validCimdUrl('https://Claude.ai/x'))
+  assert.ok(!validCimdUrl('https://claude.ai:443/x'))
+  assert.ok(!validCimdUrl('oac_abc'))
+  assert.ok(!validCimdUrl(`https://claude.ai/${'a'.repeat(520)}`))
+})
+
+test('CIMD document: client_id must be the URL, redirects checked', () => {
+  const ok = validateClientMetadata({
+    client_id: CLAUDE_CODE,
+    client_name: '  Claude\u0000 Code  ',
+    redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback', 'http://localhost/callback'],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+  }, CLAUDE_CODE)
+  assert.deepEqual(ok, { ok: true, clientName: 'Claude Code', redirectUris: ['http://localhost/callback', 'http://127.0.0.1/callback'] })
+  // Unused auth methods are ignored, not refused (ChatGPT prefers private_key_jwt).
+  assert.equal(validateClientMetadata({ client_id: CLAUDE, redirect_uris: ['https://claude.ai/cb'], token_endpoint_auth_method: 'private_key_jwt' }, CLAUDE).ok, true)
+  assert.equal(validateClientMetadata({ client_id: 'https://evil.example/x', redirect_uris: ['https://claude.ai/cb'] }, CLAUDE).ok, false)
+  assert.equal(validateClientMetadata({ client_id: CLAUDE, redirect_uris: [] }, CLAUDE).ok, false)
+  assert.equal(validateClientMetadata({ client_id: CLAUDE, redirect_uris: ['javascript:alert(1)'] }, CLAUDE).ok, false)
+  assert.equal(validateClientMetadata({ client_id: CLAUDE, redirect_uris: ['http://evil.example/cb'] }, CLAUDE).ok, false)
+  assert.equal(validateClientMetadata({ client_id: CLAUDE, redirect_uris: Array.from({ length: 11 }, (_, i) => `https://claude.ai/${i}`) }, CLAUDE).ok, false)
+  assert.equal(validateClientMetadata([], CLAUDE).ok, false)
+  assert.equal(validateClientMetadata('x', CLAUDE).ok, false)
+})
+
+test('client names: control and bidi characters out, clipped', () => {
+  assert.equal(cleanClientName('Cursor'), 'Cursor')
+  assert.equal(cleanClientName('a\u202Eb'), 'a b')
+  assert.equal(cleanClientName('   '), undefined)
+  assert.equal(cleanClientName(42), undefined)
+  assert.equal(Array.from(cleanClientName('😀'.repeat(150))).length, 100)
+})
+
+test('dynamic registration redirects', () => {
+  assert.deepEqual(validRegistrationRedirects(['https://www.cursor.com/agents/mcp/oauth/callback']), ['https://www.cursor.com/agents/mcp/oauth/callback'])
+  assert.deepEqual(validRegistrationRedirects(['cursor://anysphere.cursor-mcp/oauth/callback']), ['cursor://anysphere.cursor-mcp/oauth/callback'])
+  assert.equal(validRegistrationRedirects([]), undefined)
+  assert.equal(validRegistrationRedirects('https://a.example/cb'), undefined)
+  assert.equal(validRegistrationRedirects(['https://a.example/cb', 'data:text/html,x']), undefined)
+})
+
+test('client key and display host', () => {
+  assert.equal(redirectTarget('http://localhost:8787/callback'), 'http://localhost')
+  assert.equal(redirectTarget('https://www.cursor.com/agents/mcp/oauth/callback'), 'https://www.cursor.com')
+  assert.equal(redirectTarget('cursor://anysphere.cursor-mcp/oauth/callback'), 'cursor:')
+  assert.equal(redirectTarget('javascript:alert(1)'), undefined)
+
+  const cimd = { id: CLAUDE_CODE, kind: 'cimd' }
+  const dcr = { id: 'oac_x', kind: 'dcr' }
+  assert.equal(clientKeyFor(cimd, 'http://localhost:51234/callback'), CLAUDE_CODE)
+  // A dynamic client's key survives re-registration and a new loopback port.
+  assert.equal(clientKeyFor(dcr, 'http://localhost:8787/callback'), clientKeyFor({ id: 'oac_y', kind: 'dcr' }, 'http://localhost:9999/callback'))
+  assert.equal(clientKeyFor(dcr, 'https://www.cursor.com/agents/mcp/oauth/callback'), 'https://www.cursor.com')
+
+  assert.deepEqual(clientHost(cimd, 'http://localhost:1/callback'), { host: 'claude.ai', verified: true })
+  assert.deepEqual(clientHost(dcr, 'https://www.cursor.com/cb'), { host: 'www.cursor.com', verified: false })
+  assert.deepEqual(clientHost(dcr, 'http://127.0.0.1:8787/cb'), { host: '127.0.0.1', verified: false })
+  assert.deepEqual(clientHost(dcr, 'cursor://x/cb'), { host: 'cursor:', verified: false })
+
+  assert.equal(hostOfClientKey(CLAUDE), 'claude.ai')
+  assert.equal(hostOfClientKey('https://www.cursor.com'), 'www.cursor.com')
+  assert.equal(hostOfClientKey('http://localhost'), 'localhost')
+  assert.equal(hostOfClientKey('cursor:'), 'cursor:')
+})
+
+test('redirect leaving the metadata document host is flagged, loopback is not', () => {
+  assert.equal(redirectLeavesClientHost(CLAUDE, 'https://claude.ai/api/mcp/auth_callback'), false)
+  assert.equal(redirectLeavesClientHost('https://chatgpt.com/oauth/client.json', 'https://chatgpt.com/connector_platform_oauth_redirect'), false)
+  assert.equal(redirectLeavesClientHost(CLAUDE_CODE, 'http://localhost:4000/callback'), false)
+  assert.equal(redirectLeavesClientHost('https://www.example.com/client.json', 'https://example.com/cb'), false)
+  assert.equal(redirectLeavesClientHost(CLAUDE, 'https://evil.example/cb'), true)
+  assert.equal(redirectLeavesClientHost(CLAUDE, 'https://claude.ai.evil.example/cb'), true)
 })
