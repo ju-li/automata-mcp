@@ -1,7 +1,6 @@
-import { request as httpRequest, type IncomingMessage } from 'node:http'
-import { request as httpsRequest } from 'node:https'
-import { isIP } from 'node:net'
 import { z } from 'zod'
+import { assertNever } from '#shared/connection'
+import { getPinned, PinnedFetchError, readCapped } from './pinned-fetch'
 
 /**
  * The image a send tool (`send-whatsapp-image`, `send-telegram-image`) puts in
@@ -14,11 +13,9 @@ import { z } from 'zod'
  * is as user-supplied as a DSN, so it goes through `assertPublicUrl` like one,
  * and the backend only ever receives bytes.
  *
- * **Pinned, unlike the Evolution client.** `node:http` dials whatever `hostname`
- * it is given, so the request goes to the address the guard approved, with the
- * URL's host as SNI and `Host` — no rebinding window between check and dial
- * (the gap `evolution.ts` documents for `$fetch` does not exist here). Every
- * redirect hop is guarded and pinned again; a fixed hop limit, no cookies.
+ * **Pinned, unlike the Evolution client** (`pinned-fetch.ts`): dialled at the
+ * address the guard approved, no rebinding window between check and dial.
+ * Every redirect hop is guarded and pinned again; a fixed hop limit, no cookies.
  *
  * **Bounded end to end.** One deadline covers every hop, headers and body (a
  * server trickling bytes is the same attack as GHSA-g2cf-mx92-xc53), and the
@@ -117,91 +114,53 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0
 async function fetchImage(rawUrl: string): Promise<Buffer> {
   const signal = AbortSignal.timeout(IMAGE_FETCH_DEADLINE_MS)
   let url = new URL(rawUrl)
-  for (let hop = 0; ; hop++) {
-    const response = await getPinned(url, signal)
-    const status = response.statusCode ?? 0
-    if (status >= 300 && status < 400 && response.headers.location) {
-      response.resume()
-      if (hop >= MAX_REDIRECTS) refuse(`The image URL redirected more than ${MAX_REDIRECTS} times.`)
-      try {
-        url = new URL(response.headers.location, url)
-      }
-      catch {
-        refuse('The image URL redirected to an invalid address.')
-      }
-      continue
-    }
-    if (status !== 200) {
-      response.resume()
-      refuse(`The image URL answered HTTP ${status}${status === 401 || status === 403 ? ' — it needs signing in, so this server cannot download it' : ''}.`)
-    }
-    if (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') {
-      response.resume()
-      refuse('The image URL answered with a compressed body, which this server does not unpack.')
-    }
-    return readCapped(response, signal)
-  }
-}
-
-/** One GET, dialled at the guard-approved address. */
-async function getPinned(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
-  // Guards http(s) only and refuses private and own-infrastructure addresses;
-  // its 422 names the URL label.
-  const { address } = await assertPublicUrl(url.href, 'Image URL')
-  const host = url.hostname.replace(/^\[|\]$/g, '')
-  const secure = url.protocol === 'https:'
-  const request = secure ? httpsRequest : httpRequest
-
-  return await new Promise<IncomingMessage>((resolve, reject) => {
-    const req = request({
-      method: 'GET',
-      hostname: address,
-      port: Number(url.port) || (secure ? 443 : 80),
-      path: `${url.pathname}${url.search}`,
-      // Certificate checked against the name, not the address we dial.
-      ...(secure && !isIP(host) && { servername: host }),
-      headers: {
-        'host': url.host,
-        'accept': 'image/jpeg, image/png',
-        'accept-encoding': 'identity',
-        'user-agent': 'Automata-ImageFetch/1.0',
-      },
-      signal,
-      agent: false,
-    }, resolve)
-    req.on('error', (error) => {
-      reject(signal.aborted
-        ? createError({ statusCode: 422, message: `The image URL did not finish downloading within ${IMAGE_FETCH_DEADLINE_MS / 1000} s. Nothing was sent.` })
-        : createError({ statusCode: 422, message: `The image URL could not be reached (${(error as NodeJS.ErrnoException).code ?? error.message}). Nothing was sent.` }))
-    })
-    req.end()
-  })
-}
-
-async function readCapped(response: IncomingMessage, signal: AbortSignal): Promise<Buffer> {
-  const declared = Number(response.headers['content-length'])
-  if (Number.isFinite(declared) && declared > MAX_SEND_IMAGE_BYTES) {
-    response.destroy()
-    refuse(`The image is ${formatBytes(declared)}, over the ${formatBytes(MAX_SEND_IMAGE_BYTES)} limit.`)
-  }
-  const chunks: Buffer[] = []
-  let size = 0
   try {
-    for await (const chunk of response) {
-      size += (chunk as Buffer).length
-      if (size > MAX_SEND_IMAGE_BYTES) {
-        response.destroy()
-        refuse(`The image is larger than ${formatBytes(MAX_SEND_IMAGE_BYTES)}.`)
+    for (let hop = 0; ; hop++) {
+      const response = await getPinned(url, {
+        label: 'Image URL',
+        signal,
+        headers: { 'accept': 'image/jpeg, image/png', 'user-agent': 'Automata-ImageFetch/1.0' },
+      })
+      const status = response.statusCode ?? 0
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume()
+        if (hop >= MAX_REDIRECTS) refuse(`The image URL redirected more than ${MAX_REDIRECTS} times.`)
+        try {
+          url = new URL(response.headers.location, url)
+        }
+        catch {
+          refuse('The image URL redirected to an invalid address.')
+        }
+        continue
       }
-      chunks.push(chunk as Buffer)
+      if (status !== 200) {
+        response.resume()
+        refuse(`The image URL answered HTTP ${status}${status === 401 || status === 403 ? ' — it needs signing in, so this server cannot download it' : ''}.`)
+      }
+      if (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') {
+        response.resume()
+        refuse('The image URL answered with a compressed body, which this server does not unpack.')
+      }
+      const bytes = await readCapped(response, MAX_SEND_IMAGE_BYTES, signal)
+      if (bytes.length === 0) refuse('The image URL answered with an empty body.')
+      return bytes
     }
   }
   catch (error) {
-    if ((error as { statusCode?: number }).statusCode) throw error
-    refuse(signal.aborted
-      ? `The image URL did not finish downloading within ${IMAGE_FETCH_DEADLINE_MS / 1000} s.`
-      : 'The image download was cut off.')
+    if (!(error instanceof PinnedFetchError)) throw error
+    switch (error.reason) {
+      case 'timeout':
+        refuse(`The image URL did not finish downloading within ${IMAGE_FETCH_DEADLINE_MS / 1000} s.`)
+      case 'unreachable':
+        refuse(`The image URL could not be reached (${error.code}).`)
+      case 'too-large':
+        refuse(error.declared !== undefined
+          ? `The image is ${formatBytes(error.declared)}, over the ${formatBytes(MAX_SEND_IMAGE_BYTES)} limit.`
+          : `The image is larger than ${formatBytes(MAX_SEND_IMAGE_BYTES)}.`)
+      case 'cut-off':
+        refuse('The image download was cut off.')
+      default:
+        return assertNever(error.reason, 'pinned fetch failure')
+    }
   }
-  if (size === 0) refuse('The image URL answered with an empty body.')
-  return Buffer.concat(chunks, size)
 }

@@ -33,6 +33,21 @@ export default defineNuxtConfig({
 
   modules: ['shadcn-nuxt', '@nuxtjs/mcp-toolkit'],
 
+  routeRules: {
+    // The OAuth consent screen and endpoints (#413). Never framed (a framed
+    // consent screen is a clickjacking kit for "Allow access"), never cached,
+    // and no Referer: the page URL carries the request's state and PKCE
+    // challenge, and the token endpoint's answers carry tokens.
+    '/oauth/**': {
+      headers: {
+        'x-frame-options': 'DENY',
+        'content-security-policy': "frame-ancestors 'none'",
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    },
+  },
+
   nitro: {
     experimental: {
       // Required. MCP tool handlers are invoked by the MCP SDK and receive its

@@ -162,3 +162,134 @@ export function verifyPkceS256(verifier: unknown, challenge: string): boolean {
   const expected = Buffer.from(challenge)
   return computed.length === expected.length && timingSafeEqual(computed, expected)
 }
+
+/** How many redirect URIs one client may register. Real clients register one or two. */
+export const MAX_REDIRECT_URIS = 10
+/** A client's display name, as stored and shown. Never trusted as identity: the host is. */
+export const MAX_CLIENT_NAME = 100
+
+/** Control characters out, whitespace collapsed, clipped by code point. Empty = absent. */
+export function cleanClientName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const clean = value.replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim()
+  const points = Array.from(clean)
+  const clipped = points.length > MAX_CLIENT_NAME ? points.slice(0, MAX_CLIENT_NAME).join('') : clean
+  return clipped || undefined
+}
+
+/**
+ * Whether a `client_id` is a Client ID Metadata Document URL we will fetch:
+ * https, a path beyond `/`, no query, fragment or credentials, no IP literal
+ * (a client identifies itself by a name it controls), at most 512 characters
+ * (the column).
+ */
+export function validCimdUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 512 || !value.startsWith('https://')) return false
+  let url: URL
+  try {
+    url = new URL(value)
+  }
+  catch {
+    return false
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || value.includes('#')) return false
+  if (url.pathname === '/' || url.pathname === '') return false
+  if (/^\[|^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) return false
+  return url.href === value
+}
+
+/**
+ * The parts of a Client ID Metadata Document we use, or the reason it is
+ * refused. `client_id` must equal the URL it was fetched from (else any
+ * document could claim any identity); every redirect URI must pass
+ * `validRedirectUri`. Fields we do not use (`token_endpoint_auth_method`,
+ * `grant_types`, `jwks_uri`) are ignored, not refused: ChatGPT's document
+ * prefers `private_key_jwt`, and we treat every client as public.
+ */
+export function validateClientMetadata(
+  doc: unknown,
+  url: string,
+): { ok: true, clientName?: string, redirectUris: string[] } | { ok: false, reason: string } {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { ok: false, reason: 'not a JSON object' }
+  const record = doc as Record<string, unknown>
+  if (record.client_id !== url) return { ok: false, reason: 'client_id does not match the document URL' }
+  const uris = record.redirect_uris
+  if (!Array.isArray(uris) || uris.length === 0) return { ok: false, reason: 'no redirect_uris' }
+  if (uris.length > MAX_REDIRECT_URIS) return { ok: false, reason: 'too many redirect_uris' }
+  if (!uris.every(validRedirectUri)) return { ok: false, reason: 'a redirect_uri is not allowed' }
+  return { ok: true, clientName: cleanClientName(record.client_name), redirectUris: [...new Set(uris as string[])] }
+}
+
+/**
+ * The redirect URIs of a dynamic registration (RFC 7591), or undefined when
+ * they are unusable. Same rules as a metadata document's.
+ */
+export function validRegistrationRedirects(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REDIRECT_URIS) return undefined
+  if (!value.every(validRedirectUri)) return undefined
+  return [...new Set(value as string[])]
+}
+
+/**
+ * Where a redirect URI sends the user, for display and for a dynamic client's
+ * key: an https origin, `http://localhost`-style for loopback (no port — it
+ * changes per sign-in), or `scheme:` for a private-use scheme (the app that
+ * claims it). Undefined for anything `validRedirectUri` refuses.
+ */
+export function redirectTarget(uri: string): string | undefined {
+  if (!validRedirectUri(uri)) return undefined
+  const url = new URL(uri)
+  if (url.protocol === 'https:') return url.origin
+  if (url.protocol === 'http:') return `http://${url.hostname}`
+  return url.protocol
+}
+
+/**
+ * What a grant is for across sign-ins (`mcp_tokens.oauth_client_key`), so the
+ * next sign-in from the same client finds it again. A metadata document's URL
+ * is stable; a dynamic registration is not (Cursor registers on every
+ * connect), so for one of those it is where the redirect goes.
+ */
+export function clientKeyFor(client: { id: string, kind: 'cimd' | 'dcr' }, redirectUri: string): string | undefined {
+  return client.kind === 'cimd' ? client.id : redirectTarget(redirectUri)
+}
+
+/**
+ * Who is asking, as shown on the consent screen: a host, never the client's
+ * own name. A metadata document's host is verified by fetching it over https;
+ * a dynamic registration's redirect host is only what the registrant typed —
+ * though the code goes nowhere else, so it is still where the access ends up.
+ */
+export function clientHost(client: { id: string, kind: 'cimd' | 'dcr' }, redirectUri: string): { host: string, verified: boolean } {
+  if (client.kind === 'cimd') return { host: new URL(client.id).hostname, verified: true }
+  const target = redirectTarget(redirectUri) ?? ''
+  return { host: target.startsWith('https://') || target.startsWith('http://') ? new URL(target).hostname : target, verified: false }
+}
+
+/**
+ * The host a stored `oauth_client_key` names, for the token list: a metadata
+ * document URL's host, a redirect origin's host, or a private-use scheme.
+ */
+export function hostOfClientKey(key: string): string {
+  try {
+    const url = new URL(key)
+    return url.hostname || url.protocol
+  }
+  catch {
+    return key
+  }
+}
+
+/**
+ * Whether a metadata document sends its codes somewhere other than its own
+ * host, which the consent screen warns about. Loopback and private-use
+ * redirects are a native app on this machine (Claude Code), not another site,
+ * so only an https redirect on an unrelated host counts.
+ */
+export function redirectLeavesClientHost(clientId: string, redirectUri: string): boolean {
+  const target = redirectTarget(redirectUri)
+  if (!target?.startsWith('https://')) return false
+  const idHost = new URL(clientId).hostname
+  const host = new URL(target).hostname
+  return host !== idHost && !host.endsWith(`.${idHost}`) && !idHost.endsWith(`.${host}`)
+}
