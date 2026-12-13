@@ -17,6 +17,8 @@ export default defineEventHandler(async (event) => {
       lastErrorAt: sync.lastErrorAt,
       ...(sync.lastErrorCode && { lastError: imapErrorMessage(sync.lastErrorCode) }),
       authFailed: sync.authFailed,
+      // Whether the server searches message text (#330); absent = not probed yet.
+      ...(sync.bodySearch && { bodySearch: { verdict: sync.bodySearch.verdict, checkedAt: sync.bodySearch.checkedAt } }),
     },
     folders: folders.map(({ uidvalidity: _, ...folder }) => folder),
     limits: mailSyncLimits(),

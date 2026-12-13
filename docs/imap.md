@@ -107,7 +107,7 @@ which **Sync now** reports that a sync is already running.
 
 | Tool | What it does |
 |---|---|
-| `get-mailbox-status` | Which mailbox, whether the sync works, when it last ran, which folders are still backfilling or stopped at a limit |
+| `get-mailbox-status` | Which mailbox, whether the sync works, when it last ran, which folders are still backfilling or stopped at a limit, whether the server can search message text |
 | `list-mail-folders` | Folders in scope, INBOX first, with synced and unread counts |
 | `list-emails` | One page of headers, newest first, from one folder or every synced folder in scope; filter by date, unread, flagged, attachments |
 | `search-emails` | `from`, `to`, `subject` (synced headers) and `text` (the mail server's own search), combined with AND |
@@ -123,6 +123,27 @@ something was left out.
 Gmail matches whole words using its own search syntax. The search covers at most
 20 folders within 25 seconds, and any folder it did not reach is named in
 `bodySearch.skipped`.
+
+**Some servers cannot search message text at all**, and say nothing about it:
+Lark Suite accepts the search and answers with no matches for every word. So
+the sync checks. Once INBOX holds synced mail (the second sync after
+connecting), it takes up to three recent INBOX emails with a plain-text part,
+downloads that part read-only, picks one word from it (not one in the subject or
+addresses), and asks the server to find that exact email by that word — `BODY`
+first, then `TEXT`. A search for a made-up word must *not* find it, or the
+server is ignoring the search. The result:
+
+| `bodySearch` | Meaning | What `search-emails` does with `text` |
+|---|---|---|
+| `supported` | The server found the emails | Server search, as above (with `TEXT` where only that worked) |
+| `unsupported` | It found none of them, or ignored the search | **Not applied.** The other criteria still run, and the answer says `bodySearch.supported: false` and that the emails match only those; with no other criterion nothing is listed and the note says nothing was searched |
+| `unknown` | Not checked yet, or the check could not decide | Server search, as before |
+
+Nothing from the checked emails is stored or logged — only the verdict. Gmail is
+`supported` without checking. The check runs again every 30 days (a day after
+one that could not decide), whenever **Sync now** is pressed, and after the
+credentials change to another mailbox. `get-mailbox-status` reports the verdict,
+and the connection's page warns when it is `unsupported`.
 
 **Bodies are fetched up to 2 MiB** from the server; a longer one is cut there
 and `read-email` says so.

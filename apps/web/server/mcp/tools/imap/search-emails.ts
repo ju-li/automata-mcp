@@ -6,6 +6,12 @@ import { z } from 'zod'
  * its UIDs are joined back onto the synced rows. Whatever that search could not
  * cover is named in `bodySearch`, because "no match" from a search that did
  * not run reads as "no such email".
+ *
+ * On a server the sync found cannot search text (`unsupported`, #330), `text`
+ * is not sent at all — it would answer nothing, confidently. The other
+ * criteria still run, and the answer says loudly that `text` was not applied;
+ * with no other criterion, nothing is listed and the note says nothing was
+ * searched. Never a page of zero matches that reads as "no such email".
  */
 export default defineKindTool({
   name: 'search-emails',
@@ -24,7 +30,9 @@ export default defineKindTool({
     + '`subject` match synced headers. `text` is passed to the mail server\'s own search, whose '
     + 'matching varies by provider (Gmail matches whole words, most servers substrings) and which '
     + 'only covers the folders listed in `bodySearch.searched` — finding nothing is not proof an '
-    + 'email does not exist.',
+    + 'email does not exist. Some mail servers cannot search inside messages at all: there '
+    + '`bodySearch.supported` is false and `text` is NOT applied — the emails returned match only '
+    + 'the other criteria, so read them to check their text.',
   annotations: {
     readOnlyHint: true,
     destructiveHint: false,
@@ -52,43 +60,65 @@ export default defineKindTool({
       })
     }
     const { instance, scope } = useMcpAuth()
-    const { folders, allowed } = await foldersToRead(instance, scope, folder)
+    const [{ folders, allowed }, sync] = await Promise.all([
+      foldersToRead(instance, scope, folder),
+      mailSyncState(instance),
+    ])
 
     const range = {
       since: parseDateBound(since, 'since')?.toISOString(),
       until: parseDateBound(until, 'until')?.toISOString() ?? (since ? new Date().toISOString() : undefined),
     }
 
-    const body = text?.trim()
-      ? await searchMessageBodies(instance, folders.map(f => ({ path: f.path, uidvalidity: f.uidvalidity })), text.trim())
+    const wanted = text?.trim()
+    const probe = sync?.bodySearch
+    const cannotSearchText = Boolean(wanted) && probe?.verdict === 'unsupported'
+    const body = wanted && !cannotSearchText
+      ? await searchMessageBodies(
+          instance,
+          folders.map(f => ({ path: f.path, uidvalidity: f.uidvalidity })),
+          wanted,
+          probe?.verdict === 'supported' && probe.form === 'text' ? 'text' : 'body',
+        )
       : undefined
 
-    const [{ rows, hasMore, total }, sync] = await Promise.all([
-      listMailPage(instance, {
-        folder,
-        allowed,
-        limit,
-        page,
-        since: range.since ? new Date(range.since) : undefined,
-        until: range.until ? new Date(range.until) : undefined,
-        unread,
-        hasAttachments,
-        from,
-        to,
-        subject,
-        ...(body && { uids: body.matches }),
-      }),
-      mailSyncState(instance),
-    ])
+    // `text` was the only criterion and cannot run: listing every email in
+    // the range instead would read as a list of matches.
+    const nothingToRun = cannotSearchText && !from && !to && !subject
+    const { rows, hasMore, total } = nothingToRun
+      ? { rows: [], hasMore: false, total: undefined }
+      : await listMailPage(instance, {
+          folder,
+          allowed,
+          limit,
+          page,
+          since: range.since ? new Date(range.since) : undefined,
+          until: range.until ? new Date(range.until) : undefined,
+          unread,
+          hasAttachments,
+          from,
+          to,
+          subject,
+          ...(body && { uids: body.matches }),
+        })
 
     const covered = coveredMailSpan(rows)
     const notes = [
+      cannotSearchText
+        ? nothingToRun
+          ? 'This mail server cannot search inside messages, so `text` could not be applied and nothing was '
+            + 'searched: this is not a list of matches, and finding none says nothing about whether such an '
+            + 'email exists. Narrow it down with list-emails (folder, since/until) or with from, to or subject, '
+            + 'then read the candidates with read-email.'
+          : 'This mail server cannot search inside messages, so `text` was NOT applied: these emails match the '
+            + 'other criteria only, not the text. Read them with read-email to check which contain it.'
+        : undefined,
       hasMore ? incompleteMailNote('search-emails', page, Boolean(range.since)) : undefined,
       body?.skipped.length
         ? `The body search did not cover ${body.skipped.length} folder(s) (${body.skipped.join(', ')}): too many `
           + 'folders, out of time, or the server failed. Narrow it with `folder` to search those.'
         : undefined,
-      !hasMore ? unsyncedHistoryNote(folders) : undefined,
+      !hasMore && !nothingToRun ? unsyncedHistoryNote(folders) : undefined,
       staleSyncNote(sync),
     ].filter((note): note is string => Boolean(note))
 
@@ -102,6 +132,7 @@ export default defineKindTool({
       ...(hasMore && { nextPage: page + 1 }),
       ...((range.since || range.until) && { window: range }),
       ...(covered && { covered }),
+      ...(cannotSearchText && { bodySearch: { supported: false, applied: false } }),
       ...(body && {
         bodySearch: {
           matching: body.gmail ? 'gmail' : 'server',
