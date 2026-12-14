@@ -77,9 +77,9 @@ export default defineNuxtConfig({
       '23 4 * * *': ['mcp:prune-tool-calls'],
       // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
       '41 4 * * *': ['oauth:prune'],
-      // WhatsApp connections never paired within an hour. Leased per row, so
-      // replicas are fine. See server/utils/unpaired-reaper.ts.
-      '*/10 * * * *': ['instances:reap-unpaired'],
+      // WhatsApp connections never paired within an hour (leased per row), and
+      // upload links an hour past expiry (idempotent). Replicas are fine.
+      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune'],
     },
   },
 

@@ -4,7 +4,7 @@ import { isIP } from 'node:net'
 
 /**
  * A GET to a user- or model-chosen URL, dialled at the address the host guard
- * approved. Shared by image sends (`send-image.ts`) and OAuth client metadata
+ * approved. Shared by file sends (`send-file.ts`) and OAuth client metadata
  * documents (`oauth-clients.ts`); each words its own refusals.
  *
  * **Pinned.** `node:http` dials whatever `hostname` it is given, so the request

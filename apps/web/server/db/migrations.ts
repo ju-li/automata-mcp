@@ -1101,7 +1101,35 @@ export const APP_MIGRATIONS: AppMigration[] = [
     `,
   },
   {
-    name: '0036_oauth',
+    name: '0036_send_uploads',
+    sql: /* sql */ `
+      -- Upload links (send-uploads.ts): a slot a file is posted to, then
+      -- claimed once by a send tool of the token that minted it. The link's
+      -- secret is stored as SHA-256 only. Rows go an hour past expiry
+      -- (uploads:prune); bytes are cleared as soon as a send claims them.
+      -- CASCADE both ways: a slot means nothing without its token or
+      -- connection, and holds no outside resource that deleteInstance must
+      -- release first.
+      CREATE TABLE app.send_uploads (
+        id          text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        token_id    text NOT NULL REFERENCES app.mcp_tokens (id) ON DELETE CASCADE,
+        instance    text NOT NULL REFERENCES app.instances (id) ON DELETE CASCADE,
+        secret_hash text NOT NULL CHECK (length(secret_hash) = 64),
+        created     timestamptz NOT NULL DEFAULT now(),
+        expires_at  timestamptz NOT NULL,
+        uploaded_at timestamptz,
+        used_at     timestamptz,
+        file_name   text,
+        size        integer,
+        bytes       bytea
+      );
+      CREATE INDEX send_uploads_open_idx ON app.send_uploads (token_id) WHERE used_at IS NULL;
+      CREATE INDEX send_uploads_instance_idx ON app.send_uploads (instance);
+      CREATE INDEX send_uploads_expires_idx ON app.send_uploads (expires_at);
+    `,
+  },
+  {
+    name: '0037_oauth',
     sql: /* sql */ `
       -- OAuth 2.1 for MCP connectors (#413). The app is its own authorization
       -- server: a client (ChatGPT, Claude, Cursor) signs a user in, the user
@@ -1109,12 +1137,16 @@ export const APP_MIGRATIONS: AppMigration[] = [
       -- mcp_tokens row (oauth_client_id set). Access and refresh tokens are
       -- short-lived credentials FOR that row, never a second authorization
       -- model: scope, limits, revocation and everything else stay on the row.
+      --
+      -- Written to tolerate its own objects already existing: before main took
+      -- 0036 this ran as 0036_oauth on the PR preview database, which keeps
+      -- those tables. Nowhere else ever ran it.
 
       -- One row per OAuth client we have seen. id = client_id: the https URL
       -- of a Client ID Metadata Document (ChatGPT, Claude.ai, Claude Code), or
       -- oac_<random> handed out by dynamic registration (Cursor, which
       -- registers again on every connect, so unused ones are pruned).
-      CREATE TABLE app.oauth_clients (
+      CREATE TABLE IF NOT EXISTS app.oauth_clients (
         id                  text PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 512),
         kind                text NOT NULL CHECK (kind IN ('cimd', 'dcr')),
         client_name         text CHECK (client_name IS NULL OR length(client_name) <= 200),
@@ -1129,18 +1161,19 @@ export const APP_MIGRATIONS: AppMigration[] = [
       -- redirect origin, since DCR mints a new client_id every time. RESTRICT:
       -- a client still named by a grant is never pruned.
       ALTER TABLE app.mcp_tokens
-        ADD COLUMN oauth_client_id text REFERENCES app.oauth_clients (id) ON DELETE RESTRICT,
-        ADD COLUMN oauth_client_key text CHECK (oauth_client_key IS NULL OR length(oauth_client_key) <= 512),
+        ADD COLUMN IF NOT EXISTS oauth_client_id text REFERENCES app.oauth_clients (id) ON DELETE RESTRICT,
+        ADD COLUMN IF NOT EXISTS oauth_client_key text CHECK (oauth_client_key IS NULL OR length(oauth_client_key) <= 512),
+        DROP CONSTRAINT IF EXISTS mcp_tokens_oauth_client_pair,
         ADD CONSTRAINT mcp_tokens_oauth_client_pair
           CHECK ((oauth_client_id IS NULL) = (oauth_client_key IS NULL));
-      CREATE INDEX mcp_tokens_oauth_client_idx ON app.mcp_tokens (oauth_client_id)
+      CREATE INDEX IF NOT EXISTS mcp_tokens_oauth_client_idx ON app.mcp_tokens (oauth_client_id)
         WHERE oauth_client_id IS NOT NULL;
 
       -- Authorization codes, stored hashed, single use (spent by
       -- DELETE ... RETURNING inside the exchange's transaction). A code either
       -- collects an existing token row (token_id) or carries what the consent
       -- screen approved for a new one (new_grant), never both.
-      CREATE TABLE app.oauth_codes (
+      CREATE TABLE IF NOT EXISTS app.oauth_codes (
         code_hash      text PRIMARY KEY CHECK (length(code_hash) = 64),
         client_id      text NOT NULL REFERENCES app.oauth_clients (id) ON DELETE CASCADE,
         user_id        text NOT NULL REFERENCES app.users (id) ON DELETE CASCADE,
@@ -1153,13 +1186,13 @@ export const APP_MIGRATIONS: AppMigration[] = [
         created        timestamptz NOT NULL DEFAULT now(),
         CHECK ((token_id IS NULL) <> (new_grant IS NULL))
       );
-      CREATE INDEX oauth_codes_expires_idx ON app.oauth_codes (expires_at);
+      CREATE INDEX IF NOT EXISTS oauth_codes_expires_idx ON app.oauth_codes (expires_at);
 
       -- Access and refresh tokens, stored as SHA-256 hashes like every other
       -- credential here. family = one sign-in's refresh chain; used_at and
       -- replaced_by spend a refresh token and point at its successor, so a
       -- retried refresh can be told from a stolen one.
-      CREATE TABLE app.oauth_tokens (
+      CREATE TABLE IF NOT EXISTS app.oauth_tokens (
         hash        text PRIMARY KEY CHECK (length(hash) = 64),
         token_id    text NOT NULL REFERENCES app.mcp_tokens (id) ON DELETE CASCADE,
         kind        text NOT NULL CHECK (kind IN ('access', 'refresh')),
@@ -1170,8 +1203,8 @@ export const APP_MIGRATIONS: AppMigration[] = [
         created     timestamptz NOT NULL DEFAULT now(),
         CHECK (kind = 'refresh' OR (used_at IS NULL AND replaced_by IS NULL))
       );
-      CREATE INDEX oauth_tokens_token_idx ON app.oauth_tokens (token_id);
-      CREATE INDEX oauth_tokens_expires_idx ON app.oauth_tokens (expires_at);
+      CREATE INDEX IF NOT EXISTS oauth_tokens_token_idx ON app.oauth_tokens (token_id);
+      CREATE INDEX IF NOT EXISTS oauth_tokens_expires_idx ON app.oauth_tokens (expires_at);
     `,
   },
 ]

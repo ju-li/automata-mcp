@@ -44,6 +44,8 @@ interface ConsentInfo {
 }
 
 type ExpiryChoice = '30d' | '90d' | '1y' | 'never'
+const EXPIRY_CHOICES: ExpiryChoice[] = ['30d', '90d', '1y', 'never']
+const EXPIRY_WORDS: Record<ExpiryChoice, string> = { '30d': 'In 30 days', '90d': 'In 90 days', '1y': 'In 1 year', 'never': 'Never' }
 
 const route = useRoute()
 const { logout } = useSession()
@@ -188,6 +190,12 @@ function tokenNote(t: ConsentToken): string {
   return 'Approved and waiting to be collected.'
 }
 
+/** The basics step's answers, as the review step lists them. */
+const basics = computed(() => [
+  { label: 'Name', value: label.value.trim() || '—' },
+  { label: 'Expires', value: EXPIRY_WORDS[expiry.value] },
+])
+
 const approveLabel = computed(() => choice.value === 'request' ? 'Send request' : 'Allow access')
 </script>
 
@@ -328,47 +336,52 @@ const approveLabel = computed(() => choice.value === 'request' ? 'Send request' 
             You already asked for access to this connection. Once it is approved, connect again from {{ appName }}.
           </p>
 
-          <div v-if="connection && showsScope" class="space-y-4">
-            <div class="space-y-2">
-              <Label for="consent-label">Name</Label>
-              <Input id="consent-label" v-model="label" placeholder="ChatGPT" />
-            </div>
-            <div class="space-y-2">
-              <Label for="consent-expiry">Expires</Label>
-              <Select v-model="expiry">
-                <SelectTrigger id="consent-expiry">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="30d">
-                    In 30 days
-                  </SelectItem>
-                  <SelectItem value="90d">
-                    In 90 days
-                  </SelectItem>
-                  <SelectItem value="1y">
-                    In 1 year
-                  </SelectItem>
-                  <SelectItem value="never">
-                    Never
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <p class="text-xs text-muted-foreground">
-                Either way, the app is signed out after 30 days without use.
-              </p>
-            </div>
-            <TokenScopeFields
-              v-model="scope"
-              v-model:disclaimer="disclaimer"
-              :instance-id="connection.id"
-              :kind="connection.kind"
-            />
-          </div>
+          <!--
+            New access or a request: the same stepped setup as the token
+            dialogs, so a grant can't be scoped differently from a token. Its
+            own Cancel and submit replace the card's buttons.
+          -->
+          <TokenSetupFlow
+            v-if="connection && showsScope"
+            v-model="scope"
+            v-model:disclaimer="disclaimer"
+            :instance-id="connection.id"
+            :kind="connection.kind"
+            :basics="basics"
+            :basics-check="label.trim() ? true : 'Give this access a name.'"
+            :submit-label="approveLabel"
+            :busy-label="choice === 'request' ? 'Sending…' : 'Connecting…'"
+            :busy="busy"
+            @cancel="cancel"
+            @submit="approve"
+          >
+            <template #basics>
+              <div class="space-y-2">
+                <Label for="consent-label">Name</Label>
+                <Input id="consent-label" v-model="label" placeholder="ChatGPT" />
+              </div>
+              <div class="space-y-2">
+                <Label for="consent-expiry">Expires</Label>
+                <Select v-model="expiry">
+                  <SelectTrigger id="consent-expiry">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="option in EXPIRY_CHOICES" :key="option" :value="option">
+                      {{ EXPIRY_WORDS[option] }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p class="text-xs text-muted-foreground">
+                  Either way, the app is signed out after 30 days without use.
+                </p>
+              </div>
+            </template>
+          </TokenSetupFlow>
         </template>
       </CardContent>
 
-      <CardFooter class="flex justify-end gap-2">
+      <CardFooter v-if="!showsScope" class="flex justify-end gap-2">
         <Button variant="outline" :disabled="busy" @click="cancel">
           Cancel
         </Button>
