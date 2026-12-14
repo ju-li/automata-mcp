@@ -1143,4 +1143,49 @@ export const APP_MIGRATIONS: AppMigration[] = [
         ADD COLUMN body_search_checked_at timestamptz;
     `,
   },
+  {
+    name: '0038_mail_encryption',
+    sql: /* sql */ `
+      -- Synced mail headers are encrypted at rest (#254, #255). Subject,
+      -- addresses, Message-ID / In-Reply-To / References and attachment names
+      -- go into one sealed value per row (headers_enc, message-crypto.ts:
+      -- AES-256-GCM, the connection id as associated data). Search reads
+      -- search_tokens, a keyed blind index of subject and address words; the
+      -- database never holds a word. message_key = keyed hash of the
+      -- Message-ID, for collapsing one email filed in several folders.
+      -- BODYSTRUCTURE part ids (text_part, html_part), dates, flags and size
+      -- stay plain: the sync and paging run on them, and they say nothing
+      -- the sender wrote.
+      --
+      -- Wipe and resync rather than re-encrypt: IMAP holds every row, and
+      -- TRUNCATE gives the table a new file, so the plaintext leaves the
+      -- table's storage now (backups and WAL from before keep it). Folder
+      -- cursors are reset the way a renumbered folder is; the next sync
+      -- refetches headers, encrypted. UIDVALIDITY is kept.
+      TRUNCATE app.mail_messages;
+      UPDATE app.mail_folders
+      SET last_uid = 0, oldest_uid = NULL, highest_modseq = NULL, backfill_complete = false, backfill_stopped = NULL;
+
+      ALTER TABLE app.mail_messages
+        DROP COLUMN subject_tsv,
+        DROP COLUMN subject,
+        DROP COLUMN from_addr,
+        DROP COLUMN to_addr,
+        DROP COLUMN cc_addr,
+        DROP COLUMN message_id,
+        DROP COLUMN in_reply_to,
+        DROP COLUMN refs,
+        DROP COLUMN attachments,
+        ADD COLUMN headers_enc bytea NOT NULL,
+        ADD COLUMN message_key bigint,
+        ADD COLUMN attachment_count smallint NOT NULL DEFAULT 0,
+        ADD COLUMN search_tokens bigint[] NOT NULL DEFAULT '{}';
+
+      -- The subject GIN index went with subject_tsv, the Message-ID index with
+      -- its column. Token keys are per connection, so one posting list holds
+      -- one mailbox's rows; built here because the table is empty.
+      CREATE INDEX mail_messages_message_key_idx ON app.mail_messages (instance_id, message_key);
+      CREATE INDEX mail_messages_tokens_idx ON app.mail_messages USING gin (search_tokens);
+    `,
+  },
 ]

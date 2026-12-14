@@ -20,7 +20,7 @@ Connection = row in `instances` with `kind`; connector token bound to exactly on
 
 App's own data (users, sessions, organizations, connections + credentials, tokens) in Postgres, `app` schema migrated at boot — `NUXT_DATABASE_URL`, required. Same Postgres Evolution writes into (`public`) and Telegram bridge uses (`telegram`); that Postgres is only compose service not behind profile. Evolution API + its Redis needed **only for WhatsApp connections** — behind `whatsapp` compose profile; `NUXT_EVOLUTION_*` vars optional.
 
-`README.md` = public landing page (logo, links, screenshots, features, quick start) — keep short. Operator's manual lives in `docs/`: `self-hosting.md` (root `docker-compose.yml` + `.env.selfhost.example`, published images), `deploy-railway.md`, `development.md` (local setup, networking tables, Linux firewall rule), `whatsapp.md`, `telegram.md`, `postgres.md`, `imap.md`, `alerts.md`, `two-factor.md`, `using-automata.md`, `releases.md`, `billing.md`; `docs/README.md` indexes them. Read before anything involving Docker or local stack; this file covers code. Two compose files: `docker-compose.dev.yml` = services only for dev; `docker-compose.yml` = full self-host stack, separate project name `automata`. Third self-host path: `docker/aio/` = all-in-one image, everything in one container — see "All-in-one image".
+`README.md` = public landing page (logo, links, screenshots, features, quick start) — keep short. Operator's manual lives in `docs/`: `self-hosting.md` (root `docker-compose.yml` + `.env.selfhost.example`, published images), `deploy-railway.md`, `development.md` (local setup, networking tables, Linux firewall rule), `whatsapp.md`, `telegram.md`, `postgres.md`, `imap.md`, `encryption.md`, `alerts.md`, `two-factor.md`, `using-automata.md`, `releases.md`, `billing.md`; `docs/README.md` indexes them. Read before anything involving Docker or local stack; this file covers code. Two compose files: `docker-compose.dev.yml` = services only for dev; `docker-compose.yml` = full self-host stack, separate project name `automata`. Third self-host path: `docker/aio/` = all-in-one image, everything in one container — see "All-in-one image".
 
 **Status:** product loop works end to end for all four kinds — sign up (creates organization), invite colleagues, create connection, pair by QR (importing number's WhatsApp history as it connects), link Telegram by QR, or paste DSN, per-connection dashboard, assign connections to members, connector token provisioning with per-chat, per-folder or per-table scoping. Forty MCP tools, gated by kind:
 
@@ -69,6 +69,7 @@ pnpm test:mentions        # WhatsApp @mention checks: jid shape, text carries ea
 pnpm test:send-file       # file sniffing by magic bytes, send file names, photo cap (node --test)
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # IMAP body search probe: word choice, control, verdict, when due (node --test)
+pnpm test:crypto          # content encryption + blind-index tokenizer vs test/vectors (node --test; UPDATE_VECTORS=1 only with a version bump)
 pnpm build            # production build -> apps/web/.output/
 pnpm listings:check   # directory listings agree with package.json version + tool names
 pnpm release:version X.Y.Z   # write version into package.json + every listing
@@ -77,7 +78,7 @@ pnpm cloud:crm-backfill      # one-off Brevo upsert of every user (hosted)
 pnpm services:down / :logs / :ps
 ```
 
-Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**; `pnpm typecheck` + `pnpm bridge:typecheck` + `pnpm cloud:typecheck` + `pnpm test:emails` + `pnpm test:media` + `pnpm test:pg-guard` + `pnpm test:rate-limit` + `pnpm test:analytics` + `pnpm test:throttle` + `pnpm test:telegram-bridges` + `pnpm test:telegram-search` + `pnpm test:interactive` + `pnpm test:jid` + `pnpm test:pairing-number` + `pnpm test:whatsapp-logout` + `pnpm test:group-lookup` + `pnpm test:mentions` + `pnpm test:send-file` + `pnpm test:cursor` + `pnpm test:imap-search` (Node's built-in runner over the email templates, the base64 decoder, the SQL guard's builtin gate, the rate limit's arithmetic, the analytics privacy options, the attempt log, the bridge list, the Telegram search terms, the interactive-message text, the chat id check, the pairing number, the logout reason, the group lookup verdict, the mention check, the file sniffer, the read cursor and the IMAP body search probe, nothing else) only automated checks.
+Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**; `pnpm typecheck` + `pnpm bridge:typecheck` + `pnpm cloud:typecheck` + `pnpm test:emails` + `pnpm test:media` + `pnpm test:pg-guard` + `pnpm test:rate-limit` + `pnpm test:analytics` + `pnpm test:throttle` + `pnpm test:telegram-bridges` + `pnpm test:telegram-search` + `pnpm test:interactive` + `pnpm test:jid` + `pnpm test:pairing-number` + `pnpm test:whatsapp-logout` + `pnpm test:group-lookup` + `pnpm test:mentions` + `pnpm test:send-file` + `pnpm test:cursor` + `pnpm test:imap-search` + `pnpm test:crypto` (Node's built-in runner over the email templates, the base64 decoder, the SQL guard's builtin gate, the rate limit's arithmetic, the analytics privacy options, the attempt log, the bridge list, the Telegram search terms, the interactive-message text, the chat id check, the pairing number, the logout reason, the group lookup verdict, the mention check, the file sniffer, the read cursor, the IMAP body search probe and the content crypto vectors, nothing else) only automated checks.
 
 ## Environment
 
@@ -111,7 +112,7 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              db-rows, sql-engine, pg-pool, pg-guard,
                              pg-run, pg-catalog, chats, alerts, mailer,
                              mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, telegram-bridges, telegram-search, telegram-db,
-                             telegram-instances, imap-client, imap-sync, imap-db, imap-body-search, unpaired-reaper, lid-guard,
+                             telegram-instances, imap-client, imap-sync, imap-db, imap-body-search, message-crypto, content-keys, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
                              mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
                              webauthn, entitlements, hosted-events, cloud, mcp-scope, send-ack,
@@ -789,7 +790,7 @@ Same split as WhatsApp — `telegram.ts` talks to bridge over HTTP, `telegram-db
 
 `imap-client.ts` = only file speaking IMAP (imapflow): connect, probe, live body / attachment / body-search. `imap-sync.ts` = header sync. `imap-db.ts` = SQL reads over `app.mail_*`. `mail-format.ts` = tool presentation + folder resolution. Tools in `server/mcp/tools/imap/`. `docs/imap.md` = operator side.
 
-**Hybrid by decision: headers synced, bodies and attachments never stored.** Row ≈ 1 KB (envelope, flags, BODYSTRUCTURE part ids, attachment name/type/size). `read-email` downloads text part live, `get-email-attachment` streams one part into memory, `search-emails`' `text` = server's own `SEARCH BODY` (`TEXT` where only that works; Gmail: `X-GM-RAW`), UIDs joined back onto synced rows. Never add body or attachment columns — storage was the stated constraint.
+**Hybrid by decision: headers synced, bodies and attachments never stored.** Row ≈ 1 KB (sealed envelope + attachment list, flags, BODYSTRUCTURE part ids; see "Content encryption"). `read-email` downloads text part live, `get-email-attachment` streams one part into memory, `search-emails`' `text` = server's own `SEARCH BODY` (`TEXT` where only that works; Gmail: `X-GM-RAW`), UIDs joined back onto synced rows. Never add body or attachment columns — storage was the stated constraint.
 
 Rules easy to undo:
 
@@ -817,6 +818,17 @@ Rules easy to undo:
 - Tool result with `content: [...]` passes through toolkit's `normalizeToolResult` untouched — how attachments return `image` / `resource` blocks. Never return plain object with array `content` key from other tools.
 
 Not alertable yet (`alertableKind` → `undefined`); `auth_failed` is the signal that would drive it. OAuth (Gmail/Microsoft XOAUTH2) not supported.
+
+## Content encryption
+
+`message-crypto.ts` (imports only `node:crypto`, `pnpm test:crypto`) = format + tokenizer; `content-keys.ts` = config + per-account key cache; `docs/encryption.md` = operator side. #254 (shared pieces), #255 (mail = first user); Telegram, WhatsApp, #331 bodies to follow on the same key.
+
+- **Key**: `NUXT_ENCRYPTION_MASTER_KEY` (32 bytes, base64 or 64 hex), never in the DB. Unset = mail sync stops (`encryption_key_missing`, dashboard wording in `imapErrorMessage`), readers 503 — **no plaintext fallback, ever**. Malformed = refuse to start (`plugins/encryption-key-check.ts`). AIO generates it (`ENCRYPTION_MASTER_KEY` in `/data/secrets`). `NUXT_ENCRYPTION_PREVIOUS_KEYS` = rotation only.
+- **Per account** (= `app.instances.id`): HKDF-SHA256 → `enc` + `tok` keys. Sealed = `v1 ‖ key id(4) ‖ nonce(12) ‖ AES-256-GCM ‖ tag`, AAD = account id (row copied to another account won't open). Key id = HMAC(master, "automata key id")[0..4].
+- **Blind index**: NFKC, lowercase, ß→ss, strip only U+0300–036F; words `[\p{L}\p{M}\p{N}]+` cut at 32 → whole + prefixes ≥ 3; Han/kana/Hangul/Thai runs → chars + pairs; emoji alone. Token = HMAC(tok, `v1\0<field>\0<token>`)[0..8] as int64 decimal string (`bigint[]`, GIN). **Field tag in the hash** (`s` subject, `f` from, `t` to/cc, `b` bodies, `m` Message-ID equality) so fields never cross. Query word = one token, all required (`@>`), under every key in the ring (OR) during rotation; no tokens → 400, never "match all". Matches = whole word or word start; never mid-word — tool descriptions + `IMAP_INSTRUCTIONS` say so.
+- **`test/vectors/message-crypto.json` = contract** for every copy (bridge, Evolution fork later). Anything changing tokens (normalization, word rule, hash input) = bump `TOKENIZER_VERSION` + rebuild every row's tokens; `UPDATE_VECTORS=1` alone is never the fix.
+- **Mail (`0038_mail_encryption`)**: one sealed JSON per row (`headers_enc`: messageId, inReplyTo, refs, subject, from/to/cc, attachments) + `message_key` (equality hash of Message-ID: cross-folder collapse, `folders`), `attachment_count`, `search_tokens`. Plain: folder, uid/uidvalidity, dates, flags, size, part ids. Migration TRUNCATEd + reset cursors (wipe and resync; IMAP = source of truth) — older images can't read the new table. Sealed in `toRow` before any write; opened in `toMailRow` **after** SQL filtered + paged. `degradedRow` seals empty headers. `repairSealedRows` (sync, every run while rotating, else every 5th): re-seals ≤ 500 old-key rows from their own headers (no IMAP fetch); unopenable rows deleted + folder cursor reset (refetch). Readers 503 on an unopenable row, never a row with empty headers.
+- Never log, cache or `hosted_events` plaintext or tokens; errors name key ids, never keys.
 
 ## The app database
 
