@@ -129,6 +129,7 @@ export async function assertPublicTarget(
   hostname: string,
   port: number,
   label: string,
+  options: GuardOptions = {},
 ): Promise<ResolvedTarget> {
   if (!hostname) refuse(label, 'no host')
   if (hostname.includes('/')) refuse(label, 'a unix socket path is not a host')
@@ -156,7 +157,7 @@ export async function assertPublicTarget(
   if (answers.length === 0) refuse(label, `${hostname} does not resolve`)
 
   const resolved = answers.map(a => canonicalAddress(a.address, a.family))
-  const allowPrivate = useRuntimeConfig().allowPrivateTargets === true
+  const allowPrivate = !options.refusePrivate && useRuntimeConfig().allowPrivateTargets === true
 
   if (!allowPrivate) {
     for (const { address, family } of resolved) {
@@ -177,8 +178,19 @@ export async function assertPublicTarget(
   return { address: resolved[0]!.address }
 }
 
+/**
+ * `refusePrivate`: deny private and loopback addresses even where
+ * `NUXT_ALLOW_PRIVATE_TARGETS` allows them. For a fetch any signed-in user can
+ * make happen on behalf of a third party (an OAuth client's metadata
+ * document), where the opt-out's premise — the operator trusts whoever types
+ * the address — does not hold.
+ */
+export interface GuardOptions {
+  refusePrivate?: boolean
+}
+
 /** Parse a URL and check where it points. Returns the approved address. */
-export async function assertPublicUrl(rawUrl: string, label: string): Promise<ResolvedTarget> {
+export async function assertPublicUrl(rawUrl: string, label: string, options: GuardOptions = {}): Promise<ResolvedTarget> {
   let url: URL
   try {
     url = new URL(rawUrl)
@@ -192,7 +204,7 @@ export async function assertPublicUrl(rawUrl: string, label: string): Promise<Re
   }
 
   const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80)
-  return assertPublicTarget(url.hostname, port, label)
+  return assertPublicTarget(url.hostname, port, label, options)
 }
 
 // ── our own infrastructure ─────────────────────────────────────────────────

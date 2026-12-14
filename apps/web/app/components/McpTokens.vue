@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { PlusIcon } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { assertNever } from '#shared/connection'
 
 const props = withDefaults(defineProps<{
   instanceId: string
@@ -33,29 +32,8 @@ defineExpose({ openCreate })
 
 const { user, isAdmin } = useSession()
 
-/**
- * Whether a new token starts with the read tools only, which is also whether
- * the tool catalogue is fetched at all.
- *
- * A switch over the kind rather than a family test: a mailbox is a messaging
- * kind, yet starts read-only because drafting writes into it. A new kind
- * falling off the wrong side of this is not a cosmetic miss: the catalogue
- * never loads, `initialScope()` returns no tool names, and `scopeSchema` then
- * refuses Create with "Select at least one action" — a validation error the
- * user did nothing to cause.
- */
-const startsReadOnly = computed(() => {
-  switch (props.kind) {
-    case 'postgres':
-    case 'imap':
-      return true
-    case 'whatsapp':
-    case 'telegram':
-      return false
-    default:
-      return assertNever(props.kind, 'connection kind')
-  }
-})
+/** Whether a new token starts with the read tools only (`startsReadOnly` in useTokenScope.ts). */
+const readOnlyStart = computed(() => startsReadOnly(props.kind))
 
 /**
  * A new token's starting scope depends on the kind.
@@ -80,19 +58,7 @@ const { data: toolCatalogue } = await useFetch<{ tools: McpToolInfo[] }>(
 const catalogueTools = computed(() => toolCatalogue.value?.tools)
 
 function initialScope(): TokenScope {
-  switch (props.kind) {
-    case 'whatsapp':
-    case 'telegram':
-      return openScope()
-    case 'postgres':
-    case 'imap': {
-      // Opt-in tools stay unticked: a preset must never grant what "All actions" withholds.
-      const readTools = (toolCatalogue.value?.tools ?? []).filter(t => t.readOnly && !t.optIn).map(t => t.name)
-      return readOnlyScope(readTools)
-    }
-    default:
-      return assertNever(props.kind, 'connection kind')
-  }
+  return defaultScopeFor(props.kind, toolCatalogue.value?.tools)
 }
 
 /**
@@ -104,7 +70,7 @@ function initialScope(): TokenScope {
  * user did nothing to cause.
  */
 watch(toolCatalogue, (catalogue) => {
-  if (!createOpen.value || !startsReadOnly.value || !catalogue) return
+  if (!createOpen.value || !readOnlyStart.value || !catalogue) return
   if (newScope.value.all_tools || newScope.value.tool_names.length > 0) return
   newScope.value = initialScope()
 })
@@ -127,6 +93,11 @@ interface TokenRow {
   request?: { requestedAt?: string, status: 'pending' | 'approved' | 'declined', requestedExpiry?: ExpiryChoice }
   /** False until the holder of an approved request has taken its secret. */
   secretIssued: boolean
+  /**
+   * Set when an app signed in for this token (OAuth): it has no secret anyone
+   * was shown, so there is none to get, replace or paste into a connector.
+   */
+  oauthClient?: { name?: string, host: string, verified: boolean }
 }
 
 type ExpiryChoice = '30d' | '90d' | '1y' | 'never'
@@ -143,6 +114,11 @@ const EXPIRY_AFTER_APPROVAL_WORDS: Record<ExpiryChoice, string> = {
 const isPending = (token: TokenRow) => token.request?.status === 'pending' && !token.revoked
 /** Approved, but its holder has not collected a secret: "Get token". */
 const awaitsSecret = (token: TokenRow) => !token.secretIssued && !isPending(token) && !token.revoked && !token.expired
+
+/** "Claude (claude.ai)", or the host alone when the app gave no name. */
+function signedInFrom(client: NonNullable<TokenRow['oauthClient']>): string {
+  return client.name && client.name !== client.host ? `${client.name} (${client.host})` : client.host
+}
 
 const { data, refresh, status } = await useFetch<{ tokens: TokenRow[] }>(
   () => `/api/instances/${props.instanceId}/tokens`,
@@ -506,6 +482,16 @@ function statusOf(token: TokenRow) {
                 <Badge v-if="token.clients?.some(c => c.newClient)" variant="secondary" class="mt-1">
                   New client
                 </Badge>
+                <!-- An app that signed in (OAuth) rather than a pasted token.
+                     The host is who asked; an unregistered app only named
+                     itself, which the title says. -->
+                <span
+                  v-if="token.oauthClient"
+                  class="mt-0.5 block max-w-40 text-xs font-normal whitespace-normal text-muted-foreground [overflow-wrap:anywhere]"
+                  :title="token.oauthClient.verified ? undefined : 'Unverified: this app named itself when it registered'"
+                >
+                  Signed in from {{ signedInFrom(token.oauthClient) }}{{ token.oauthClient.verified ? '' : ' (unverified)' }}
+                </span>
               </TableCell>
               <TableCell class="text-muted-foreground">
                 {{ formatDate(token.created) }}
@@ -587,7 +573,7 @@ function statusOf(token: TokenRow) {
                   <!-- Approved, secret not collected: only its holder can take
                        it, and the first secret anyone sees appears here. -->
                   <Button
-                    v-if="awaitsSecret(token) && token.assignedTo.id === user?.id"
+                    v-if="awaitsSecret(token) && !token.oauthClient && token.assignedTo.id === user?.id"
                     size="sm"
                     :disabled="rotating === token.id"
                     @click="rotate(token)"
@@ -595,7 +581,7 @@ function statusOf(token: TokenRow) {
                     Get token
                   </Button>
                   <Button
-                    v-if="!awaitsSecret(token)"
+                    v-if="!awaitsSecret(token) && !token.oauthClient"
                     variant="ghost"
                     size="sm"
                     @click="howTo = token"
@@ -612,7 +598,7 @@ function statusOf(token: TokenRow) {
                   >
                     Edit
                   </Button>
-                  <AlertDialog v-if="!token.expired && !awaitsSecret(token)">
+                  <AlertDialog v-if="!token.expired && !awaitsSecret(token) && !token.oauthClient">
                     <AlertDialogTrigger as-child>
                       <Button variant="ghost" size="sm" :disabled="rotating === token.id">
                         New secret

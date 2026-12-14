@@ -113,6 +113,42 @@ export function readOnlyScope(readToolNames: string[]): TokenScope {
 }
 
 /**
+ * Whether a new token on this kind of connection starts with the read tools
+ * only — which is also whether its starting scope needs the tool catalogue.
+ *
+ * A switch over the kind rather than a family test: a mailbox is a messaging
+ * kind, yet starts read-only because drafting writes into it. A new kind
+ * falling off the wrong side of this is not a cosmetic miss: the catalogue
+ * never loads, `defaultScopeFor()` returns no tool names, and `scopeSchema`
+ * then refuses with "Select at least one action" — a validation error the user
+ * did nothing to cause.
+ */
+export function startsReadOnly(kind: InstanceKind): boolean {
+  switch (kind) {
+    case 'postgres':
+    case 'imap':
+      return true
+    case 'whatsapp':
+    case 'telegram':
+      return false
+    default:
+      return assertNever(kind, 'connection kind')
+  }
+}
+
+/**
+ * A new token's starting scope, shared by the create dialog and the OAuth
+ * consent screen. A WhatsApp or Telegram token starts open, as it always has; a
+ * Postgres or mailbox token starts read-only (`readOnlyScope`), with the read
+ * tools from the server's catalogue. Opt-in tools stay unticked: a preset must
+ * never grant what "All actions" withholds.
+ */
+export function defaultScopeFor(kind: InstanceKind, tools?: readonly McpToolInfo[]): TokenScope {
+  if (!startsReadOnly(kind)) return openScope()
+  return readOnlyScope((tools ?? []).filter(t => t.readOnly && !t.optIn).map(t => t.name))
+}
+
+/**
  * One-line summary for the tokens table.
  *
  * Only the axis that applies to this connection's kind is mentioned: a Postgres

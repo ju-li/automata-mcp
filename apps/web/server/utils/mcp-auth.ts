@@ -5,6 +5,7 @@ import type { AppInstance, AppMcpToken, AppUser, OrgLimits, OrgRole } from './ap
 import type { McpScope } from './mcp-scope'
 import type { EvolutionCredentials } from './evolution'
 import type { TelegramCredentials } from './telegram'
+import { isTokenShaped, looksLikeConnectionId, OAUTH_ACCESS_PREFIX, protectedResourceMetadataUrl } from './oauth-rules'
 
 /**
  * Auth for the MCP surface — and ONLY the MCP surface.
@@ -21,6 +22,8 @@ import type { TelegramCredentials } from './telegram'
  */
 
 const TOKEN_PREFIX = 'wamcp_'
+/** Every OAuth credential (`amcp_at_`, `amcp_rt_`) starts with this. */
+const OAUTH_TOKEN_FAMILY = 'amcp_'
 
 interface McpAuthBase {
   user: AppUser
@@ -85,6 +88,8 @@ interface McpTokenFacts extends Pick<AppMcpToken,
   max_tool_calls_per_week?: number
   record_tool_calls?: boolean
   tool_calls_required?: boolean
+  /** The hash the lookup matched: `token_hash` for a minted token, the access token's hash for OAuth. */
+  matched_hash: string
   assigned: boolean
   /** `last_used_at` is unset or older than `LAST_USED_RESOLUTION`, by the DB's clock. */
   last_used_due: boolean
@@ -125,6 +130,11 @@ export function hashMcpToken(token: string): string {
  *
  * The segment is told apart by our token prefix: a connection id is a uuid (or
  * an imported 15-char PocketBase id), never `wamcp_…`.
+ *
+ * OAuth access tokens (`amcp_at_…`, see oauth.ts) are accepted from the
+ * `Authorization: Bearer` header only. An `amcp_` path segment is refused
+ * outright, never read as a connection id: OAuth never puts a credential in a
+ * URL, and a client that did would leak it into every proxy log.
  */
 interface PresentedCredential {
   token?: string
@@ -155,6 +165,7 @@ function extractCredential(event: H3Event): PresentedCredential {
       return {}
     }
   }
+  if (segment?.startsWith(OAUTH_TOKEN_FAMILY)) return {}
   const pathToken = segment?.startsWith(TOKEN_PREFIX) ? segment : undefined
   const pinnedInstance = segment && !pathToken ? segment : undefined
 
@@ -180,7 +191,12 @@ function extractCredential(event: H3Event): PresentedCredential {
  */
 export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefined> {
   const { token, pinnedInstance } = extractCredential(event)
-  if (!token || !token.startsWith(TOKEN_PREFIX)) return undefined
+  if (!token) return undefined
+  // An OAuth access token is a credential for a grant row (an `mcp_tokens` row
+  // with `oauth_client_id` set); everything after the lookup is identical. With
+  // OAuth switched off, access tokens stop authenticating — the kill switch.
+  const oauth = token.startsWith(OAUTH_ACCESS_PREFIX)
+  if (oauth ? !oauthIssuer() : !token.startsWith(TOKEN_PREFIX)) return undefined
 
   // ── who this token still reaches ─────────────────────────────────────────
   //
@@ -203,6 +219,11 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
   //   membership.org !== instance.org  → 401, logged   they left the org
   //   no assignment, role member       → 401, logged   assignment revoked
   //   role admin                       → authorized, assignments not consulted
+  //
+  // A minted token matches `token_hash` on a row with no OAuth client; an OAuth
+  // grant's `token_hash` is the hash of a value nobody was shown, and the
+  // predicate refuses it anyway. An access token matches an unexpired access
+  // row in `app.oauth_tokens` whose grant has an OAuth client.
   const hash = hashMcpToken(token)
   let record: McpTokenFacts | undefined
   let instance: AppInstance | undefined
@@ -221,12 +242,18 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
                WHERE a.user_id = t.assigned_to AND a.instance = t.instance
              ) AS assigned,
              (t.last_used_at IS NULL
-               OR t.last_used_at < now() - ${LAST_USED_RESOLUTION}::interval) AS last_used_due
+               OR t.last_used_at < now() - ${LAST_USED_RESOLUTION}::interval) AS last_used_due,
+             ${oauth ? sql`ot.hash` : sql`t.token_hash`} AS matched_hash
       FROM app.mcp_tokens t
+      ${oauth
+        ? sql`JOIN app.oauth_tokens ot ON ot.token_id = t.id AND ot.kind = 'access' AND ot.expires_at > now()`
+        : sql``}
       LEFT JOIN app.users u ON u.id = t.assigned_to
       LEFT JOIN app.memberships m ON m.user_id = t.assigned_to
       LEFT JOIN app.organizations o ON o.id = m.org
-      WHERE t.token_hash = ${hash}
+      WHERE ${oauth
+        ? sql`ot.hash = ${hash} AND t.oauth_client_id IS NOT NULL`
+        : sql`t.token_hash = ${hash} AND t.oauth_client_id IS NULL`}
     `
     if (record) instance = await getRow<AppInstance>('instances', record.instance)
   } catch (error) {
@@ -241,7 +268,7 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
   // Defence in depth: the lookup above already proves equality, but compare the
   // stored hash explicitly so a future change to the query cannot weaken this.
   const presented = Buffer.from(hash)
-  const stored = Buffer.from(record.token_hash)
+  const stored = Buffer.from(record.matched_hash)
   if (presented.length !== stored.length || !timingSafeEqual(presented, stored)) {
     return undefined
   }
@@ -413,8 +440,29 @@ export function mcpBodyRefused(status: 400 | 413): Response {
  * 401 with a `WWW-Authenticate` challenge, shaped as a JSON-RPC error so MCP
  * clients can surface something useful. Never return 200 on an auth failure —
  * a 200 with an error body reads as "the tool ran and said no".
+ *
+ * Given the MCP request's `event` while OAuth is on, the challenge also carries
+ * `resource_metadata` (RFC 9728 §5.1), which is how an OAuth client finds where
+ * to sign in. It names the connection from the URL only when the segment has a
+ * connection id's shape — a token pasted into the path is never echoed — and
+ * omits `error=` when no credential was presented at all (RFC 6750 §3.1).
  */
-export function mcpUnauthorized(reason = 'invalid_token'): Response {
+export function mcpUnauthorized(reason = 'invalid_token', event?: H3Event): Response {
+  let challenge = `Bearer realm="claude-whatsapp-mcp", error="${reason}"`
+  const issuer = event ? oauthIssuer() : undefined
+  if (event && issuer) {
+    let segment: string | undefined
+    try {
+      segment = decodeURIComponent(getRouterParam(event, 'segment') ?? '')
+    }
+    catch {
+      segment = undefined
+    }
+    const instance = looksLikeConnectionId(segment) ? segment : undefined
+    const presented = Boolean(getRequestHeader(event, 'authorization')) || isTokenShaped(segment)
+    challenge = `Bearer realm="claude-whatsapp-mcp", resource_metadata="${protectedResourceMetadataUrl(issuer, instance)}"`
+      + (presented ? `, error="${reason}"` : '')
+  }
   return new Response(
     JSON.stringify({
       jsonrpc: '2.0',
@@ -425,7 +473,7 @@ export function mcpUnauthorized(reason = 'invalid_token'): Response {
       status: 401,
       headers: {
         'content-type': 'application/json',
-        'www-authenticate': `Bearer realm="claude-whatsapp-mcp", error="${reason}"`,
+        'www-authenticate': challenge,
       },
     },
   )
