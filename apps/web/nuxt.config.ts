@@ -152,6 +152,16 @@ export default defineNuxtConfig({
     imapBackfillMax: '50000',
     imapAttachmentMaxBytes: String(10 * 1024 * 1024),
 
+    // Encrypts message content at rest — today the synced mail headers — and
+    // keys the blind index that searches it. 32 bytes, base64 or hex
+    // (`openssl rand -base64 32`). Never stored in the database. Unset = mail
+    // connections stop syncing; malformed = the server refuses to start.
+    // Previous keys (comma-separated) still open old values while rows are
+    // re-sealed after a rotation. See server/utils/message-crypto.ts and
+    // docs/encryption.md.
+    encryptionMasterKey: '',
+    encryptionPreviousKeys: '',
+
     // WhatsApp / Telegram media downloads (download-whatsapp-media,
     // download-telegram-media): the largest file fetched at all, and the
     // largest returned inline in the tool result. Between the two, the tool

@@ -28,6 +28,7 @@
     "test:whatsapp-logout": "node --test apps/web/test/whatsapp-logout.test.mjs",
     "test:group-lookup": "node --test apps/web/test/group-lookup-failure.test.mjs",
     "test:imap-search": "node --test apps/web/test/imap-body-search.test.mjs",
+    "test:crypto": "node --test apps/web/test/message-crypto.test.mjs",
     "bridge:dev": "pnpm --filter telegram-bridge dev",
     "bridge:typecheck": "pnpm --filter telegram-bridge typecheck",
     "cloud:dev": "pnpm --filter cloud dev",
