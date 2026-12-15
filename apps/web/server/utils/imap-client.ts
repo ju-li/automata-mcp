@@ -152,7 +152,9 @@ export async function openImap(
     ...(!isIP(target.host) && { servername: target.host }),
     tls: { rejectUnauthorized: true, ...(!isIP(target.host) && { servername: target.host }) },
     auth: { user: target.user, pass: target.password },
-    clientInfo: { name: 'Automata MCP' },
+    // `os` blank, not left out: imapflow otherwise sends this machine's
+    // platform and kernel release to a mail server a tenant chose.
+    clientInfo: { name: 'Automata MCP', os: '' },
     logger: false,
     // Nothing here waits for push; an IDLE left running would hold the
     // mailbox lock the next request needs.
@@ -247,6 +249,11 @@ export async function probeImapConnection(target: ImapTarget): Promise<{ folders
   }
 }
 
+/** What imapflow calls a reply past one of its limits. */
+const TOO_LARGE_CODES = new Set([
+  'LineTooLarge', 'LiteralTooLarge', 'ResponseTooLarge', 'TooManyTokens', 'TooManyResponses', 'BodyStructureTooLarge',
+])
+
 export interface DescribedImapError {
   /** Short and stable: what `mail_sync_state.last_error_code` stores. */
   code: string
@@ -273,7 +280,7 @@ export function describeImapError(cause: unknown): DescribedImapError {
         ? 'timeout'
         : error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN'
           ? 'dns'
-          : error.code === 'LineTooLarge' || error.code === 'LiteralTooLarge' || error.code === 'ResponseTooLarge'
+          : TOO_LARGE_CODES.has(error.code ?? '')
             ? 'too_large'
             : error.code ?? 'connection failed'
   return { code, auth: code === 'auth', message: imapErrorMessage(code) }
