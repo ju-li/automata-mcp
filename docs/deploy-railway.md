@@ -9,7 +9,7 @@ connections alone is **Postgres** and **web**.
 |---|---|---|---|
 | **Postgres** | Railway template | — | managed |
 | **Redis** *(WhatsApp only)* | Railway template | — | managed |
-| **evolution** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3` (pin the digest: see below) | 8080 | `/evolution/instances` |
+| **evolution** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.6` (pin the digest: see below) | 8080 | `/evolution/instances` |
 | **telegram-bridge** *(Telegram only)* | image `ghcr.io/ju-li/automata-mcp-telegram-bridge:1`, or this repo, root directory `/`, Dockerfile path `/apps/telegram-bridge/Dockerfile` | 8095 | — |
 | **web** | image `ghcr.io/ju-li/automata-mcp-web:1`, or this repo, root directory `/`, Dockerfile path `apps/web/Dockerfile` | Railway's `PORT` (8080 unless you set it) | — |
 
@@ -94,7 +94,7 @@ TELEMETRY_ENABLED=false
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged)),
 not stock `evoapicloud/evolution-api`. Pin it by digest. The one this release is
 tested with is
-`ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:21ff286a69e2445718d1d7b4111e5c1e889644d5efd8299422a1489d71f3b79a`,
+`ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.6@sha256:194c3c5641aff57badd5b387142960e9658e72e270dfa259a65c9183ca3c3ebc`,
 the same reference as `docker-compose.yml`. The fork **refuses to start** when
 `AUTHENTICATION_API_KEY` is empty or one of the example values published in
 Evolution's docs (`429683C4C977415CAAFCCE10F7D57E11`, `BQYHJGJHJ`), and warns

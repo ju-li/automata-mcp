@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.3**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.6**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -13,7 +13,8 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.2.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x). On rc.9, one
+- **Baileys 7.2.3 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -208,6 +209,22 @@ What the fork changes, and why we run it:
     `timed-out` or `unknown`. The app reads both formats, so a stock 2.3.7
     server keeps working. On 3.6.2 alone the `500` names no reason: a
     rate limit or dead socket there reads as an ordinary failed lookup.
+- **Baileys 7.2.3 and safer inserts** (3.6.4–3.6.6, no database migration).
+  Stored sessions keep working, no QR scan.
+  - **Security fix** (3.6.6,
+    [GHSA-gr39-hf76-ppfv](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-gr39-hf76-ppfv)).
+    Anyone could send a crafted call that made Evolution resolve a LID to the
+    sender's phone number. Update any Evolution server on an older version.
+  - **A dead connection closes itself** (3.6.6). A keep-alive ping that can't
+    be sent or gets no answer closes the socket with 408, and Evolution
+    reconnects. Before, the account could stay `open` with nothing arriving.
+  - **Chat names over 100 characters and NUL characters no longer fail an
+    insert** (3.6.5). One long name used to lose a batch of a few hundred
+    chats, and a message holding a NUL was not stored. What was lost before
+    the update stays lost.
+  - **A message that is already stored no longer logs an `ERROR` in Postgres**
+    (3.6.6). Each one used to log the full insert statement and the message's
+    key.
 
 ### Moving from stock Evolution 2.3.7
 
@@ -738,7 +755,7 @@ Worth knowing before you go looking for a bug:
   paced run does, at the same rate as always — and the webhook's payload is
   only a hint: the name shown is the one WhatsApp gives that lookup. The
   webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a
-  per-instance webhook: stock 2.3.7 and `evolution-api-reforged` up to 3.6.5
+  per-instance webhook: stock 2.3.7 and `evolution-api-reforged` up to 3.6.6
   list only `GROUP_UPDATE`, which never fires, and refuse the real name. The
   app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
   servers renames wait for Refresh name or the weekly lookup.
