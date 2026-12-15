@@ -68,6 +68,7 @@ pnpm test:group-lookup    # what a failed WhatsApp group lookup says, both Evolu
 pnpm test:mentions        # WhatsApp @mention checks: jid shape, text carries each tag (node --test)
 pnpm test:send-file       # file sniffing by magic bytes, send file names, photo cap (node --test)
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
+pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm build            # production build -> apps/web/.output/
 pnpm listings:check   # directory listings agree with package.json version + tool names
 pnpm release:version X.Y.Z   # write version into package.json + every listing
@@ -76,7 +77,7 @@ pnpm cloud:crm-backfill      # one-off Brevo upsert of every user (hosted)
 pnpm services:down / :logs / :ps
 ```
 
-Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small import-free modules, nothing else).
+Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small modules without app imports, nothing else).
 
 ## Environment
 
@@ -110,7 +111,7 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              db-rows, sql-engine, pg-pool, pg-guard,
                              pg-run, pg-catalog, chats, alerts, mailer,
                              mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, telegram-bridges, telegram-search, telegram-db,
-                             telegram-instances, imap-client, imap-sync, imap-db, unpaired-reaper, lid-guard,
+                             telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
                              mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
                              webauthn, entitlements, hosted-events, cloud, mcp-scope, send-ack,
@@ -518,11 +519,11 @@ Full rules: `docs/internals/telegram-app.md` (incl. Telegram search). **Read bef
 
 ## IMAP connections
 
-Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read before touching** `imap-client.ts`, `imap-sync.ts`, `imap-db.ts`, `mail-format.ts`, `html-text.ts`, or `server/mcp/tools/imap/`.
+Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read before touching** `imap-client.ts`, `imap-uid-search.ts`, `imap-sync.ts`, `imap-db.ts`, `mail-format.ts`, `html-text.ts`, or `server/mcp/tools/imap/`.
 
 - Headers synced into `app.mail_*`; bodies and attachments fetched live, **never stored**.
 - Read-only everywhere (EXAMINE, BODY.PEEK) except one APPEND in `create-email-draft`, never retried; no SMTP, no send path.
-- Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`.
+- Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`; searches only via `boundedUidSearch`, never `client.search()`.
 - Completeness decided by date, never UID position; UIDVALIDITY checked before every folder and fetch.
 - `auth_failed` stops scheduled sync (backoff for credentials that worked before) — retrying refused passwords locks accounts.
 - HTML → text only via `htmlToText()` (linear depth check), never html-to-text directly.
