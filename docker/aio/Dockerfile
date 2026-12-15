@@ -54,7 +54,7 @@ RUN pnpm install --frozen-lockfile --prod --filter telegram-bridge...
 FROM node:22.23.2-alpine AS node22
 FROM redis:8.2.9-alpine AS redis
 
-FROM ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:21ff286a69e2445718d1d7b4111e5c1e889644d5efd8299422a1489d71f3b79a AS runtime
+FROM ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.6@sha256:194c3c5641aff57badd5b387142960e9658e72e270dfa259a65c9183ca3c3ebc AS runtime
 
 ARG S6_OVERLAY_VERSION=3.2.3.2
 ARG S6_OVERLAY_NOARCH_SHA256=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12

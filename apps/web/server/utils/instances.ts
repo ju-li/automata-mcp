@@ -393,7 +393,7 @@ let webhookUrlWarned = false
  *
  * **`GROUPS_UPDATE` with a fallback.** Evolution emits `groups.update` (a group
  * renamed) under that name, but its `/webhook/set` validator lists only
- * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.5
+ * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.6
  * answer 400 to `GROUPS_UPDATE`, so no per-instance webhook can receive renames
  * there. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
  * keeps its disconnect alerts and group names fall back to the paced
