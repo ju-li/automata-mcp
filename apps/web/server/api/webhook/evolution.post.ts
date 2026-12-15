@@ -8,9 +8,17 @@ import type { AppInstance } from '~~/server/utils/app-db'
  *   dev  http://host.docker.internal:3000/api/webhook/evolution
  *   prod https://<app>/api/webhook/evolution
  *
- * One job: notice that a connection's state may have changed and hand it to
- * `evaluateConnectionHealth`. Nothing else is dispatched — a `MESSAGES_UPSERT`
- * or a `QRCODE_UPDATED` delivery is acked and dropped.
+ * Two jobs, both hints:
+ *
+ *   - `connection.update`: a connection's state may have changed — hand it to
+ *     `evaluateConnectionHealth`.
+ *   - `groups.update`: a group's subject may have changed (a rename) — hand the
+ *     group ids whose entry carries a `subject` to `requestGroupRefresh`, which
+ *     puts them first in the account's next paced lookup. The subject in the
+ *     payload is never stored; the name is read from WhatsApp.
+ *
+ * Nothing else is dispatched — a `MESSAGES_UPSERT` or a `QRCODE_UPDATED`
+ * delivery is acked and dropped.
  *
  * **The payload is a hint, never a fact.** Its `state` is not read. Evolution v2
  * does not sign deliveries, the global webhook sends no headers whatsoever, and
@@ -19,6 +27,8 @@ import type { AppInstance } from '~~/server/utils/app-db'
  * account is down. Instead the connection is looked up by name and its live
  * state read from Evolution with that instance's own credentials. A forged
  * delivery costs one rate-limited round-trip and can never produce an email.
+ * A forged `groups.update` can only move groups the account already has up its
+ * own lookup queue (whatsapp-groups.ts), whose pace it cannot change.
  *
  * The shared-secret check below is real but optional, and the reason is
  * historical: only Evolution's **per-instance** webhook sends custom headers,
@@ -45,6 +55,26 @@ import type { AppInstance } from '~~/server/utils/app-db'
 const COOLDOWN_MS = 30_000
 const lastChecked = new Map<string, number>()
 
+/**
+ * `groups.update` deliveries handled per connection per minute. Each costs two
+ * indexed reads and an upsert (`requestGroupRefresh`), and the route may be
+ * unauthenticated, so a flood must not hold the connection's slot on the shared
+ * Evolution pool. Real renames are rare and Baileys batches simultaneous ones
+ * into one delivery, so the cap is far above them. Per worker, like the cooldown.
+ */
+const GROUP_UPDATES_PER_MINUTE = 10
+const groupUpdateWindows = new Map<string, { start: number, count: number }>()
+
+function groupUpdateAllowed(instanceId: string, now: number): boolean {
+  const window = groupUpdateWindows.get(instanceId)
+  if (!window || now - window.start >= 60_000) {
+    rememberBounded(groupUpdateWindows, instanceId, { start: now, count: 1 }, 1000)
+    return true
+  }
+  window.count++
+  return window.count <= GROUP_UPDATES_PER_MINUTE
+}
+
 export default defineEventHandler(async (event) => {
   const { webhookSecret } = useRuntimeConfig()
 
@@ -55,18 +85,31 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const payload = await readBody<{ event?: string, instance?: string }>(event)
+  const payload = await readBody<{ event?: string, instance?: string, data?: unknown }>(event)
 
   // Evolution emits the dotted form; the underscored spelling is what its own
   // config flags use, so accept both rather than depend on which one arrives.
   const name = typeof payload?.instance === 'string' ? payload.instance.trim() : ''
   const kind = String(payload?.event ?? '').toLowerCase().replace(/_/g, '.')
-  if (kind !== 'connection.update' || !name) return { ok: true }
+  if ((kind !== 'connection.update' && kind !== 'groups.update') || !name) return { ok: true }
 
   const instance = await findInstanceByName(name)
   // Unknown name: another deployment's instance, a deleted connection, or a
   // forged post. Acked and ignored either way.
   if (!instance) return { ok: true }
+
+  if (kind === 'groups.update') {
+    const renamed = renamedGroupIds(payload?.data)
+    if (renamed.length && groupUpdateAllowed(instance.id, Date.now())) {
+      try {
+        await requestGroupRefresh(instance, renamed)
+      }
+      catch (error) {
+        console.error(`[webhook] could not queue a group name refresh for connection ${instance.id}:`, error)
+      }
+    }
+    return { ok: true }
+  }
 
   const now = Date.now()
   const previous = lastChecked.get(instance.id) ?? 0
@@ -85,6 +128,24 @@ export default defineEventHandler(async (event) => {
 
   return { ok: true }
 })
+
+/**
+ * The group ids in a `groups.update` delivery whose entry carries a `subject` —
+ * Baileys' shape for a rename (`Partial<GroupMetadata>[]`). Description,
+ * announcement and other setting changes arrive without one and are not
+ * looked up. Ids only: whether they are groups of this account, and what they
+ * are called now, are decided by `requestGroupRefresh` and WhatsApp.
+ */
+function renamedGroupIds(data: unknown): string[] {
+  if (!Array.isArray(data)) return []
+  const ids: string[] = []
+  for (const entry of data.slice(0, 100)) {
+    if (!entry || typeof entry !== 'object') continue
+    const { id, subject } = entry as { id?: unknown, subject?: unknown }
+    if (typeof id === 'string' && typeof subject === 'string') ids.push(id)
+  }
+  return ids
+}
 
 /**
  * Name is unique on `instances` (`instances_name_key`), and it is Evolution's

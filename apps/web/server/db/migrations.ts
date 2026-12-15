@@ -1080,4 +1080,52 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX mcp_weekly_usage_week_idx ON app.mcp_weekly_usage (week_start);
     `,
   },
+  {
+    name: '0035_whatsapp_group_refresh_requests',
+    sql: /* sql */ `
+      -- When someone last asked for this group's name to be looked up again:
+      -- the Refresh name button in the dashboard's Chats list, or Evolution's
+      -- groups.update webhook (a rename). A request newer than checked_at puts
+      -- the group first in the account's next lookup run, ahead of the
+      -- seven-day refresh; the run's own pacing is unchanged. The lookup that
+      -- follows moves checked_at past it, which is what spends it.
+      --
+      -- checked_at becomes nullable: a group Evolution named from "Chat".name
+      -- and no lookup ever touched gets its row from the request, before any
+      -- lookup — NULL there means never looked up, which is what the code
+      -- already read an absent row as.
+      ALTER TABLE app.whatsapp_groups
+        ALTER COLUMN checked_at DROP NOT NULL,
+        ALTER COLUMN checked_at DROP DEFAULT,
+        ADD COLUMN requested_at timestamptz;
+    `,
+  },
+  {
+    name: '0036_send_uploads',
+    sql: /* sql */ `
+      -- Upload links (send-uploads.ts): a slot a file is posted to, then
+      -- claimed once by a send tool of the token that minted it. The link's
+      -- secret is stored as SHA-256 only. Rows go an hour past expiry
+      -- (uploads:prune); bytes are cleared as soon as a send claims them.
+      -- CASCADE both ways: a slot means nothing without its token or
+      -- connection, and holds no outside resource that deleteInstance must
+      -- release first.
+      CREATE TABLE app.send_uploads (
+        id          text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        token_id    text NOT NULL REFERENCES app.mcp_tokens (id) ON DELETE CASCADE,
+        instance    text NOT NULL REFERENCES app.instances (id) ON DELETE CASCADE,
+        secret_hash text NOT NULL CHECK (length(secret_hash) = 64),
+        created     timestamptz NOT NULL DEFAULT now(),
+        expires_at  timestamptz NOT NULL,
+        uploaded_at timestamptz,
+        used_at     timestamptz,
+        file_name   text,
+        size        integer,
+        bytes       bytea
+      );
+      CREATE INDEX send_uploads_open_idx ON app.send_uploads (token_id) WHERE used_at IS NULL;
+      CREATE INDEX send_uploads_instance_idx ON app.send_uploads (instance);
+      CREATE INDEX send_uploads_expires_idx ON app.send_uploads (expires_at);
+    `,
+  },
 ]

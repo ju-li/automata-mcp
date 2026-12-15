@@ -2,6 +2,7 @@
 import { CreditCardIcon, SparklesIcon } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
+import { PRO_PRICE_USD } from '#shared/plan-copy'
 
 /**
  * The organization's plan: what it is on, what it holds against the limits,
@@ -289,7 +290,7 @@ const weekly = computed(() => {
         <CardHeader>
           <CardTitle>Pro</CardTitle>
           <CardDescription>
-            $19/month{{ data.canStartTrial ? ` after a ${data.trialDays}-day free trial` : '' }}.
+            {{ formatUsd(PRO_PRICE_USD) }}/month{{ data.canStartTrial ? ` after a ${data.trialDays}-day free trial` : '' }}.
             A card is required to start; cancel any time from Manage billing.
           </CardDescription>
         </CardHeader>

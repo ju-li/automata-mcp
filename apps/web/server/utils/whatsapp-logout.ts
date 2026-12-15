@@ -18,6 +18,14 @@
  * for an unknown reason). Production's 403s so far carried only `reason` and
  * `location`, so the wording cannot tell those two apart and says so.
  *
+ * **The stored object may be an earlier close's.** Evolution can write the new
+ * code and `disconnectionAt` and leave `disconnectionObject` as it was — seen
+ * in production (2026-12-11): a 401 at 15:12 under the object of this app's
+ * own logout at 14:46. Baileys stamps `lastDisconnect.date` at the close, so an
+ * object whose `date` is more than `STALE_AFTER_MS` from `disconnectedAt`
+ * describes another close: its details are dropped and the code alone is
+ * worded. No `date` = trusted as before (older rows, hand-built fixtures).
+ *
  * Everything in the stored object is WhatsApp's, so it is read as untrusted:
  * WhatsApp's text is control-stripped and clipped, numbers range-checked, and
  * nothing else passes through.
@@ -46,6 +54,8 @@ export const LOGOUT_CODES: ReadonlySet<number> = new Set([401, 402, 403, 406])
 const MAX_STORED_CHARS = 16_384
 const MAX_TEXT_CODE_POINTS = 300
 const MAX_BAN_SECONDS = 366 * 24 * 60 * 60
+/** Farther than this between the object's `date` and the recorded close = another close's object. */
+const STALE_AFTER_MS = 60_000
 
 export interface LogoutRead {
   reason: LogoutReason
@@ -55,14 +65,17 @@ export interface LogoutRead {
 
 /**
  * The logout `code` + `stored` describe, or `undefined` when they describe
- * none: a code outside `LOGOUT_CODES`, or Baileys' own `Intentional Logout` —
- * a logout this app (or the API) asked for, which needs no explaining.
+ * none: a code outside `LOGOUT_CODES`, or a logout this app (or the API)
+ * asked for, which needs no explaining — Baileys' own `Intentional Logout`, or
+ * Evolution's `Log out instance: <name>` from its logout route.
  */
 export function logoutReasonOf(code: number | undefined, stored: unknown, disconnectedAt?: string): LogoutRead | undefined {
   if (code === undefined || !LOGOUT_CODES.has(code)) return undefined
 
-  const error = errorOf(stored)
-  if (boomMessage(error) === 'Intentional Logout') return undefined
+  const parsed = parse(stored)
+  const error = parsed && !isStale(parsed, disconnectedAt) ? errorOf(parsed) : undefined
+  const said = boomMessage(error)
+  if (said === 'Intentional Logout' || said?.startsWith('Log out instance:')) return undefined
   const data = error?.data && typeof error.data === 'object' ? error.data as Record<string, unknown> : {}
   const location = token(data.location)
 
@@ -79,7 +92,7 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
 
   const header = text(data.logout_message_header)
   const detail = text(data.logout_message_subtext)
-  const said = { ...(header && { header }), ...(detail && { detail }) }
+  const whatsappSaid = { ...(header && { header }), ...(detail && { detail }) }
 
   if (code === 402) {
     const until = banEnd(data.expire, disconnectedAt)
@@ -88,7 +101,7 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
       reason: {
         code,
         kind: 'temp_banned',
-        ...said,
+        ...whatsappSaid,
         ...(until && { until }),
         message: 'WhatsApp has temporarily banned this account.',
         advice: 'Linking it again will not work until the ban ends.',
@@ -101,7 +114,7 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
       reason: {
         code,
         kind: 'locked',
-        ...said,
+        ...whatsappSaid,
         message: 'WhatsApp signed this account out of every linked device. That happens when the number moves to a '
           + 'new phone or WhatsApp is reinstalled, and when WhatsApp locks the account.',
         advice: CHECK_PHONE,
@@ -113,7 +126,7 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
     reason: {
       code,
       kind: 'banned',
-      ...said,
+      ...whatsappSaid,
       message: 'WhatsApp logged this account out and may have banned it.',
       advice: CHECK_PHONE,
     },
@@ -123,8 +136,8 @@ export function logoutReasonOf(code: number | undefined, stored: unknown, discon
 const RELINK = 'Scan a QR code to link it again.'
 const CHECK_PHONE = 'Open WhatsApp on the phone; once it works there, scan a QR code to link it again.'
 
-/** `lastDisconnect.error`, whether the jsonb column holds the object or the JSON text of it. */
-function errorOf(stored: unknown): Record<string, unknown> | undefined {
+/** `lastDisconnect`, whether the jsonb column holds the object or the JSON text of it. */
+function parse(stored: unknown): Record<string, unknown> | undefined {
   let value = stored
   if (typeof value === 'string') {
     if (value.length > MAX_STORED_CHARS) return undefined
@@ -135,8 +148,19 @@ function errorOf(stored: unknown): Record<string, unknown> | undefined {
       return undefined
     }
   }
-  if (!value || typeof value !== 'object') return undefined
-  const error = (value as { error?: unknown }).error
+  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined
+}
+
+/** The object's own `date` says it belongs to another close than the one recorded at `disconnectedAt`. */
+function isStale(stored: Record<string, unknown>, disconnectedAt: string | undefined): boolean {
+  const date = typeof stored.date === 'string' ? Date.parse(stored.date) : Number.NaN
+  const at = disconnectedAt ? Date.parse(disconnectedAt) : Number.NaN
+  if (Number.isNaN(date) || Number.isNaN(at)) return false
+  return Math.abs(at - date) > STALE_AFTER_MS
+}
+
+function errorOf(stored: Record<string, unknown>): Record<string, unknown> | undefined {
+  const error = stored.error
   return error && typeof error === 'object' ? error as Record<string, unknown> : undefined
 }
 

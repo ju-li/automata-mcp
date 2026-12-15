@@ -83,3 +83,36 @@ test('retried closes and junk describe nothing, or nothing beyond the code', () 
   assert.equal(logoutReasonOf(403, 'x'.repeat(20_000)).location, undefined)
   assert.equal(logoutReasonOf(403, { error: { data: { location: 'a b<script>' } } }).location, undefined)
 })
+
+// Production row, 2026-12-11: Evolution recorded a 401 at 15:12:52.986 but left
+// the object of this app's own logout at 14:46 (Evolution's logout route).
+const OWN_LOGOUT_AT_1446 = JSON.stringify({
+  error: { data: null, isBoom: true, isServer: false, output: { statusCode: 401, payload: { statusCode: 401, error: 'Unauthorized', message: 'Log out instance: i-3cLLFw0EnFI' }, headers: {} } },
+  date: '2026-12-11T14:46:20.734Z',
+})
+
+test('a logout through Evolution\'s logout route needs no explaining', () => {
+  assert.equal(logoutReasonOf(401, OWN_LOGOUT_AT_1446, '2026-12-11T14:46:20.744Z'), undefined)
+})
+
+test('an object left from an earlier close is not read as this one\'s', () => {
+  // The earlier logout must neither hide the later one nor lend it details.
+  const read = logoutReasonOf(401, OWN_LOGOUT_AT_1446, '2026-12-11T15:12:52.986Z')
+  assert.equal(read.reason.kind, 'logged_out')
+  assert.equal(read.location, undefined)
+
+  const removedEarlier = JSON.stringify({ ...JSON.parse(REMOVED), date: '2026-12-11T10:00:00.000Z' })
+  assert.equal(logoutReasonOf(401, removedEarlier, '2026-12-11T15:00:00.000Z').reason.kind, 'logged_out')
+
+  const lockedWithText = { error: { data: { location: 'lla', logout_message_header: 'Locked' } }, date: '2026-12-09T20:11:02.000Z' }
+  const stale = logoutReasonOf(403, lockedWithText, '2026-12-10T09:00:00.000Z')
+  assert.equal(stale.reason.kind, 'locked')
+  assert.equal(stale.reason.header, undefined)
+  assert.equal(stale.location, undefined)
+})
+
+test('an object dated at its close is trusted, and one with no date as before', () => {
+  assert.equal(logoutReasonOf(403, LOCKED, '2026-12-09T20:11:02.040Z').location, 'lla')
+  assert.equal(logoutReasonOf(401, REMOVED, '2026-12-11T15:00:00.000Z').reason.kind, 'device_removed')
+  assert.equal(logoutReasonOf(403, { error: { data: { location: 'lla' } }, date: 'not a date' }, '2026-12-10T09:00:00.000Z').location, 'lla')
+})

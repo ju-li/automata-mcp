@@ -530,10 +530,23 @@ NUXT_PROMO=Thanksgiving,2026-12-01,THANKSGIVING2026,50% off Pro for 6 months
 Holiday, last day (inclusive, US Eastern), code, details — the details may
 contain commas. Organizations on Free get a banner at the top of every page
 (not on the first-run setup) reading "Thanksgiving offer: 50% off Pro for 6
-months with code THANKSGIVING2026", with an Upgrade link for admins. It
+months with code THANKSGIVING2026", with an Upgrade link for admins. Visitors
+see it on the signup page too, above the plan picker. It
 disappears after the end date by itself; clear the variable to stop it sooner.
-The banner only advertises the code: create the code in Stripe first, and give
-it its own expiry there if it should stop working too. A malformed value shows
+
+While it runs, Checkout applies the code for the customer, and the signup page
+shows Pro's discounted price ("~~$19~~ $9.50/month", "for your first 6 months,
+then $19"). Both read the code from Stripe through the cloud service: it must be
+an **active** promotion code with no customer restriction, on a percent- or
+dollar-off coupon that isn't limited to some products. Otherwise the banner
+still shows, the signup page shows the plain price, Checkout shows the code
+field as usual, and the web log says why (`[promo] … is not an active Stripe
+promotion code`; cloud log `[billing] promotion code …`). A code Checkout
+refuses for this customer (first-purchase or minimum-amount restriction) falls
+back to the code field too. Lookups are cached 5 minutes, so a code created
+after the variable is set shows up within that. Create the code in Stripe
+first, and give it its own expiry there if it should stop working when the
+banner ends — ending the banner stops only the automatic applying. A malformed value shows
 no banner and logs `[promo]` at the first page load.
 
 ### 6. Deploy the cloud service
