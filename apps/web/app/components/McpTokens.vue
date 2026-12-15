@@ -71,12 +71,7 @@ const startsReadOnly = computed(() => {
 // Read on every load: it seeds a read-only token's default scope, and it names
 // the opt-in actions the token list's scope summaries must account for ("All
 // actions" leaves them out). An in-memory read on the server, no backend call.
-// The explicit key is shared with TokenScopeFields and TokenSetupFlow, which read the same list:
-// Nuxt keys per call site by default, so the two were fetching it twice.
-const { data: toolCatalogue } = await useFetch<{ tools: McpToolInfo[] }>(
-  () => `/api/instances/${props.instanceId}/mcp-tools`,
-  { key: `mcp-tools-${props.instanceId}`, lazy: true },
-)
+const { data: toolCatalogue } = await useToolCatalogue(props.instanceId)
 const catalogueTools = computed(() => toolCatalogue.value?.tools)
 
 function initialScope(): TokenScope {

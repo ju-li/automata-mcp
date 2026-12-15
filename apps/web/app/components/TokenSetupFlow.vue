@@ -32,11 +32,7 @@ const scope = defineModel<TokenScope>({ required: true })
 const disclaimer = defineModel<string | null>('disclaimer', { default: null })
 const emit = defineEmits<{ submit: [], cancel: [] }>()
 
-// Same key as McpTokens and TokenScopeFields: one request, shared.
-const { data: toolData } = useFetch<{ tools: McpToolInfo[] }>(
-  () => `/api/instances/${props.instanceId}/mcp-tools`,
-  { key: `mcp-tools-${props.instanceId}`, lazy: true },
-)
+const { data: toolData } = useToolCatalogue(props.instanceId)
 
 const isDatabase = computed(() => connectionFamily(props.kind) === 'database')
 const canSend = computed(() => allowsSending(scope.value, props.kind, toolData.value?.tools))
@@ -68,19 +64,7 @@ function stepCopy(step: Step): { short: string, question: string } {
   }
 }
 
-const reachNoun = computed(() => {
-  switch (props.kind) {
-    case 'whatsapp':
-    case 'telegram':
-      return 'Chats'
-    case 'imap':
-      return 'Folders'
-    case 'postgres':
-      return 'Tables'
-    default:
-      return assertNever(props.kind, 'connection kind')
-  }
-})
+const reachNoun = computed(() => reachNounOf(props.kind))
 
 /** Why a step cannot be left, or `undefined`. */
 function checkStep(step: Step): string | undefined {

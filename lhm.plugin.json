@@ -317,7 +317,7 @@
     {
       "name": "forward-whatsapp-message",
       "title": "Forward WhatsApp message",
-      "description": "[WhatsApp] Forward one stored message — text, image, video, voice note, audio, document or sticker — from its chat to another chat, media and caption included. Pass the `messageId` exactly as read-messages or search-messages returned it for the message, and full JIDs for both `sourceJid` and `targetJid`, exactly as those tools return them. Both chats must be in this token's allowed list: the source is checked like a read, the target like a send. The message is re-sent from the connected account — WhatsApp has no server-side forward, so it arrives as a new message from that account, content unchanged: a caption is forwarded verbatim and the token's send disclaimer is not appended to it. The account must be in the `open` state — check with get-connection-status first. A @-mention inside the forwarded text travels as plain text, not as a live mention, and a sticker arrives as an image. View-once media is not forwardable; old media may have expired on WhatsApp's servers and can be re-fetched only while the phone is online. Cannot be undone once delivered.",
+      "description": "[WhatsApp] Forward one stored message — text, image, video, voice note, audio, document or sticker — from its chat to another chat, media and caption included. Pass the `messageId` exactly as read-messages or search-messages returned it for the message, and full JIDs for both `sourceJid` and `targetJid`, exactly as those tools return them. Both chats must be in this token's allowed list: the source is checked like a read, the target like a send. The message is re-sent from the connected account — WhatsApp has no server-side forward, so it arrives as a new message from that account: text and caption forwarded verbatim, with the token's send disclaimer appended like every send. The account must be in the `open` state — check with get-connection-status first. A @-mention inside the forwarded text travels as plain text, not as a live mention, and a sticker arrives as an image. View-once media is not forwardable; old media may have expired on WhatsApp's servers and can be re-fetched only while the phone is online. Cannot be undone once delivered.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1605,7 +1605,7 @@
           "number": {
             "type": "string",
             "minLength": 1,
-            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it, or, for someone with no existing chat, a phone number in international format — country code included, digits only, e.g. 5511999999999"
+            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it (e.g. 79972425314508@lid or 5511999999999@s.whatsapp.net), or, for someone with no existing chat, a phone number in international format — country code included, digits only, no \"+\", spaces or dashes, e.g. 5511999999999"
           },
           "imageUrl": {
             "description": "Public http(s) URL of a JPEG or PNG image (at most 5 MB). It is downloaded by this server, so it must be reachable without signing in.",
@@ -1656,7 +1656,7 @@
           "number": {
             "type": "string",
             "minLength": 1,
-            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it, or, for someone with no existing chat, a phone number in international format, digits only, e.g. 5511999999999"
+            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it (e.g. 79972425314508@lid or 5511999999999@s.whatsapp.net), or, for someone with no existing chat, a phone number in international format — country code included, digits only, no \"+\", spaces or dashes, e.g. 5511999999999"
           },
           "latitude": {
             "type": "number",
@@ -1710,7 +1710,7 @@
           "number": {
             "type": "string",
             "minLength": 1,
-            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it, or, for someone with no existing chat, a phone number in international format — country code included, digits only, e.g. 5511999999999"
+            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it (e.g. 79972425314508@lid or 5511999999999@s.whatsapp.net), or, for someone with no existing chat, a phone number in international format — country code included, digits only, no \"+\", spaces or dashes, e.g. 5511999999999"
           },
           "items": {
             "minItems": 1,
@@ -1788,7 +1788,7 @@
           "number": {
             "type": "string",
             "minLength": 1,
-            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it, or, for someone with no existing chat, a phone number in international format, digits only, e.g. 5511999999999"
+            "description": "Recipient: a chat's full jid exactly as list-chats or read-messages return it (e.g. 79972425314508@lid or 5511999999999@s.whatsapp.net), or, for someone with no existing chat, a phone number in international format — country code included, digits only, no \"+\", spaces or dashes, e.g. 5511999999999"
           },
           "question": {
             "type": "string",

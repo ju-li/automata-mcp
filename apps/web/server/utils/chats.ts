@@ -5,7 +5,7 @@ import type { MentionDirectory } from './mentions'
 import { addSenderNames, applyMentions, authorName, contactsToDirectory, meaningfulName, mentionDirectory, mentionedJidsOf } from './mentions'
 import { senderNames } from './sender-names'
 import type { ChatActivityRow, MessageSender } from './evolution-db'
-import { canReadMessages, lastMessagePayloads, listAccountMessagesPage, listChatActivity, listMessagesPage, senderOf } from './evolution-db'
+import { canReadMessages, lastMessagePayloads, listAccountMessagesPage, listChatActivity, listMessagesPage, senderOf, WRAPPER_KEYS } from './evolution-db'
 import type { LidLinks } from './whatsapp-identity'
 import { canonicalJid, lidLinks, linkedJidOf, phoneNumberBehind, phoneNumberOf } from './whatsapp-identity'
 import type { GroupInfo } from './whatsapp-groups'
@@ -1211,28 +1211,6 @@ interface ContactInfo {
 const PROTOCOL_MESSAGE_EDIT = 14
 
 /**
- * Transparent `FutureProofMessage` wrappers: `{ message: Message }` and nothing
- * else.
- *
- * Baileys' `normalizeMessageContent` unwraps this shape, but the rc.9 Evolution
- * 2.3.7 pins does not know `associatedChildMessage` (added upstream later, PR
- * #1874) — and `prepareMessage` types a row with `getContentType()` on the
- * *raw*, un-normalized payload regardless, so the wrapper name is what reaches
- * us as `messageType`. Official WhatsApp clients produce these for album media
- * and for a caption edit; Baileys' own album sender does not, which is why they
- * went unnoticed until a caller reported empty rows.
- *
- * `ephemeralMessage` and the `viewOnceMessage*` family are deliberately absent.
- * They are transparent wrappers too, but unwrapping a view-once photo to a bare
- * `[image]` presents it as an ordinary photo, which it is not — doing that
- * honestly needs its own marker, and that is a separate decision. The one
- * exception is a view-once wrapper around a buttons/list/template/interactive
- * message (`viewOnceInteractive`), which bots use as a carrier and which holds
- * no photo to misrepresent.
- */
-const WRAPPER_KEYS = ['associatedChildMessage', 'editedMessage', 'documentWithCaptionMessage'] as const
-
-/**
  * Bounded rather than recursive. The payload is always JSON-derived, so a cycle
  * is not reachable and no visited-set is needed; this only caps an absurdly
  * nested one. Falling out of the loop still wrapped leaves the row reading
@@ -1356,19 +1334,22 @@ export interface WhatsappMediaInfo {
 }
 
 /** Payload key → the `mediaType` callers see. Baileys' media message types. */
-const MEDIA_KINDS: ReadonlyArray<readonly [string, string]> = [
+const MEDIA_KINDS = [
   ['imageMessage', 'image'],
   ['videoMessage', 'video'],
   ['ptvMessage', 'video-note'],
   ['audioMessage', 'audio'],
   ['documentMessage', 'document'],
   ['stickerMessage', 'sticker'],
-]
+] as const
+
+/** A media node's kind. A voice note is `audio` here; `mediaOfNode` tells the two apart. */
+export type WhatsappMediaKind = typeof MEDIA_KINDS[number][1]
 
 /** The media node a payload carries: its payload key, its kind, and the node itself. */
 export interface WhatsappMediaNode {
   key: string
-  kind: string
+  kind: WhatsappMediaKind
   node: Record<string, any>
   /** The sender marked it view-once, on the node itself rather than with a wrapper. */
   viewOnce: boolean
@@ -1542,7 +1523,7 @@ function nestedContextInfo(payload: Record<string, any> | undefined): unknown {
  * than an "Invalid Date" for anything that does not parse — the callers all treat
  * a missing timestamp as a thing to render as a dash, not as an error.
  */
-function isoFromEpochSeconds(value: number | string | undefined | null): string | undefined {
+export function isoFromEpochSeconds(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined
   const seconds = Number(value)
   if (!Number.isFinite(seconds) || seconds <= 0) return undefined
