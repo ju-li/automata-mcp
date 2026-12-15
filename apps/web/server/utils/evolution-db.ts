@@ -794,9 +794,9 @@ export async function searchMessages(
                  m.message->'protocolMessage'->'key'->>'id',
                  m.message->'associatedChildMessage'->'message'->'protocolMessage'->'key'->>'id'
                ) AS "editOf",
-               -- Same top-level wrappers chats.ts unwraps (WRAPPER_KEYS plus
-               -- protocolMessage): only those rows need the payload (#282).
-               CASE WHEN m.message ?| ARRAY['protocolMessage', 'associatedChildMessage', 'editedMessage', 'documentWithCaptionMessage']
+               -- The top-level wrappers chats.ts unwraps: only those rows need
+               -- the payload (#282).
+               CASE WHEN m.message ?| ${['protocolMessage', ...WRAPPER_KEYS]}::text[]
                     THEN m.message END AS wrapped,
                ${bestNamed(sql)} AS named, m.id AS "rowId"
         FROM "Message" m
@@ -1812,6 +1812,31 @@ function notControl(sql: Sql) {
                    ELSE true
               END)`
 }
+
+/**
+ * Transparent `FutureProofMessage` wrappers: `{ message: Message }` and nothing
+ * else.
+ *
+ * Baileys' `normalizeMessageContent` unwraps this shape, but the rc.9 Evolution
+ * 2.3.7 pins does not know `associatedChildMessage` (added upstream later, PR
+ * #1874) — and `prepareMessage` types a row with `getContentType()` on the
+ * *raw*, un-normalized payload regardless, so the wrapper name is what reaches
+ * us as `messageType`. Official WhatsApp clients produce these for album media
+ * and for a caption edit; Baileys' own album sender does not, which is why they
+ * went unnoticed until a caller reported empty rows.
+ *
+ * `ephemeralMessage` and the `viewOnceMessage*` family are deliberately absent.
+ * They are transparent wrappers too, but unwrapping a view-once photo to a bare
+ * `[image]` presents it as an ordinary photo, which it is not — doing that
+ * honestly needs its own marker, and that is a separate decision. The one
+ * exception is a view-once wrapper around a buttons/list/template/interactive
+ * message (`viewOnceInteractive`), which bots use as a carrier and which holds
+ * no photo to misrepresent.
+ *
+ * Here rather than in chats.ts, which unwraps them, because this file reads
+ * the payload of exactly these rows and may not import chats.ts.
+ */
+export const WRAPPER_KEYS = ['associatedChildMessage', 'editedMessage', 'documentWithCaptionMessage'] as const
 
 /**
  * The readable text of a message, as an expression over `m` — null for a row

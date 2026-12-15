@@ -136,7 +136,7 @@ export default defineKindTool({
         page,
         ...range,
         includeReactions,
-        ...(cursorIn && { after: { ts: cursorIn.ts, id: cursorIn.id } }),
+        after: cursorIn,
       }),
       // A forward read reports no history flag: skip the lookup.
       cursorIn ? undefined : recentHistoryOnly(instance),

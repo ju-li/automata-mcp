@@ -55,9 +55,9 @@ const chatAxis = computed(() => {
     case 'telegram':
     // A database never renders this section (it has the table axis instead).
     case 'postgres':
-      return { title: 'Chats', blurb: 'Which conversations this token can read and reply in.', all: 'All chats', some: 'Only selected chats', search: 'Search conversations', addable: true }
+      return { blurb: 'Which conversations this token can read and reply in.', all: 'All chats', some: 'Only selected chats', search: 'Search conversations', addable: true }
     case 'imap':
-      return { title: 'Folders', blurb: 'Which folders this token can list, search and read emails in. Saving drafts also needs the Drafts folder.', all: 'All folders', some: 'Only selected folders', search: 'Search folders', addable: false }
+      return { blurb: 'Which folders this token can list, search and read emails in. Saving drafts also needs the Drafts folder.', all: 'All folders', some: 'Only selected folders', search: 'Search folders', addable: false }
     default:
       return assertNever(props.kind, 'connection kind')
   }
@@ -68,10 +68,7 @@ const chatAxis = computed(() => {
 // which can spend eight seconds inside Evolution's group lookup, would keep the
 // Actions section (whose data is in-process and instant) off the screen with it.
 // The dialog mounts on click, so that stall reads as a click that did nothing.
-const { data: toolData, status: toolStatus } = useFetch<{ tools: McpToolInfo[] }>(
-  () => `/api/instances/${props.instanceId}/mcp-tools`,
-  { key: `mcp-tools-${props.instanceId}`, lazy: true },
-)
+const { data: toolData, status: toolStatus } = useToolCatalogue(props.instanceId)
 // Only the axis this kind actually has is fetched. `immediate: false` on the
 // other one matters: asking a WhatsApp connection for its tables answers 404,
 // and a 404 in the console on every open reads as a bug.
@@ -425,7 +422,7 @@ async function addByNumber() {
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="top" class="max-w-64 space-y-1 text-left">
-                      <p>{{ tool.summary ?? tool.title }}</p>
+                      <p>{{ tool.summary }}</p>
                       <p v-if="tool.optIn" class="opacity-70">
                         Not included in "Everything": granted only when ticked here.
                       </p>
@@ -671,55 +668,50 @@ async function addByNumber() {
 
     <!-- ── sending (only while the scope can send) ─────────────────────── -->
     <section v-else-if="section === 'sending'" class="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
-      <template v-if="canSend">
-        <NoticeCard title="Sending can get this account banned">
-          <template #description>
-            <p class="mt-1 text-xs text-muted-foreground">
-              Your AI assistant will send from your real {{ kind === 'telegram' ? 'Telegram' : 'WhatsApp' }}
-              account. Sending many messages, messaging people who have not
-              messaged you first, or repeating the same text can get the account
-              restricted or permanently banned. Keep volume low, and consider
-              limiting the token to selected chats.
-            </p>
-          </template>
-        </NoticeCard>
+      <NoticeCard title="Sending can get this account banned">
+        <template #description>
+          <p class="mt-1 text-xs text-muted-foreground">
+            Your AI assistant will send from your real {{ kind === 'telegram' ? 'Telegram' : 'WhatsApp' }}
+            account. Sending many messages, messaging people who have not
+            messaged you first, or repeating the same text can get the account
+            restricted or permanently banned. Keep volume low, and consider
+            limiting the token to selected chats.
+          </p>
+        </template>
+      </NoticeCard>
 
-        <div class="space-y-2 rounded-md border p-3">
-          <div class="flex items-start gap-3">
-            <Checkbox
-              id="send-disclaimer-on"
-              :model-value="disclaimer !== null"
-              class="mt-0.5"
-              @update:model-value="toggleDisclaimer($event === true)"
-            />
-            <div class="min-w-0 flex-1">
-              <Label for="send-disclaimer-on" class="font-normal">
-                Add a disclaimer to sent messages
-              </Label>
-              <p class="mt-0.5 text-xs text-muted-foreground">
-                Added on its own line at the end of every message, caption and
-                forwarded message this token sends, and to a poll's question, so
-                recipients know it came through an assistant. Reactions carry none.
-              </p>
-            </div>
-          </div>
-          <div v-if="disclaimer !== null" class="space-y-1 pl-7">
-            <Input
-              :model-value="disclaimer"
-              aria-label="Disclaimer text"
-              maxlength="200"
-              :placeholder="DEFAULT_SEND_DISCLAIMER"
-              @update:model-value="disclaimer = String($event)"
-            />
-            <p v-if="!disclaimer.trim()" class="text-xs text-muted-foreground">
-              Blank — messages will be sent without a disclaimer.
+      <div class="space-y-2 rounded-md border p-3">
+        <div class="flex items-start gap-3">
+          <Checkbox
+            id="send-disclaimer-on"
+            :model-value="disclaimer !== null"
+            class="mt-0.5"
+            @update:model-value="toggleDisclaimer($event === true)"
+          />
+          <div class="min-w-0 flex-1">
+            <Label for="send-disclaimer-on" class="font-normal">
+              Add a disclaimer to sent messages
+            </Label>
+            <p class="mt-0.5 text-xs text-muted-foreground">
+              Added on its own line at the end of every message, caption and
+              forwarded message this token sends, and to a poll's question, so
+              recipients know it came through an assistant. Reactions carry none.
             </p>
           </div>
         </div>
-      </template>
-      <p v-else class="text-sm text-muted-foreground">
-        This token cannot send messages, so there is nothing to set here.
-      </p>
+        <div v-if="disclaimer !== null" class="space-y-1 pl-7">
+          <Input
+            :model-value="disclaimer"
+            aria-label="Disclaimer text"
+            maxlength="200"
+            :placeholder="DEFAULT_SEND_DISCLAIMER"
+            @update:model-value="disclaimer = String($event)"
+          />
+          <p v-if="!disclaimer.trim()" class="text-xs text-muted-foreground">
+            Blank — messages will be sent without a disclaimer.
+          </p>
+        </div>
+      </div>
     </section>
 
     <!-- ── review ──────────────────────────────────────────────────────── -->
@@ -728,7 +720,7 @@ async function addByNumber() {
       :database="isDatabase"
       :scope="scope"
       :tools="catalogue"
-      :reach-title="isDatabase ? 'Tables' : chatAxis.title"
+      :reach-title="reachNounOf(kind)"
       :all-label="isDatabase ? 'All tables the connection can read' : chatAxis.all"
       :chat-names="selectedChats.map(chat => chat.name)"
       :can-send="canSend"

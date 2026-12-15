@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { chatJidSchema } from '~~/server/utils/chat-jid'
+import { chatJidSchema, messageIdSchema } from '~~/server/utils/chat-jid'
 
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' })
 
@@ -14,7 +14,7 @@ function isSingleEmoji(value: string): boolean {
 
 /**
  * Write tool: react to one stored message. The message is looked up inside the
- * requested chat only (`storedMessageKey`), and its stored key, including
+ * requested chat only (`storedMessageKeys`), and its stored key, including
  * `participant` in a group, is what Evolution reacts to.
  *
  * Not `sends`: a reaction is one emoji with nowhere to put the disclaimer, so it
@@ -33,16 +33,13 @@ export default defineKindTool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   inputSchema: {
     jid: chatJidSchema.describe('Chat identifier from list-chats or read-messages, exactly as returned'),
-    messageId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_-]+$/, 'a WhatsApp message id').describe('The message `id` from read-messages'),
+    messageId: messageIdSchema.describe('The message `id` from read-messages'),
     emoji: z.string().max(64).refine(value => value === '' || isSingleEmoji(value), 'one emoji, or an empty string to remove the reaction')
       .describe('One emoji, or an empty string to remove the reaction'),
   },
   handler: async ({ jid, messageId, emoji }) => {
-    const key = await storedMessageKey(jid, messageId)
-    const result = await sendWhatsApp('/message/sendReaction', key.remoteJid, {
-      key: { id: key.id, remoteJid: key.remoteJid, fromMe: Boolean(key.fromMe), ...(key.participant && { participant: key.participant }) },
-      reaction: emoji,
-    })
+    const [key] = await storedMessageKeys(jid, [messageId], '[reaction]')
+    const result = await sendWhatsApp('/message/sendReaction', key!.remoteJid, { key, reaction: emoji })
     return sendResult(result)
   },
 })
