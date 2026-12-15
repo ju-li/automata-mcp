@@ -249,7 +249,7 @@ export async function probeImapConnection(target: ImapTarget): Promise<{ folders
   }
 }
 
-/** What imapflow calls a reply past one of its limits. */
+/** What imapflow calls a reply past one of its limits, and `boundedUidSearch` one past its own. */
 const TOO_LARGE_CODES = new Set([
   'LineTooLarge', 'LiteralTooLarge', 'ResponseTooLarge', 'TooManyTokens', 'TooManyResponses', 'BodyStructureTooLarge',
 ])
@@ -702,7 +702,7 @@ export interface BodySearchResult {
   /** Matching UIDs per folder, only for folders that answered. */
   matches: Array<{ path: string, uids: number[] }>
   searched: string[]
-  /** Folders not searched: over the folder cap, out of time, or failed. */
+  /** Folders not searched: over the folder or match cap, out of time, or failed. */
   skipped: string[]
   /** The server's Gmail search syntax was used rather than IMAP `BODY`. */
   gmail: boolean
@@ -731,9 +731,11 @@ export async function searchMessageBodies(
   const gmail = client.capabilities.has('X-GM-EXT-1')
   const deadline = Date.now() + SEARCH_BUDGET_MS
   const result: BodySearchResult = { matches: [], searched: [], skipped: [], gmail }
+  /** UIDs in `matches`. Each folder's answer is capped; this caps their sum. */
+  let held = 0
 
   for (const [index, folder] of folders.entries()) {
-    if (index >= SEARCH_MAX_FOLDERS || Date.now() > deadline) {
+    if (index >= SEARCH_MAX_FOLDERS || held >= SEARCH_MAX_UIDS || Date.now() > deadline) {
       result.skipped.push(folder.path)
       continue
     }
@@ -746,9 +748,12 @@ export async function searchMessageBodies(
         result.skipped.push(folder.path)
         continue
       }
-      const uids = await client.search(gmail ? { gmraw: text } : { body: text }, { uid: true })
+      // Throws where `client.search` answered `false`, so a folder whose
+      // search failed is named in `skipped` rather than read as "no match".
+      const uids = await boundedUidSearch(client, gmail ? { gmraw: text } : { body: text })
+      held += uids.length
       result.searched.push(folder.path)
-      if (uids && uids.length) result.matches.push({ path: folder.path, uids })
+      if (uids.length) result.matches.push({ path: folder.path, uids })
     }
     catch (cause) {
       console.error(`[imap] body search in a folder failed for connection ${instance.id} (${describeImapError(cause).code})`)
