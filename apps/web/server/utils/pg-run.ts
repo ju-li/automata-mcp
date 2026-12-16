@@ -277,7 +277,9 @@ async function withGuardedStatement<T>(
     options.assertKind(facts)
     // Again from the plan, which catches what the text cannot — a function
     // reached through a view.
-    await assertFunctionsSafe(tx, facts.refs, textRefs)
+    // A write's plan also shows its values converted to the target columns' types,
+    // which is the table's own rule and not the statement's doing (`pg-guard.ts`).
+    await assertFunctionsSafe(tx, facts.rootIsModify ? { ...facts.refs, types: [] } : facts.refs, textRefs)
     assertNoSessionText(facts.refs, scope)
     await assertRelationsInScope(tx, facts, scope)
 

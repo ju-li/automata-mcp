@@ -306,3 +306,38 @@ test("other sessions' query text is refused from the statement alone", () => {
     assert.doesNotThrow(() => assertNoSessionText(sqlRefs(sql), { ...scoped, allTables: true }))
   }
 })
+
+// ---- Large objects (GHSA-cv5g-66f8-v5qf) and domain checks (GHSA-9wcj-r4mv-v8h3).
+
+test('every large-object builtin is refused, and its lookalikes are not', () => {
+  // Read from pg_proc on PostgreSQL 16 and 17.
+  for (const name of [
+    'lo_close', 'lo_creat', 'lo_create', 'lo_export', 'lo_from_bytea', 'lo_get',
+    'lo_import', 'lo_lseek', 'lo_lseek64', 'lo_open', 'lo_put', 'lo_tell',
+    'lo_tell64', 'lo_truncate', 'lo_truncate64', 'lo_unlink', 'loread', 'lowrite',
+  ]) assert.equal(reachesOutside(name), true, name)
+  for (const name of ['log', 'log10', 'lower', 'lower_inc', 'lower_inf']) assert.equal(reachesOutside(name), false, name)
+})
+
+const types = sql => sqlRefs(sql).types
+
+test('a type is collected wherever a value is converted to it', () => {
+  for (const sql of [
+    "SELECT 'x'::email", `SELECT 'x'::public."email"`, "SELECT '{x}'::email[]",
+    "SELECT CAST('x' AS email)", "SELECT CAST((SELECT 'x' AS y) AS public.email)",
+    "SELECT email 'x'", "SELECT public.email E'x'", 'SELECT email $$x$$', "SELECT email /* c */ U&'x'",
+    "SELECT json_value('{}', '$.a' RETURNING email)",
+  ]) assert.ok(types(sql).includes('email'), sql)
+  // These two are calls and fields, which the gate also reads as conversions.
+  assert.ok(calls("SELECT email('x')").includes('email'))
+  assert.ok(fields("SELECT ('x').email").ofValue.includes('email'))
+})
+
+test('a column named like a domain is not a conversion to it', () => {
+  for (const sql of [
+    "SELECT email, u.email AS email FROM users u WHERE email = 'x' AND u.email IN ('a') ORDER BY email",
+    "UPDATE users SET email = 'x' WHERE id = 1 RETURNING email",
+    "SELECT email::text, CAST(email AS text) AS email FROM users",
+    "SELECT json_build_object('email', email) FROM users",
+  ]) assert.ok(!types(sql).includes('email'), sql)
+})

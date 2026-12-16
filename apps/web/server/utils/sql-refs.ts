@@ -55,6 +55,8 @@ export interface SqlRefs {
   operators: string[]
   /** Every identifier, for matching type names a cast may name. */
   identifiers: string[]
+  /** Names written where a value is converted to a type: see `typeRefs`. */
+  types: string[]
   /** Set when the text holds a construct this reader will not interpret: what it is and what to write instead. Refuse the statement. */
   opaque?: string
 }
@@ -63,6 +65,8 @@ type Token =
   | { kind: 'ident', value: string, quoted: boolean }
   | { kind: 'op', value: string }
   | { kind: 'punct', value: string }
+  /** A string literal of any form. Its content is never looked at. */
+  | { kind: 'string' }
 
 const OP_CHARS = '+-*/<>=~!@#%^&|`?'
 /** Characters that let a multi-character operator end in `+` or `-` (PostgreSQL's lexer rule). */
@@ -105,6 +109,9 @@ const BEFORE_SUBQUERY = new Set(['from', 'join', 'lateral', 'using', 'as', 'in']
 
 /** `WITH c (a) AS [NOT] MATERIALIZED (`. */
 const AFTER_CTE_AS = new Set(['not', 'materialized'])
+
+/** `CAST(x AS t)` and its relatives. Anywhere else `AS` gives an alias. */
+const CONVERTS_WITH_AS = new Set(['cast', 'treat', 'xmlserialize'])
 
 /** Functions called without parentheses, so `FROM current_date d` makes `d` a plain value. */
 const BARE_FUNCTIONS = new Set([
@@ -289,11 +296,13 @@ function tokenize(sql: string): { tokens: Token[], opaque?: string } {
     const next = sql[i + 1]
 
     if (ch === '\'') {
+      tokens.push({ kind: 'string' })
       i = skipString(i, false)
       continue
     }
     // E'…', B'…', X'…', N'…' and U&'…' are all string literals.
     if (/[EeBbXxNn]/.test(ch) && next === '\'') {
+      tokens.push({ kind: 'string' })
       const escapes = ch === 'E' || ch === 'e'
       i = skipString(i + 1, escapes)
       // PostgreSQL joins `E'a'` and a `'b'` on the next line into one string and
@@ -302,6 +311,7 @@ function tokenize(sql: string): { tokens: Token[], opaque?: string } {
       continue
     }
     if ((ch === 'U' || ch === 'u') && next === '&' && sql[i + 2] === '\'') {
+      tokens.push({ kind: 'string' })
       i = skipString(i + 2, false)
       continue
     }
@@ -323,6 +333,7 @@ function tokenize(sql: string): { tokens: Token[], opaque?: string } {
       // `$tag$ … $tag$` (tag empty or an identifier); `$1` is a parameter.
       const open = matchEnd(DOLLAR_TAG, sql, i)
       if (open !== undefined) {
+        tokens.push({ kind: 'string' })
         const tag = sql.slice(i, open)
         const close = sql.indexOf(tag, open)
         i = close === -1 ? n : close + tag.length
@@ -486,9 +497,42 @@ function attributeRefs(tokens: Token[]): SqlRefs['attributes'] {
   return found
 }
 
+/**
+ * Type names where the text converts a value: `x::t`, `CAST(x AS t)`, the typed
+ * literal `t 'x'`, and the `RETURNING t` of a JSON function. `t(x)` and `(x).t`
+ * convert too and are already in `calls` and `attributes.ofValue`.
+ *
+ * By position, unlike `identifiers`: a domain is usually named like the columns
+ * it types, so matching every identifier would refuse `SELECT email FROM users`
+ * wherever a domain `email` exists.
+ */
+function typeRefs(tokens: Token[]): string[] {
+  const types: string[] = []
+  const open: number[] = []
+  /** The current dotted name sits right after something a type follows. */
+  let converts = false
+  tokens.forEach((token, i) => {
+    if (isPunct(token, '(')) open.push(i)
+    else if (isPunct(token, ')')) open.pop()
+    if (token.kind !== 'ident') return
+
+    const before = tokens[i - 1]
+    if (!isPunct(before, '.')) {
+      const group = open.at(-1)
+      const opener = group === undefined ? undefined : tokens[group - 1]
+      converts = isPunct(before, '::')
+        || (isWord(before, 'as') && isWord(opener, CONVERTS_WITH_AS))
+        || (isWord(before, 'returning') && opener?.kind === 'ident' && opener.value.startsWith('json'))
+    }
+    if (isPunct(tokens[i + 1], '.')) return
+    if (converts || tokens[i + 1]?.kind === 'string') types.push(...catalogNames(token))
+  })
+  return types
+}
+
 /** An empty `SqlRefs`, for collecting several texts into one. */
 export function emptyRefs(): SqlRefs {
-  return { calls: [], attributes: { ofRow: [], ofValue: [] }, operators: [], identifiers: [] }
+  return { calls: [], attributes: { ofRow: [], ofValue: [] }, operators: [], identifiers: [], types: [] }
 }
 
 /**
@@ -502,6 +546,7 @@ export function sqlRefs(sql: string, into?: SqlRefs): SqlRefs {
   const refs = into ?? { ...emptyRefs(), attributes: attributeRefs(tokens) }
   const { calls, operators, identifiers } = refs
   refs.opaque ??= opaque
+  refs.types.push(...typeRefs(tokens))
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
