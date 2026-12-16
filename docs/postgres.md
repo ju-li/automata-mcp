@@ -45,7 +45,9 @@ What the checks do enforce, on every statement:
 - **No functions that reach outside the query.** Calls are resolved against
   `pg_proc` from both the statement text and the plan, read by a SQL tokenizer
   (quoted, mixed-case and commented spellings included). Operators and casts
-  backed by a user-defined SQL or PL function are refused the same way. Anything outside
+  backed by a user-defined SQL or PL function are refused the same way, and so is
+  `row.name` where Postgres could run it as `name(row)`: if `name` is a column,
+  write it without the table name in front. Anything outside
   `pg_catalog`, anything `SECURITY DEFINER`, and builtins that reach outside the
   query are refused: `pg_read_file`, `lo_import`, `dblink`, `pg_sleep`, the
   whole SQL/XML export family (`table_to_xml`, `schema_to_xml`, `query_to_xml`,

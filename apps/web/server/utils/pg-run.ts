@@ -220,6 +220,10 @@ async function applySessionGuards(tx: TransactionSql, scope: McpScope, timeoutMs
     set_config('statement_timeout',                   ${String(timeoutMs)},    true),
     set_config('lock_timeout',                        ${'3000'},               true),
     set_config('idle_in_transaction_session_timeout', ${'15000'},              true),
+    -- How sql-refs.ts reads a plain string. A role or database that turns this
+    -- off would let a backslash escape the closing quote, and a call after it
+    -- would pass the function gate as string content.
+    set_config('standard_conforming_strings',         ${'on'},                 true),
     -- JIT compilation on a one-shot analytical query costs more than it saves,
     -- and its planning time counts against statement_timeout.
     set_config('jit',                                 ${'off'},                true)`
@@ -266,6 +270,7 @@ async function withGuardedStatement<T>(
     // run it and no longer names it. Operators and casts fold the same way.
     const textRefs = sqlRefs(statement)
     await assertFunctionsSafe(tx, textRefs)
+    assertNoSessionText(textRefs, scope)
 
     const facts = await planFacts(exec, statement)
 
@@ -273,6 +278,7 @@ async function withGuardedStatement<T>(
     // Again from the plan, which catches what the text cannot — a function
     // reached through a view.
     await assertFunctionsSafe(tx, facts.refs, textRefs)
+    assertNoSessionText(facts.refs, scope)
     await assertRelationsInScope(tx, facts, scope)
 
     return await body(exec, startedAt)
