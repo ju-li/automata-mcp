@@ -639,8 +639,24 @@ SELECT pg_size_pretty(pg_total_relation_size('"Message"')) AS message_table;
 
 The first reads every row. Run it at a quiet hour.
 
-Two more changes, both for Evolution's own queries rather than this app's. Make
-them as a superuser too.
+The rest are for Evolution's own queries rather than this app's. Make them as a
+superuser too.
+
+**Index the lookups Evolution makes on every message and receipt.** Evolution
+finds a message by its id, counts a chat's unread messages, and marks them read.
+With only its own indexes, each of those reads more of the account than it
+needs, and they run for nearly every event:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "Message_instanceId_keyId_idx"
+  ON "Message" ("instanceId", (key->>'id'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS message_unread_ts_idx
+  ON "Message" ("instanceId", (key->>'remoteJid'), status, "messageTimestamp")
+  WHERE (key->>'fromMe')::boolean = false;
+```
+
+Worth it on a large server; a small one won't notice.
 
 **Index `"IsOnWhatsapp"."jidOptions"` (stock 2.3.7 only).** With
 `DATABASE_SAVE_IS_ON_WHATSAPP` on, stock 2.3.7 looks numbers up with
@@ -1341,7 +1357,9 @@ empty, each takes a moment; run them as a superuser once Evolution has started:
 
 - every index in [Indexes on Evolution's tables](#indexes-on-evolutions-tables)
   that applies to the fork: `message_instance_ts_idx`,
-  `message_instance_chat_ts_idx`, `message_lid_alt_idx` and `message_body_trgm`.
+  `message_instance_chat_ts_idx`, `message_lid_alt_idx`, `message_body_trgm`,
+  `Message_instanceId_keyId_idx` and `message_unread_ts_idx`. If the first
+  server has others, match it: compare `pg_indexes` on both.
   There's no Telegram schema here, so run
   `CREATE EXTENSION pg_trgm SCHEMA public;` first and use `public.gin_trgm_ops`;
 - the `ALTER TABLE "Message" SET (autovacuum_…)` statement from the same section.
