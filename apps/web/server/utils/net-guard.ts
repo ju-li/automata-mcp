@@ -227,10 +227,16 @@ async function ownTargets(): Promise<OwnTarget[]> {
   if (config.evolutionDatabaseUrl) sources.push({ raw: config.evolutionDatabaseUrl, what: 'Evolution\'s database', defaultPort: 5432 })
   if (config.telegramUrl) sources.push({ raw: config.telegramUrl, what: 'this app\'s Telegram bridge', defaultPort: 80 })
   if (config.telegramDatabaseUrl) sources.push({ raw: config.telegramDatabaseUrl, what: 'the Telegram bridge\'s database', defaultPort: 5432 })
-  // Extra bridges (hosted: NUXT_TELEGRAM_EXTRA_BRIDGES) are ours exactly as the
-  // primary is (added above from its own settings). A malformed list refuses
-  // to start at boot; should it ever throw here instead, the throw fails the
-  // check closed — never skipped.
+  // Extra Evolution servers and Telegram bridges (hosted:
+  // NUXT_EVOLUTION_EXTRA_SERVERS, NUXT_TELEGRAM_EXTRA_BRIDGES) are ours exactly
+  // as the primaries are (added above from their own settings). A malformed list
+  // refuses to start at boot; should it ever throw here instead, the throw fails
+  // the check closed — never skipped.
+  for (const server of deploymentEvolutionServers()) {
+    if (server.name === PRIMARY_EVOLUTION_SERVER) continue
+    sources.push({ raw: server.url, what: `this app's Evolution server "${server.name}"`, defaultPort: 80 })
+    if (server.databaseUrl) sources.push({ raw: server.databaseUrl, what: `the database of Evolution server "${server.name}"`, defaultPort: 5432 })
+  }
   for (const bridge of deploymentTelegramBridges()) {
     if (bridge.name === PRIMARY_TELEGRAM_BRIDGE) continue
     sources.push({ raw: bridge.url, what: `this app's Telegram bridge "${bridge.name}"`, defaultPort: 80 })

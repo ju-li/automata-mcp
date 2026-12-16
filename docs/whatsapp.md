@@ -1311,6 +1311,53 @@ on every response. Self-hosted accounts paired before full-history sync existed
 report it too, accurately. Read through `recentHistoryOnly()` in
 `server/utils/instances.ts`, cached five minutes per connection.
 
+## More than one Evolution server
+
+For a deployment that has outgrown one Evolution process or its database. The
+hosted service does this; a self-hosted install with one server never needs to.
+
+Run a second Evolution exactly like the first, on the same image, with **its own
+Postgres, its own Redis** and its own `AUTHENTICATION_API_KEY`. Two servers on
+one database would both open every account's WhatsApp session and replace each
+other forever. Then list it on the app in `NUXT_EVOLUTION_EXTRA_SERVERS`:
+
+```
+NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","adminKey":"…","databaseUrl":"postgresql://…","newSessions":true}]
+```
+
+- `name`: short id (`a-z`, `0-9`, `-`) for logs and operator mail; `default` is
+  `NUXT_EVOLUTION_URL`.
+- `url`, `adminKey`, `databaseUrl`: as `NUXT_EVOLUTION_URL`,
+  `NUXT_EVOLUTION_ADMIN_KEY` and `NUXT_EVOLUTION_DATABASE_URL` are for the first.
+  `databaseUrl` is required.
+- `newSessions: true` on at most one entry sends **new** connections there;
+  without it they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the
+  server it was created on: its WhatsApp session lives in that server's
+  database, so moving it would cost a new QR scan.
+
+**Prepare the new database before it takes connections.** Evolution's migrations
+create its tables, and nothing creates this app's additions. While the tables are
+empty, each takes a moment; run them as a superuser once Evolution has started:
+
+- every index in [Indexes on Evolution's tables](#indexes-on-evolutions-tables)
+  that applies to the fork: `message_instance_ts_idx`,
+  `message_instance_chat_ts_idx`, `message_lid_alt_idx` and `message_body_trgm`.
+  There's no Telegram schema here, so run
+  `CREATE EXTENSION pg_trgm SCHEMA public;` first and use `public.gin_trgm_ops`;
+- the `ALTER TABLE "Message" SET (autovacuum_…)` statement from the same section.
+  The app's migration only reaches its own database.
+
+The app logs a missing index once per database, naming it
+(`message database evo:server:evo2`).
+
+The app logs `[evolution] deployment servers: …` at boot (hosts only), and the
+operator's mail about a stuck session names the server to restart. A malformed
+value refuses to start rather than dropping an entry: connections on a server
+the app no longer knows would be treated as someone else's and stop working. For
+the same reason, **never remove an entry that connections still point at**, and
+don't change a server's address — each connection stores the URL it was created
+on. To stop using a server for new connections, drop its `newSessions`.
+
 ## Bring your own Evolution server
 
 **Self-hosted only.** The hosted service refuses it (422) and doesn't offer the

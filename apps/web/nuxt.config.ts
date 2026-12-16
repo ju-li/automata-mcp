@@ -118,6 +118,11 @@ export default defineNuxtConfig({
     // role behind it must be SELECT-only — see server/utils/evolution-db.ts and
     // docs/whatsapp.md "Reading and searching messages".
     evolutionDatabaseUrl: '',
+    // More Evolution servers of this deployment, each with its own Redis and
+    // Postgres — hosted only; leave unset for a single server. JSON array of
+    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
+    // start. See server/utils/evolution-servers.ts.
+    evolutionExtraServers: '',
     // What decides whether a WhatsApp connection is looping or stuck when its
     // Evolution server reports its own `health` (the fork from 3.3.0):
     // `compare` (default) keeps the app's own signals and logs every
