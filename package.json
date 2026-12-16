@@ -1,6 +1,6 @@
 {
   "name": "claude-whatsapp-mcp",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "description": "Open-source MCP access control layer for AI agents: scoped, revocable access to WhatsApp, Telegram, PostgreSQL and email for Claude, ChatGPT, Cursor and more. Hosted or self-hosted.",
   "type": "module",
   "private": true,
