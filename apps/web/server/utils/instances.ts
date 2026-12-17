@@ -396,7 +396,7 @@ let webhookUrlWarned = false
  * renamed) under that name, but its `/webhook/set` validator lists only
  * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.6
  * answer 400 to `GROUPS_UPDATE`, so no per-instance webhook can receive renames
- * there. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
+ * there; the fork accepts it from 3.6.7. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
  * keeps its disconnect alerts and group names fall back to the paced
  * refresh. The retry costs one request an hour per such connection.
  *
@@ -2214,9 +2214,10 @@ const PAIRING_CODE_LOGOUT_WAIT_MS = 15_000
  *
  * **Evolution takes the number only when it builds a socket.** `GET
  * /instance/connect?number=` in `close` builds one in pairing-code mode, and
- * from then on Evolution asks WhatsApp for a code at every QR rotation (the
- * code changes with it) and hands it out with the QR object, so the ordinary
- * poll (`getInstanceQr`) carries it from here. In `connecting` the same call
+ * from then on Evolution asks WhatsApp for a code — once per socket on the fork
+ * from 3.6.7, at every QR rotation (the code changes with it) before that and on
+ * stock — and hands it out with the QR object, so the ordinary poll
+ * (`getInstanceQr`) carries it from here. In `connecting` the same call
  * returns the cached QR and ignores the number — so a socket already pairing by
  * QR is logged out first. That logout is safe only on a socket that is not
  * linked: a session that dropped (`sessionLost`) and is retrying sits in
