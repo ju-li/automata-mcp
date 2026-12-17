@@ -30,10 +30,10 @@
     "reka-ui": "^2.10.3",
     "shadcn-nuxt": "2.8.2",
     "tailwind-merge": "^3.6.0",
-    "vue": "^3.5.41",
+    "vue": "^3.5.47",
     "vue-router": "^5.2.0",
     "vue-sonner": "^2.0.9",
-    "zod": "^4.1.13"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@nuxt/kit": "^4.5.2",
