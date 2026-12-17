@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.6**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.7**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -225,6 +225,22 @@ What the fork changes, and why we run it:
   - **A message that is already stored no longer logs an `ERROR` in Postgres**
     (3.6.6). Each one used to log the full insert statement and the message's
     key.
+- **Fixes ported from upstream 2.4.0-rc3** (3.6.7, no database migration,
+  Baileys unchanged). Stored sessions keep working, no QR scan.
+  - **Group renames reach the app** (3.6.7,
+    [#133](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged/issues/133)).
+    A per-instance webhook can subscribe to `GROUPS_UPDATE`. The app
+    re-registers each connection hourly, so this needs no step from you.
+  - **A pairing code stays the same while it is typed.** Evolution asks
+    WhatsApp for one code per connection attempt. Before, it asked again at
+    every QR refresh (45 s), which cancelled the code on screen and could get
+    the number refused with `rate-overlimit`.
+  - **Messages that arrive in a disappearing-message envelope are stored like
+    any other**, so their text can be read and searched, and an edit updates
+    the original message. Messages stored before the update keep their old
+    form: their text stays missing from reads and searches.
+  - **Media can be sent from an instance that uses a proxy.** Every upload
+    used to fail there while text worked.
 
 ### Moving from stock Evolution 2.3.7
 
@@ -772,8 +788,8 @@ Worth knowing before you go looking for a bug:
   only a hint: the name shown is the one WhatsApp gives that lookup. The
   webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a
   per-instance webhook: stock 2.3.7 and `evolution-api-reforged` up to 3.6.6
-  list only `GROUP_UPDATE`, which never fires, and refuse the real name. The
-  app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
+  list only `GROUP_UPDATE`, which never fires, and refuse the real name (3.6.7
+  accepts it). The app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
   servers renames wait for Refresh name or the weekly lookup.
 
   Groups the account has left keep a chat row, so they get looked up too, and
@@ -1167,8 +1183,10 @@ How it works, and what to know about it:
   on screen, the app signs that socket out first, then connects with the number.
   A connection that is linked but dropped is refused (Reconnect it instead), so
   the switch never signs out a working account.
-- **The code changes at every QR rotation** (about once a minute): Evolution asks
-  WhatsApp for a new one each time, and the page shows the current one.
+- **The code can change while the page is open.** The fork asks WhatsApp for one
+  code per pairing socket (3.6.7), so it changes only when that socket times out
+  and Evolution opens another. Older fork versions and stock ask again at every
+  QR rotation, about once a minute. The page shows the current code either way.
 - **Each code prompts the phone that owns the number.** So requests are capped
   per connection (3 per 10 minutes) and per organization (10 per hour), and when
   the page stops waiting (5 minutes) it signs the socket out so Evolution stops
