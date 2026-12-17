@@ -639,8 +639,24 @@ SELECT pg_size_pretty(pg_total_relation_size('"Message"')) AS message_table;
 
 The first reads every row. Run it at a quiet hour.
 
-Two more changes, both for Evolution's own queries rather than this app's. Make
-them as a superuser too.
+The rest are for Evolution's own queries rather than this app's. Make them as a
+superuser too.
+
+**Index the lookups Evolution makes on every message and receipt.** Evolution
+finds a message by its id, counts a chat's unread messages, and marks them read.
+With only its own indexes, each of those reads more of the account than it
+needs, and they run for nearly every event:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "Message_instanceId_keyId_idx"
+  ON "Message" ("instanceId", (key->>'id'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS message_unread_ts_idx
+  ON "Message" ("instanceId", (key->>'remoteJid'), status, "messageTimestamp")
+  WHERE (key->>'fromMe')::boolean = false;
+```
+
+Worth it on a large server; a small one won't notice.
 
 **Index `"IsOnWhatsapp"."jidOptions"` (stock 2.3.7 only).** With
 `DATABASE_SAVE_IS_ON_WHATSAPP` on, stock 2.3.7 looks numbers up with
@@ -1310,6 +1326,55 @@ upgraded but has not re-imported still reads as partial. `read-messages` adds a
 on every response. Self-hosted accounts paired before full-history sync existed
 report it too, accurately. Read through `recentHistoryOnly()` in
 `server/utils/instances.ts`, cached five minutes per connection.
+
+## More than one Evolution server
+
+For a deployment that has outgrown one Evolution process or its database. The
+hosted service does this; a self-hosted install with one server never needs to.
+
+Run a second Evolution exactly like the first, on the same image, with **its own
+Postgres, its own Redis** and its own `AUTHENTICATION_API_KEY`. Two servers on
+one database would both open every account's WhatsApp session and replace each
+other forever. Then list it on the app in `NUXT_EVOLUTION_EXTRA_SERVERS`:
+
+```
+NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","adminKey":"…","databaseUrl":"postgresql://…","newSessions":true}]
+```
+
+- `name`: short id (`a-z`, `0-9`, `-`) for logs and operator mail; `default` is
+  `NUXT_EVOLUTION_URL`.
+- `url`, `adminKey`, `databaseUrl`: as `NUXT_EVOLUTION_URL`,
+  `NUXT_EVOLUTION_ADMIN_KEY` and `NUXT_EVOLUTION_DATABASE_URL` are for the first.
+  `databaseUrl` is required.
+- `newSessions: true` on at most one entry sends **new** connections there;
+  without it they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the
+  server it was created on: its WhatsApp session lives in that server's
+  database, so moving it would cost a new QR scan.
+
+**Prepare the new database before it takes connections.** Evolution's migrations
+create its tables, and nothing creates this app's additions. While the tables are
+empty, each takes a moment; run them as a superuser once Evolution has started:
+
+- every index in [Indexes on Evolution's tables](#indexes-on-evolutions-tables)
+  that applies to the fork: `message_instance_ts_idx`,
+  `message_instance_chat_ts_idx`, `message_lid_alt_idx`, `message_body_trgm`,
+  `Message_instanceId_keyId_idx` and `message_unread_ts_idx`. If the first
+  server has others, match it: compare `pg_indexes` on both.
+  There's no Telegram schema here, so run
+  `CREATE EXTENSION pg_trgm SCHEMA public;` first and use `public.gin_trgm_ops`;
+- the `ALTER TABLE "Message" SET (autovacuum_…)` statement from the same section.
+  The app's migration only reaches its own database.
+
+The app logs a missing index once per database, naming it
+(`message database evo:server:evo2`).
+
+The app logs `[evolution] deployment servers: …` at boot (hosts only), and the
+operator's mail about a stuck session names the server to restart. A malformed
+value refuses to start rather than dropping an entry: connections on a server
+the app no longer knows would be treated as someone else's and stop working. For
+the same reason, **never remove an entry that connections still point at**, and
+don't change a server's address — each connection stores the URL it was created
+on. To stop using a server for new connections, drop its `newSessions`.
 
 ## Bring your own Evolution server
 

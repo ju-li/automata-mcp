@@ -58,6 +58,7 @@ pnpm test:rate-limit  # MCP rate limit: body counting + bucket arithmetic (node 
 pnpm test:analytics   # PostHog privacy options + URL scrubbing (node --test)
 pnpm test:throttle    # sign-in/code throttles can't be flushed (node --test)
 pnpm test:telegram-bridges  # which Telegram bridges are the deployment's (node --test)
+pnpm test:evolution-servers # which Evolution servers are the deployment's (node --test)
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
@@ -110,7 +111,7 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              mentions, redact, net-guard, keyed-resource,
                              db-rows, sql-engine, pg-pool, pg-guard,
                              pg-run, pg-catalog, chats, alerts, mailer,
-                             mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, telegram-bridges, telegram-search, telegram-db,
+                             mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, deployment-backends, evolution-servers, telegram-bridges, telegram-search, telegram-db,
                              telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
                              mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
@@ -331,7 +332,7 @@ Only Postgres **pins** approved address (`postgres({ host: [address], port: [por
 
 **Evolution DB connection read-only, and now only way messages read.** `server/utils/evolution-db.ts` = one file talking to Evolution's Postgres. Began as search escape hatch — 2.3.7's `POST /chat/findMessages` accepts `where.message` and never reads it, so content search returns unfiltered page that reads as result set; that field = trap — and `read-messages` joined for second reason, below. `NUXT_EVOLUTION_DATABASE_URL` therefore **required**; no HTTP fallback; missing value announced once at startup (`server/plugins/evolution-db-check.ts`), answers 500 not 503, since retry won't fix it.
 
-**No longer one pool; URL source = precedence rule.** Connection with own Evolution server carries own read-only URL in hidden `instances.evolution_db_url`, since its messages in *that* server's DB. `messageDbUrlFor()` only place rule lives: connection's own URL wins; else connection on deployment's own server falls back to `NUXT_EVOLUTION_DATABASE_URL`; else no answer, read refused with **501** naming missing setting, never empty page. `onDeploymentServer()` = single test for "is this our server", shared not recomputed — bring-your-own merge already produced one bug from computing it slightly differently in two places.
+**No longer one pool; URL source = precedence rule.** Connection with own Evolution server carries own read-only URL in hidden `instances.evolution_db_url`, since its messages in *that* server's DB. `messageDbUrlFor()` only place rule lives: connection's own URL wins; else connection on one of deployment's own servers falls back to **that server's** DB (`NUXT_EVOLUTION_DATABASE_URL`, or its entry in `NUXT_EVOLUTION_EXTRA_SERVERS`); else no answer, read refused with **501** naming missing setting, never empty page. `onDeploymentServer()` = single test for "is this our server", shared not recomputed — bring-your-own merge already produced one bug from computing it slightly differently in two places.
 
 Pooling delegated to `keyedPool()` in `pg-pool.ts`, shared with Postgres kind, so host guard, approved-address pin, fingerprint invalidation on rotated URL, LRU ceiling exist once. **`guard` flag asymmetric on purpose:** `true` for anything user typed, `false` *only* for `NUXT_EVOLUTION_DATABASE_URL`, which sits on our private network and `net-guard` would correctly refuse as own infra. Backwards either breaks default deployment or opens hole guard exists to close.
 
@@ -362,6 +363,7 @@ Full rules: `docs/internals/postgres-guard.md`. **Read before touching** `sql-en
 Per-version fork notes: `docs/internals/evolution-fork.md`. **Read before** Evolution-dependent changes or an image bump.
 
 - Ours = `evolution-api-reforged` 3.6.6, pinned `tag@sha256` in both compose files, `docker/aio/Dockerfile` `FROM`, `docs/deploy-railway.md` — change all four together.
+- Extra servers (`NUXT_EVOLUTION_EXTRA_SERVERS`, hosted): row → server by stored `base_url`; own key, DB, Redis; malformed = refuse to start; never remove an entry rows point at.
 - BYO servers may be stock `evoapicloud/evolution-api` 2.3.7: new code works on both; every "2.3.7" rule still binds.
 - Image bump = re-verify checklists in `docs/internals/whatsapp-reads.md` ("Bumping pinned Evolution image") and `docs/internals/whatsapp-state.md`.
 

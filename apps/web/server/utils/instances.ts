@@ -352,8 +352,9 @@ export async function provisionWhatsappInstance(
       // Stored only for a server the user supplied. A connection on the
       // deployment default keeps following that default, including if it moves.
       admin_key: server ? server.adminKey : '',
-      // Same: only ever set for a user's own server. A default-server connection
-      // reads through NUXT_EVOLUTION_DATABASE_URL and must not carry an override.
+      // Same: only ever set for a user's own server. A connection on one of our
+      // servers reads that server's configured database and must not carry an
+      // override.
       evolution_db_url: server?.dbUrl ?? '',
       label: label?.trim() || 'WhatsApp account',
     })
@@ -1963,7 +1964,9 @@ function noteHealthCapability(
   if (healthCapabilityLogged.get(key) === outcome) return
   rememberBounded(healthCapabilityLogged, key, outcome, MAX_COUNTS_ENTRIES)
 
-  const server = onDeploymentServer(instance) ? 'the deployment\'s Evolution' : `the Evolution server of connection ${instance.id}`
+  const server = onDeploymentServer(instance)
+    ? evolutionServiceLabel(deploymentEvolutionServers(), deploymentServerOf(instance))
+    : `the Evolution server of connection ${instance.id}`
   if (health) {
     console.info(`[evolution-health] reading ${server}'s health report (version ${health.version}); `
       + `${evolutionHealthMode() === 'use' ? 'it decides' : 'comparing only, the app\'s signals decide'}`)
