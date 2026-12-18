@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.7**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.8**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -13,8 +13,8 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.2.3 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
-  7.2.0 in 3.6.0–3.6.3). On rc.9, one
+- **Baileys 7.2.4 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -241,6 +241,18 @@ What the fork changes, and why we run it:
     form: their text stays missing from reads and searches.
   - **Media can be sent from an instance that uses a proxy.** Every upload
     used to fail there while text worked.
+- **Baileys 7.2.4** (3.6.8, no database migration). Stored sessions keep
+  working, no QR scan.
+  - **Learning a username no longer creates a contact.** Baileys 7.2.4
+    reports a username for every user it sees one for, including every member
+    of every group. Without the fork's filter, each would have become a
+    nameless contact and inflated the Contacts count.
+  - **Lists sent with `POST /message/sendList` show only on WhatsApp Web**
+    again, not on the phone apps, and recipients no longer see a "secure
+    service from Meta" notice. The app never sends lists.
+  - **Scheduled messages someone sends you are revealed when posted**, but
+    only to webhooks and chatbots: the stored message keeps its placeholder,
+    so reads and searches still can't show its text.
 
 ### Moving from stock Evolution 2.3.7
 
