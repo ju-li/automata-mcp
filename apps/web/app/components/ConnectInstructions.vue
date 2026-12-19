@@ -306,25 +306,31 @@ const localOrigin = computed(() => {
     </div>
 
     <div v-else-if="agent === 'claudeCode'" class="min-w-0 space-y-3">
-      <div v-if="oauth" class="min-w-0 space-y-2">
-        <p class="text-sm">
-          Run this in your project, then run <code class="font-mono">/mcp</code> inside
-          Claude Code, pick <strong class="font-semibold">{{ kind }}</strong> and choose
-          <strong class="font-semibold">Authenticate</strong>. Your browser opens a page on
-          this app: click <strong class="font-semibold">Allow access</strong>.
-        </p>
-        <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
-      </div>
+      <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          <p class="mb-2">
+            In your project's folder, run this in a terminal. Add
+            <code class="font-mono">--scope user</code> to make it available in every project instead.
+          </p>
+          <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
+        </li>
+        <li>Start Claude Code there and type <code class="font-mono">/mcp</code>.</li>
+        <li>Pick <strong class="font-semibold">{{ kind }}</strong> and choose <strong class="font-semibold">Authenticate</strong>.</li>
+        <li>Your browser opens a page on this app. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+      </ol>
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
-        <p class="text-sm">
-          Run this in your project. Add <code class="font-mono">--scope user</code> to
-          make it available in every project instead.
-        </p>
-        <TokenSnippet :value="cliCommand" wrap aria-label="Copy token command" />
-        <p class="text-xs text-muted-foreground">
-          Confirm it registered with <code class="font-mono">claude mcp list</code>.
-        </p>
+        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>
+            <p class="mb-2">
+              In your project's folder, run this in a terminal. Add
+              <code class="font-mono">--scope user</code> to make it available in every project instead.
+            </p>
+            <TokenSnippet :value="cliCommand" wrap aria-label="Copy token command" />
+          </li>
+          <li>Check it registered: run <code class="font-mono">claude mcp list</code> and look for <strong class="font-semibold">{{ kind }}</strong>.</li>
+          <li>Start Claude Code there. The tools are ready to use.</li>
+        </ol>
       </TokenFallback>
     </div>
 
