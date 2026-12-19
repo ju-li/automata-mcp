@@ -31,10 +31,11 @@
    disclaimer (when it can send), then a review of all of it.
 5. Add it to your AI assistant. The dialog shown when a token is created, and
    the **How to connect** dialog, have a pill per assistant: **Claude** (Claude.ai
-   and Desktop: Settings → Customize → Connectors → Add → Add custom connector,
-   the connection's `/mcp/<connection id>` URL, No sign-in, and an
-   `Authorization: Bearer <token>` request header, or the token URL where
-   Request headers isn't offered yet), **Grok Bot** and **Meta Muse** (asked in
+   and Desktop: Settings → Plugins → Find and add more plugins → Add → Add
+   custom connector, the token URL as the Server URL, then a name on the next
+   step; where Claude offers Request headers, the connection's
+   `/mcp/<connection id>` URL, No sign-in, and an `Authorization: Bearer
+   <token>` header instead), **Grok Bot** and **Meta Muse** (asked in
    a chat; the token goes into their secure key prompt, sent as
    `Authorization: Bearer`), **OpenAI Dots** (a ChatGPT plugin: Settings →
    Plugins → Browse Directory → Add → Add Custom MCP Server, the token URL, No

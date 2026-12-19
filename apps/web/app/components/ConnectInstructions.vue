@@ -152,16 +152,16 @@ const localOrigin = computed(() => {
     <div v-if="agent === 'claude'" class="min-w-0 space-y-4">
       <div v-if="oauth" class="space-y-2">
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
+          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Plugins → Find and add more plugins</strong>.</li>
           <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
-              Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this URL:
+              Paste this as the <strong class="font-semibold">Server URL</strong>:
             </p>
             <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
           </li>
-          <li>Keep the OAuth sign-in option for authentication (not <strong class="font-semibold">No sign-in</strong>) and click <strong class="font-semibold">Add</strong>, then <strong class="font-semibold">Connect</strong>.</li>
-          <li>A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+          <li>On the next step, name it <strong class="font-semibold">{{ kindCopy.name }}</strong>.</li>
+          <li>When Claude connects, a page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
         </ol>
         <p class="text-xs text-muted-foreground">
           In a Team or Enterprise organization, everyone who adds the connector signs in
@@ -171,25 +171,17 @@ const localOrigin = computed(() => {
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
+          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Plugins → Find and add more plugins</strong>.</li>
           <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
-              Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this URL:
+              Paste this as the <strong class="font-semibold">Server URL</strong>. The token is
+              part of it, so treat the whole URL like a password:
             </p>
-            <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+            <TokenSnippet :value="url" aria-label="Copy connector URL with token" />
           </li>
-          <li>
-            <p class="mb-2">
-              Set authentication to <strong class="font-semibold">No sign-in</strong>. Under
-              <strong class="font-semibold">Request headers</strong>, add one header:
-            </p>
-            <Label>Name</Label>
-            <CopyableSnippet value="Authorization" aria-label="Copy header name" class="mb-2" />
-            <Label>Value</Label>
-            <TokenSnippet :value="headerValue" aria-label="Copy header value" />
-          </li>
-          <li>Click <strong class="font-semibold">Add</strong>, then turn the connector on from the tools menu in a chat.</li>
+          <li>On the next step, name it <strong class="font-semibold">{{ kindCopy.name }}</strong>.</li>
+          <li>Turn the connector on from the tools menu in a chat.</li>
         </ol>
         <p class="text-xs text-muted-foreground">
           In a Team or Enterprise organization, an Owner adds the connector and every member
@@ -197,11 +189,15 @@ const localOrigin = computed(() => {
         </p>
         <div class="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3">
           <p class="text-sm">
-            <strong class="font-semibold">No Request headers section?</strong> Claude is still
-            rolling it out. Paste this URL in step 3 instead and skip step 4 — the token
-            travels in the URL:
+            <strong class="font-semibold">Claude offers Request headers?</strong> Then keep the
+            token out of the URL: paste this plain URL in step 3 instead,
           </p>
-          <TokenSnippet :value="url" aria-label="Copy connector URL with token" />
+          <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+          <p class="text-sm">
+            set authentication to <strong class="font-semibold">No sign-in</strong>, and add one
+            header named <code class="font-mono">Authorization</code> with this value:
+          </p>
+          <TokenSnippet :value="headerValue" aria-label="Copy header value" />
         </div>
       </TokenFallback>
     </div>

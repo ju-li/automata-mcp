@@ -365,14 +365,14 @@ built from it. See [Self-hosting](docs/self-hosting.md).
 1. Create a connection and pair it, link it, or enter its credentials.
 2. On its dashboard, create a **connector token** and choose what it may reach.
 3. Add the connector URL to your AI client:
-   - **Claude:** open **Settings → Customize → Connectors → Add → Add custom
-     connector**, paste the connection's URL (`/mcp/<connection id>`, shown in
-     the token dialog — one URL per connection, since Claude won't add the same
-     URL twice), choose **No sign-in**, and under
-     **Request headers** add `Authorization` with the value `Bearer <token>`.
-     Request headers is still rolling out; without it, paste the connector URL
-     (`/mcp/<token>`) instead. In a Team or Enterprise organization every member
-     uses that one token. For Claude Code:
+   - **Claude:** open **Settings → Plugins → Find and add more plugins → Add →
+     Add custom connector**, paste the connector URL (`/mcp/<token>`) as the
+     **Server URL**, and name it on the next step. Where Claude offers
+     **Request headers**, paste the connection's URL (`/mcp/<connection id>` —
+     one URL per connection, since Claude won't add the same URL twice) instead,
+     choose **No sign-in**, and add `Authorization` with the value
+     `Bearer <token>`. In a Team or Enterprise organization every member uses
+     that one token. For Claude Code:
      `claude mcp add --transport http <name> <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`.
    - **ChatGPT:** open **Settings → Plugins → Browse Directory**, click
      **Add → Add Custom MCP Server**, paste the connector URL
