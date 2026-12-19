@@ -219,10 +219,9 @@ const localOrigin = computed(() => {
             Enterprise organization, everyone who adds the connector signs in themselves.
           </p>
         </div>
-        <Separator v-if="oauth" />
-        <div class="space-y-2">
-          <h3 class="text-sm font-semibold">
-            {{ oauth ? 'Or use this token instead' : 'Claude.ai and Claude Desktop' }}
+        <TokenFallback :collapsed="oauth">
+          <h3 v-if="!oauth" class="text-sm font-semibold">
+            Claude.ai and Claude Desktop
           </h3>
           <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
             <li>Open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
@@ -257,7 +256,7 @@ const localOrigin = computed(() => {
             </p>
             <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL with token" />
           </div>
-        </div>
+        </TokenFallback>
       </TabsContent>
 
       <TabsContent value="grok" class="min-w-0">
@@ -331,32 +330,30 @@ const localOrigin = computed(() => {
             <li>A page on this app opens. Sign in if asked, choose what ChatGPT may reach, and click <strong class="font-semibold">Allow access</strong>.</li>
             <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
           </ol>
-          <Separator />
-          <h3 class="text-sm font-semibold">
-            Or use this token instead
-          </h3>
         </template>
-        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>
-            On chatgpt.com (not the mobile app), open
-            <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
-          </li>
-          <li>
-            Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
-          </li>
-          <li>
-            <p class="mb-2">
-              Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
-            </p>
-            <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL" />
-          </li>
-          <li>
-            Set authentication to <strong class="font-semibold">No authentication</strong> —
-            the token is already in the URL.
-          </li>
-          <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
-          <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
-        </ol>
+        <TokenFallback :collapsed="oauth">
+          <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+            <li>
+              On chatgpt.com (not the mobile app), open
+              <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
+            </li>
+            <li>
+              Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
+            </li>
+            <li>
+              <p class="mb-2">
+                Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
+              </p>
+              <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL" />
+            </li>
+            <li>
+              Set authentication to <strong class="font-semibold">No authentication</strong> —
+              the token is already in the URL.
+            </li>
+            <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
+            <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
+          </ol>
+        </TokenFallback>
         <p class="text-xs text-muted-foreground">
           The plugin works in ordinary ChatGPT chats too. In a Business, Enterprise or Edu
           workspace an admin may have to allow custom MCP servers first.
@@ -376,19 +373,17 @@ const localOrigin = computed(() => {
             <strong class="font-semibold">Allow access</strong>.
           </p>
           <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
-          <Separator class="my-2" />
-          <h3 class="text-sm font-semibold">
-            Or use this token instead
-          </h3>
         </template>
-        <p class="text-sm">
-          Run this in your project. Add <code class="font-mono">--scope user</code> to
-          make it available in every project instead.
-        </p>
-        <CopyableSnippet :value="cliCommand" :copyable="known" wrap aria-label="Copy command" />
-        <p class="text-xs text-muted-foreground">
-          Confirm it registered with <code class="font-mono">claude mcp list</code>.
-        </p>
+        <TokenFallback :collapsed="oauth">
+          <p class="text-sm">
+            Run this in your project. Add <code class="font-mono">--scope user</code> to
+            make it available in every project instead.
+          </p>
+          <CopyableSnippet :value="cliCommand" :copyable="known" wrap aria-label="Copy token command" />
+          <p class="text-xs text-muted-foreground">
+            Confirm it registered with <code class="font-mono">claude mcp list</code>.
+          </p>
+        </TokenFallback>
       </TabsContent>
 
       <TabsContent value="grokBuild" class="min-w-0 space-y-4">
@@ -421,20 +416,18 @@ const localOrigin = computed(() => {
               <strong class="font-semibold">Allow access</strong> on the page that opens.
             </p>
             <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy Cursor sign-in configuration" />
-            <p class="text-sm">
-              <strong class="font-semibold">Or use this token instead</strong> — this entry
-              also serves Grok Build:
-            </p>
           </template>
-          <p v-else class="text-sm">
-            Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
-            <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
-            <code class="font-mono">mcpServers</code> if the file already has servers.
-          </p>
-          <CopyableSnippet :value="cursorJson" :copyable="known" wrap aria-label="Copy Cursor configuration" />
-          <p v-if="!oauth" class="text-xs text-muted-foreground">
-            Grok Build reads this file too, so one entry serves both.
-          </p>
+          <TokenFallback :collapsed="oauth">
+            <p class="text-sm">
+              Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
+              <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
+              <code class="font-mono">mcpServers</code> if the file already has servers.
+            </p>
+            <CopyableSnippet :value="cursorJson" :copyable="known" wrap aria-label="Copy Cursor configuration" />
+            <p class="text-xs text-muted-foreground">
+              Grok Build reads this file too, so one entry serves both.
+            </p>
+          </TokenFallback>
         </div>
       </TabsContent>
 
