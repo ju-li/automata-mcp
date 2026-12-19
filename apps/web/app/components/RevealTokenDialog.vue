@@ -4,6 +4,8 @@ import { TriangleAlertIcon } from '@lucide/vue'
 const props = defineProps<{ token: string | null, kind: InstanceKind, instanceId: string, scope?: TokenScope, tools?: readonly McpToolInfo[] }>()
 const emit = defineEmits<{ close: [] }>()
 
+const oauth = useOAuthSignIn()
+
 const open = computed({
   get: () => Boolean(props.token),
   set: (value: boolean) => {
@@ -45,6 +47,12 @@ const open = computed({
 
       <p v-if="scope" class="text-sm">
         <span class="text-muted-foreground">Scope:</span> {{ describeScope(scope, kind, tools) }}
+      </p>
+
+      <p v-if="oauth" class="rounded-md border bg-muted/40 p-3 text-sm">
+        Claude, ChatGPT, Claude Code and Cursor can sign in with your account instead —
+        no token to copy. Signing in creates its own access, listed beside your tokens;
+        if you only use sign-in, you can revoke this token.
       </p>
 
       <ConnectInstructions :kind="kind" :instance-id="instanceId" :token="token" />

@@ -21,6 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:open': [boolean], 'create': [] }>()
 
 const known = computed(() => Boolean(props.token))
+const oauth = useOAuthSignIn()
 </script>
 
 <template>
@@ -45,7 +46,7 @@ const known = computed(() => Boolean(props.token))
           <p>
             The token is shown once, when it is created — only a hash is stored, so
             it cannot be recovered. It is masked below. If you no longer have it,
-            create a new token and revoke this one.
+            create a new token and revoke this one{{ oauth ? ' — or sign in instead, which needs no token (steps below)' : '' }}.
           </p>
         </div>
         <Button variant="outline" size="sm" @click="emit('create')">
