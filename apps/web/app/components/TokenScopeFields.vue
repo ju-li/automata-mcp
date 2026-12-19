@@ -436,7 +436,7 @@ async function addByNumber() {
                   v-if="tool.allTablesOnly && !scope.all_tables && grantsTool(scope, tool)"
                   class="mt-0.5 text-xs text-amber-700 dark:text-amber-400"
                 >
-                  Needs “All tables”: unavailable while this connection is limited to selected tables.
+                  Needs “All tables”: unavailable while it is limited to selected tables.
                 </p>
               </div>
             </div>

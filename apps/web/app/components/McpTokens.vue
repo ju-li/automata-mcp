@@ -109,7 +109,7 @@ const EXPIRY_AFTER_APPROVAL_WORDS: Record<ExpiryChoice, string> = {
 const isPending = (token: TokenRow) => token.request?.status === 'pending' && !token.revoked
 /**
  * No AI has connected with it yet: no secret was ever generated and no app
- * signed in. What "Create new connection" makes while OAuth is on, and an
+ * signed in. What "Connect an AI" makes while OAuth is on, and an
  * approved request. Signing in collects it; Generate token gives it a secret.
  */
 const notConnected = (token: TokenRow) => !token.secretIssued && !isPending(token) && !token.revoked && !token.expired
@@ -219,14 +219,14 @@ const generateBlock = computed<string | undefined>(() => {
   const token = howTo.value
   if (!token) return undefined
   if (token.oauthClient) {
-    return `This connection is signed in from ${signedInFrom(token.oauthClient)}, so it has no token. `
+    return `This AI signed in from ${signedInFrom(token.oauthClient)}, so it has no token. `
       + (props.canManage
-        ? 'To use a token instead, create a new connection.'
-        : 'To use a token instead, request a new connection.')
+        ? 'To use a token instead, connect an AI again.'
+        : 'To use a token instead, ask to connect an AI again.')
   }
-  if (token.expired) return 'This connection has expired. Create a new one instead.'
+  if (token.expired) return 'This has expired. Connect the AI again instead.'
   if (token.assignedTo.id !== user.value?.id) {
-    return `Only ${token.assignedTo.email || 'the person it is for'} can generate a token for this connection.`
+    return `Only ${token.assignedTo.email || 'the person it is for'} can generate a token for this AI.`
   }
   return undefined
 })
@@ -358,7 +358,7 @@ async function create() {
         send_disclaimer: disclaimerToSubmit(scope, props.kind, newDisclaimer.value, catalogueTools.value),
       },
     }),
-    { failure: 'Could not create the connection' },
+    { failure: 'Could not connect the AI' },
   )
   if (!result) return
   track('token_created', {
@@ -400,10 +400,10 @@ async function revoke(id: string) {
       await refresh()
     },
     {
-      success: 'Connection revoked',
+      success: 'Disconnected',
       // A generic: this answers 404 for a token that is already gone, and
       // "Not found" is not a useful thing to show someone.
-      failure: 'Could not revoke the connection',
+      failure: 'Could not disconnect it',
       preferServerMessage: false,
     },
   )
@@ -413,7 +413,7 @@ async function revoke(id: string) {
 function statusOf(token: TokenRow) {
   if (token.request?.status === 'declined') return { label: 'Declined', variant: 'outline' as const }
   if (isPending(token)) return { label: 'Awaiting approval', variant: 'secondary' as const }
-  if (token.revoked) return { label: 'Revoked', variant: 'outline' as const }
+  if (token.revoked) return { label: 'Disconnected', variant: 'outline' as const }
   if (notConnected(token)) return { label: 'Not connected yet', variant: 'secondary' as const }
   if (token.expired) return { label: 'Expired', variant: 'outline' as const }
   return { label: 'Active', variant: 'default' as const }
@@ -434,20 +434,20 @@ function statusOf(token: TokenRow) {
         <p v-if="connected === false" class="mt-1 text-sm text-muted-foreground">
           <template v-if="kind === 'postgres'">
             This database is not reachable, so connected AIs cannot read or write
-            anything until it is. You can still revoke their access.
+            anything until it is. You can still disconnect them.
           </template>
           <template v-else-if="kind === 'whatsapp'">
             This account is not connected, so connected AIs cannot send or read
-            anything until you pair it again. You can still revoke their access.
+            anything until you pair it again. You can still disconnect them.
           </template>
           <template v-else-if="kind === 'telegram'">
             This account is not connected, so connected AIs cannot send or read
-            anything until it is linked again. You can still revoke their access.
+            anything until it is linked again. You can still disconnect them.
           </template>
           <template v-else-if="kind === 'imap'">
             This mailbox is not syncing, so connected AIs see only what was synced
             before and cannot open emails or attachments until it works again.
-            You can still revoke their access.
+            You can still disconnect them.
           </template>
         </p>
       </div>
@@ -457,13 +457,13 @@ function statusOf(token: TokenRow) {
            grant themselves any scope the connection has. -->
       <Button v-if="canManage" size="sm" @click="openCreate()">
         <PlusIcon class="size-4" />
-        Create new connection
+        Connect an AI
       </Button>
       <!-- Anyone else asks: the request is reviewed, and its scope may be
            changed, by whoever manages the connection. -->
       <Button v-else size="sm" variant="outline" @click="openCreate()">
         <PlusIcon class="size-4" />
-        Request a connection
+        Ask to connect an AI
       </Button>
     </div>
 
@@ -476,11 +476,11 @@ function statusOf(token: TokenRow) {
 
         <p v-else-if="!data?.tokens?.length" class="p-6 text-sm text-muted-foreground">
           <template v-if="canManage">
-            No AI connected yet. Create a connection, then pick your AI assistant to see how to add it.
+            No AI connected yet.
           </template>
           <template v-else>
-            You have not connected an AI here yet. Request a connection, and whoever
-            manages this {{ describeKind(kind) }} can approve it.
+            No AI connected yet. Ask to connect one, and whoever manages this
+            {{ describeKind(kind) }} can approve it.
           </template>
         </p>
 
@@ -639,21 +639,21 @@ function statusOf(token: TokenRow) {
                   <AlertDialog>
                     <AlertDialogTrigger as-child>
                       <Button variant="ghost" size="sm" :disabled="revoking === token.id">
-                        Revoke connection
+                        Disconnect
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader>
-                        <AlertDialogTitle>Revoke “{{ token.label }}”?</AlertDialogTitle>
+                        <AlertDialogTitle>Disconnect “{{ token.label }}”?</AlertDialogTitle>
                         <AlertDialogDescription>
-                          The AI using this connection loses access immediately.
-                          This cannot be undone — you would need to create a new connection.
+                          It loses access right away. To use it again, you would
+                          connect it again from the start.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <AlertDialogAction @click="revoke(token.id)">
-                          Revoke
+                          Disconnect
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>
@@ -670,7 +670,7 @@ function statusOf(token: TokenRow) {
     <Dialog v-model:open="createOpen">
       <DialogContent class="flex h-[min(90vh,46rem)] flex-col overflow-hidden sm:max-w-2xl">
         <DialogHeader class="shrink-0">
-          <DialogTitle>{{ canManage ? 'Create new connection' : 'Request a connection' }}</DialogTitle>
+          <DialogTitle>{{ canManage ? 'Connect an AI' : 'Ask to connect an AI' }}</DialogTitle>
           <DialogDescription v-if="canManage">
             A few questions about what your AI may do. Then pick your AI assistant
             to see how to connect it.
@@ -687,9 +687,9 @@ function statusOf(token: TokenRow) {
           :instance-id="instanceId"
           :kind="kind"
           :basics="createBasics"
-          :basics-check="newLabel.trim() ? true : 'Give the connection a name.'"
-          :submit-label="canManage ? 'Create connection' : 'Send request'"
-          :busy-label="canManage ? 'Creating…' : 'Sending…'"
+          :basics-check="newLabel.trim() ? true : 'Give it a name.'"
+          :submit-label="canManage ? 'Continue' : 'Send request'"
+          :busy-label="canManage ? 'Saving…' : 'Sending…'"
           :busy="creating"
           @cancel="createOpen = false"
           @submit="canManage ? create() : request()"
@@ -699,7 +699,7 @@ function statusOf(token: TokenRow) {
               <Label for="token-label">Name</Label>
               <Input id="token-label" v-model="newLabel" placeholder="Claude at work" />
               <p class="text-xs text-muted-foreground">
-                Name it after the AI and where you use it, so you know which to revoke later.
+                Name it after the AI and where you use it, so you know which is which later.
               </p>
             </div>
 
@@ -727,8 +727,8 @@ function statusOf(token: TokenRow) {
                 </SelectContent>
               </Select>
               <p class="text-xs text-muted-foreground">
-                They connect their own AI with it and can revoke it, but not change
-                what it may do.
+                They connect their own AI with it and can disconnect it, but not
+                change what it may do.
               </p>
             </div>
 
@@ -774,7 +774,7 @@ function statusOf(token: TokenRow) {
           :kind="kind"
           start-at="review"
           :basics="editBasics"
-          :basics-check="editLabel.trim() ? true : 'Give the connection a name.'"
+          :basics-check="editLabel.trim() ? true : 'Give it a name.'"
           :submit-label="approving ? 'Approve' : 'Save'"
           busy-label="Saving…"
           :busy="saving"
@@ -827,9 +827,9 @@ function statusOf(token: TokenRow) {
         <AlertDialogHeader>
           <AlertDialogTitle>Replace the token for “{{ howTo?.label }}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            A token was generated for this connection before. A new one replaces it:
+            A token was generated for this AI before. A new one replaces it:
             anything still using the old one stops working immediately. What the
-            connection may do does not change.
+            AI may do does not change.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -184,8 +184,8 @@ async function switchAccount() {
 }
 
 function tokenNote(t: ConsentToken): string {
-  if (t.sameClient) return `${appName.value} already uses this connection. Approving signs it in again.`
-  if (t.otherClient) return 'Another app is signed in with this connection; it will be signed out.'
+  if (t.sameClient) return `${appName.value} is already connected this way. Approving signs it in again.`
+  if (t.otherClient) return 'Another app is signed in this way; it will be signed out.'
   if (t.pasted) return 'Its token stops working: anything using it would have to sign in instead.'
   return 'Waiting for your AI to connect.'
 }

@@ -60,7 +60,7 @@ watch(() => props.open, (open) => {
         </DialogTitle>
         <DialogDescription>
           <template v-if="agent">
-            Do this once. Your AI then reaches this {{ describeKind(kind) }}, with this connection's permissions.
+            Do this once. Your AI then reaches this {{ describeKind(kind) }}, with the permissions you chose.
           </template>
           <template v-else>
             Pick yours to see how to connect it. The steps differ for each.
@@ -69,7 +69,7 @@ watch(() => props.open, (open) => {
       </DialogHeader>
 
       <p v-if="heldBy" class="rounded-md border bg-muted/40 p-3 text-sm">
-        This connection is for {{ heldBy }}. They follow these steps themselves, signed in
+        This is for {{ heldBy }}. They follow these steps themselves, signed in
         to their own account.
       </p>
 

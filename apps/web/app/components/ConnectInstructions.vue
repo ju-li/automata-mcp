@@ -35,7 +35,7 @@ const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
  * someone has seen them sign in.
  *
  * Signing in ends on our consent page, which collects this connection's row
- * when it has no secret yet (what "Create new connection" makes while OAuth is
+ * when it has no secret yet (what "Connect an AI" makes while OAuth is
  * on), or makes new access.
  */
 const oauth = useOAuthSignIn()
