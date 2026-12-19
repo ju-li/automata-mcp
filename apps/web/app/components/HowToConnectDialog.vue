@@ -8,7 +8,7 @@ import { ArrowLeftIcon, PlugIcon } from '@lucide/vue'
  *
  * No token wording outside the token steps: while OAuth is on, signing in is
  * the path and needs none. Token steps sit under "Not working? …" and get
- * their token from Generate token (GenerateTokenPrompt → `generate`); the
+ * their token from the Generate token button in each token field (TokenSnippet → `generate`); the
  * parent rotates and passes the plaintext back in as `token`.
  */
 const props = defineProps<{
