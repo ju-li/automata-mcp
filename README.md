@@ -19,6 +19,8 @@
 </p>
 
 # Automata — Open-Source MCP Access Control for WhatsApp, Telegram, PostgreSQL & Email
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ju-li-automata-mcp-5b821535/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ju-li-automata-mcp-5b821535)
+
 
 Automata is a free, open-source MCP access control layer for AI agents. It gives
 Claude, ChatGPT, Cursor, Grok, Meta Muse and other MCP clients scoped, revocable
