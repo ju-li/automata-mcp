@@ -58,6 +58,7 @@ pnpm test:rate-limit  # MCP rate limit: body counting + bucket arithmetic (node 
 pnpm test:analytics   # PostHog privacy options + URL scrubbing (node --test)
 pnpm test:throttle    # sign-in/code throttles can't be flushed (node --test)
 pnpm test:telegram-bridges  # which Telegram bridges are the deployment's (node --test)
+pnpm test:evolution-servers # which Evolution servers are the deployment's (node --test)
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
@@ -68,7 +69,8 @@ pnpm test:group-lookup    # what a failed WhatsApp group lookup says, both Evolu
 pnpm test:mentions        # WhatsApp @mention checks: jid shape, text carries each tag (node --test)
 pnpm test:send-file       # file sniffing by magic bytes, send file names, photo cap (node --test)
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
-pnpm test:oauth            # OAuth resource/redirect/PKCE rules (node --test)
+pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
+pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm build            # production build -> apps/web/.output/
 pnpm listings:check   # directory listings agree with package.json version + tool names
 pnpm release:version X.Y.Z   # write version into package.json + every listing
@@ -77,7 +79,7 @@ pnpm cloud:crm-backfill      # one-off Brevo upsert of every user (hosted)
 pnpm services:down / :logs / :ps
 ```
 
-Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small import-free modules, nothing else).
+Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small modules without app imports, nothing else).
 
 ## Environment
 
@@ -110,8 +112,8 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              mentions, redact, net-guard, keyed-resource,
                              db-rows, sql-engine, pg-pool, pg-guard,
                              pg-run, pg-catalog, chats, alerts, mailer,
-                             mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, telegram-bridges, telegram-search, telegram-db,
-                             telegram-instances, imap-client, imap-sync, imap-db, unpaired-reaper, lid-guard,
+                             mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, deployment-backends, evolution-servers, telegram-bridges, telegram-search, telegram-db,
+                             telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
                              mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
                              webauthn, entitlements, hosted-events, cloud, mcp-scope, send-ack,
@@ -341,7 +343,7 @@ Only Postgres **pins** approved address (`postgres({ host: [address], port: [por
 
 **Evolution DB connection read-only, and now only way messages read.** `server/utils/evolution-db.ts` = one file talking to Evolution's Postgres. Began as search escape hatch — 2.3.7's `POST /chat/findMessages` accepts `where.message` and never reads it, so content search returns unfiltered page that reads as result set; that field = trap — and `read-messages` joined for second reason, below. `NUXT_EVOLUTION_DATABASE_URL` therefore **required**; no HTTP fallback; missing value announced once at startup (`server/plugins/evolution-db-check.ts`), answers 500 not 503, since retry won't fix it.
 
-**No longer one pool; URL source = precedence rule.** Connection with own Evolution server carries own read-only URL in hidden `instances.evolution_db_url`, since its messages in *that* server's DB. `messageDbUrlFor()` only place rule lives: connection's own URL wins; else connection on deployment's own server falls back to `NUXT_EVOLUTION_DATABASE_URL`; else no answer, read refused with **501** naming missing setting, never empty page. `onDeploymentServer()` = single test for "is this our server", shared not recomputed — bring-your-own merge already produced one bug from computing it slightly differently in two places.
+**No longer one pool; URL source = precedence rule.** Connection with own Evolution server carries own read-only URL in hidden `instances.evolution_db_url`, since its messages in *that* server's DB. `messageDbUrlFor()` only place rule lives: connection's own URL wins; else connection on one of deployment's own servers falls back to **that server's** DB (`NUXT_EVOLUTION_DATABASE_URL`, or its entry in `NUXT_EVOLUTION_EXTRA_SERVERS`); else no answer, read refused with **501** naming missing setting, never empty page. `onDeploymentServer()` = single test for "is this our server", shared not recomputed — bring-your-own merge already produced one bug from computing it slightly differently in two places.
 
 Pooling delegated to `keyedPool()` in `pg-pool.ts`, shared with Postgres kind, so host guard, approved-address pin, fingerprint invalidation on rotated URL, LRU ceiling exist once. **`guard` flag asymmetric on purpose:** `true` for anything user typed, `false` *only* for `NUXT_EVOLUTION_DATABASE_URL`, which sits on our private network and `net-guard` would correctly refuse as own infra. Backwards either breaks default deployment or opens hole guard exists to close.
 
@@ -371,7 +373,8 @@ Full rules: `docs/internals/postgres-guard.md`. **Read before touching** `sql-en
 
 Per-version fork notes: `docs/internals/evolution-fork.md`. **Read before** Evolution-dependent changes or an image bump.
 
-- Ours = `evolution-api-reforged` 3.6.3, pinned `tag@sha256` in both compose files, `docker/aio/Dockerfile` `FROM`, `docs/deploy-railway.md` — change all four together.
+- Ours = `evolution-api-reforged` 3.6.8, pinned `tag@sha256` in both compose files, `docker/aio/Dockerfile` `FROM`, `docs/deploy-railway.md` — change all four together.
+- Extra servers (`NUXT_EVOLUTION_EXTRA_SERVERS`, hosted): row → server by stored `base_url`; own key, DB, Redis; malformed = refuse to start; never remove an entry rows point at.
 - BYO servers may be stock `evoapicloud/evolution-api` 2.3.7: new code works on both; every "2.3.7" rule still binds.
 - Image bump = re-verify checklists in `docs/internals/whatsapp-reads.md` ("Bumping pinned Evolution image") and `docs/internals/whatsapp-state.md`.
 
@@ -407,7 +410,7 @@ Full rules: `docs/internals/whatsapp-identity.md`. **Read before touching** `men
 
 ## Webhooks are registered per instance, and the global one is off
 
-`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); **`/webhook/set` 400 → retried with `CONNECTION_UPDATE` alone** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and reforged ≤ 3.6.5, so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
+`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); **`/webhook/set` 400 → retried with `CONNECTION_UPDATE` alone** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and reforged ≤ 3.6.6 (3.6.7 accepts it), so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
 
 Two independent reasons per-instance route works:
 
@@ -529,11 +532,11 @@ Full rules: `docs/internals/telegram-app.md` (incl. Telegram search). **Read bef
 
 ## IMAP connections
 
-Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read before touching** `imap-client.ts`, `imap-sync.ts`, `imap-db.ts`, `mail-format.ts`, `html-text.ts`, or `server/mcp/tools/imap/`.
+Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read before touching** `imap-client.ts`, `imap-uid-search.ts`, `imap-sync.ts`, `imap-db.ts`, `mail-format.ts`, `html-text.ts`, or `server/mcp/tools/imap/`.
 
 - Headers synced into `app.mail_*`; bodies and attachments fetched live, **never stored**.
 - Read-only everywhere (EXAMINE, BODY.PEEK) except one APPEND in `create-email-draft`, never retried; no SMTP, no send path.
-- Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`.
+- Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`; searches only via `boundedUidSearch`, never `client.search()`.
 - Completeness decided by date, never UID position; UIDVALIDITY checked before every folder and fetch.
 - `auth_failed` stops scheduled sync (backoff for credentials that worked before) — retrying refused passwords locks accounts.
 - HTML → text only via `htmlToText()` (linear depth check), never html-to-text directly.
@@ -630,7 +633,7 @@ Binds `::` not `0.0.0.0`, accepting IPv4 and IPv6. Legacy Railway environments r
 
 `docker/aio/Dockerfile` = Postgres + Redis + Evolution + web + bridge in one container, for `docker run`. `docs/self-hosting.md` "Single container" = operator's side. Build context repo root; root `.dockerignore` keeps local `node_modules`/`.nuxt`/`.output`/`.env` out (cline worktree symlinks break `COPY apps/web` otherwise).
 
-- **Base = `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:…`** (same reference as compose), so Evolution runs as shipped (Node 24, Prisma engines, boot script). Web + bridge run on **Node 22.23.2 copied to `/opt/node22`**, same as published images. Redis binaries copied from `redis:8.2.9-alpine`; Postgres = Alpine `postgresql16` + `-contrib` (bridge needs `pg_trgm`), from **Alpine 3.24 under repo tag `@pg16`** — base is Alpine 3.25 since fork 3.5.0, which ships only 17+; stays 16 because every existing `/data/postgres` is 16 cluster (new major = `pg_upgrade`). Base bump = check tag still resolves. Build ends with version asserts so binary that can't run here fails build, not first boot.
+- **Base = `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.8@sha256:…`** (same reference as compose), so Evolution runs as shipped (Node 24, Prisma engines, boot script). Web + bridge run on **Node 22.23.2 copied to `/opt/node22`**, same as published images. Redis binaries copied from `redis:8.2.9-alpine`; Postgres = Alpine `postgresql16` + `-contrib` (bridge needs `pg_trgm`), from **Alpine 3.24 under repo tag `@pg16`** — base is Alpine 3.25 since fork 3.5.0, which ships only 17+; stays 16 because every existing `/data/postgres` is 16 cluster (new major = `pg_upgrade`). Base bump = check tag still resolves. Build ends with version asserts so binary that can't run here fails build, not first boot.
 - **Web and bridge stages duplicate `apps/web/Dockerfile` / `apps/telegram-bridge/Dockerfile`** — change one, change both.
 - **s6-overlay v3 supervises** (`rootfs/etc/s6-overlay/s6-rc.d/`): `init-data` → `postgres` → `postgres-ready` → {`evolution-migrate` → `evolution`, `telegram-bridge`, `web`}; `init-data` → `redis` → `evolution`. Dependencies = start order and reverse shutdown order, so Postgres stops last. `postgres-ready` exists because longrun "up" means started, not accepting connections. `S6_BEHAVIOUR_IF_STAGE2_FAILS=2`: failed oneshot stops container (failed longrun would restart forever — why PORT check lives in `init-data`). `S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0`: Evolution migrations outlast 5 s default.
 - **`rootfs/usr/local/bin/automata-env` = only place derived vars written**, sourced by every script — container's `environment:` block. Empty var = unset, so `--env-file` with blank `.env.selfhost.example` lines works.

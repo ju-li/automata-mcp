@@ -20,7 +20,7 @@ export default defineKindTool({
   summary: 'Finds messages by what they say.',
   // A scan over the account's messages: the per-connection budget in mcp-rate-limit.ts.
   expensive: true,
-  // No `messageDatabaseConfigured()` half any more. Both read paths need the
+  // Not gated on the message database being configured. Both read paths need the
   // database now, so hiding only this one would leave `read-messages` visible
   // and failing — the boot warning in plugins/evolution-db-check.ts is where an
   // unconfigured deployment is reported instead.

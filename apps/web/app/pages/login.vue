@@ -22,7 +22,7 @@ const error = ref('')
 const busy = ref(false)
 
 // Hide "Create one" where it would lead to a page saying sign-up is closed.
-const { data: signupPolicy } = await useFetch<{ selfSignup: 'open' | 'code' | 'closed' }>('/api/auth/signup-policy')
+const { data: signupPolicy } = await useSignupPolicy()
 
 const step = ref<'password' | 'factor'>('password')
 const methods = ref<Method[]>([])

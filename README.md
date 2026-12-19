@@ -15,23 +15,23 @@
 </p>
 
 <p align="center">
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
 </p>
 
-# Automata — PostgreSQL, WhatsApp, Telegram & Email MCP Server
+# Automata — Open-Source MCP Access Control for WhatsApp, Telegram, PostgreSQL & Email
 
-Automata is a free, open-source PostgreSQL, WhatsApp, Telegram and email (IMAP)
-MCP server that connects Claude, ChatGPT, Cursor and other AI agents to your
-database, chats and mailbox. Every connector token is scoped table by table,
-chat by chat and folder by folder, so the AI sees only what you shared,
-whether you use the hosted version or self-host it.
+Automata is a free, open-source MCP access control layer for AI agents. It gives
+Claude, ChatGPT, Cursor, Grok, Meta Muse and other MCP clients scoped, revocable
+access to your WhatsApp, Telegram, PostgreSQL and email (IMAP). Every connector token
+is limited chat by chat, table by table and folder by folder, and to the tools you
+grant, so the AI sees and does only what you allow. Use the hosted version or
+self-host it.
 
 Many MCP servers give the AI everything the account can reach. Automata issues a
-connector token for one connection at a time and limits it to the actions,
-chats, email folders or tables you choose, so the AI sees only what you shared.
-It is for individuals and teams who want an AI assistant to read, search and
-(only if allowed) reply in their messages, mail or database. It is MIT-licensed:
-use the hosted version or run it yourself.
+separate connector token for each connection, which you can let expire, rotate or
+revoke. It is for individuals and teams who want an AI assistant to read and
+search their messages, database and mail, and to send messages or write to the
+database only if allowed. It is MIT-licensed.
 
 ### Why Automata: read-only and scoped by default
 
@@ -92,7 +92,7 @@ Use the hosted version, or self-host with Railway or Docker.
 
 - **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). The MCP endpoint is `https://mcp.getautomata.app/mcp`.
 - **Railway (one click):**
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
 - **Docker (single container):**
 
   ```bash
@@ -324,7 +324,7 @@ Telegram bridge only for Telegram.
 
 ### Railway
 
-1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic).
+1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp).
 2. Open the web service's domain and sign up. The first account is the admin.
 3. Optional: set `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` on the bridge for
    Telegram, and the `NUXT_SMTP_*` variables on the web service for email.

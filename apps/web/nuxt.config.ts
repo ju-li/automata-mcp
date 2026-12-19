@@ -135,6 +135,11 @@ export default defineNuxtConfig({
     // role behind it must be SELECT-only — see server/utils/evolution-db.ts and
     // docs/whatsapp.md "Reading and searching messages".
     evolutionDatabaseUrl: '',
+    // More Evolution servers of this deployment, each with its own Redis and
+    // Postgres — hosted only; leave unset for a single server. JSON array of
+    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
+    // start. See server/utils/evolution-servers.ts.
+    evolutionExtraServers: '',
     // What decides whether a WhatsApp connection is looping or stuck when its
     // Evolution server reports its own `health` (the fork from 3.3.0):
     // `compare` (default) keeps the app's own signals and logs every
@@ -243,6 +248,11 @@ export default defineNuxtConfig({
 
     public: {
       appUrl: '',
+      // Operator's status note (NUXT_PUBLIC_STATUS_NOTE), a banner at the top
+      // of every page while non-empty — outages, maintenance. Plain text; read
+      // at startup, so changing it takes a restart, not a rebuild. See
+      // app/components/StatusNote.vue.
+      statusNote: '',
       // Product analytics in the browser, hosted offering only: the plugin
       // also asks /api/hosted, so a self-hosted deployment never loads it even
       // with a key set. Cookieless, follows each organization's telemetry

@@ -4,14 +4,13 @@ import { TOOL_CATEGORIES, TOOL_CATEGORY_COPY, type ToolCategory } from '#shared/
 export interface McpToolInfo {
   name: string
   title: string
-  description: string
   readOnly: boolean
   /** Not covered by "All actions": granted only when ticked by name (`optIn` on the server's `defineKindTool`). */
   optIn?: boolean
   /** Which group the setup screens list it in (`category` on `defineKindTool`). */
-  category?: ToolCategory
-  /** One plain sentence for people (`summary` on `defineKindTool`); `description` is the model's. */
-  summary?: string
+  category: ToolCategory
+  /** One plain sentence for people (`summary` on `defineKindTool`). */
+  summary: string
   /** Delivers a message and applies the send disclaimer (`sends` on `defineKindTool`). */
   sends?: boolean
   /** Still callable, offered only to a token that already names it. */
@@ -79,6 +78,21 @@ export interface TokenScope {
   chat_jids: string[]
   all_tables: boolean
   table_names: string[]
+}
+
+/** What a token on this kind of connection is scoped by, as the setup screens word it. */
+export function reachNounOf(kind: InstanceKind): 'Chats' | 'Folders' | 'Tables' {
+  switch (kind) {
+    case 'whatsapp':
+    case 'telegram':
+      return 'Chats'
+    case 'imap':
+      return 'Folders'
+    case 'postgres':
+      return 'Tables'
+    default:
+      return assertNever(kind, 'connection kind')
+  }
 }
 
 export function openScope(): TokenScope {
@@ -338,7 +352,7 @@ export function toolsByCategory(tools: readonly McpToolInfo[], scope: TokenScope
     .map((category: ToolCategory) => ({
       category,
       ...TOOL_CATEGORY_COPY[category],
-      tools: tools.filter(tool => (tool.category ?? 'read') === category
+      tools: tools.filter(tool => tool.category === category
         && (!tool.deprecated || scope.tool_names.includes(tool.name))),
     }))
     .filter(group => group.tools.length > 0)
