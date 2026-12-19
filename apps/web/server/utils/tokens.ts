@@ -48,8 +48,9 @@ export interface PublicToken {
    */
   request?: { requestedAt?: string, status: 'pending' | 'approved' | 'declined', requestedExpiry?: ExpiryPreset }
   /**
-   * False for an approved request whose holder has not yet taken a secret
-   * ("Get token" = rotate). Nothing the holder was shown works before that.
+   * False while no secret was ever issued: an approved request, or a row
+   * created while OAuth is on. Its AI signing in collects it (and sets this);
+   * "Generate token" (rotate) issues one. Nothing anyone was shown works before.
    */
   secretIssued: boolean
   /**
@@ -195,27 +196,37 @@ export interface CreateTokenInput {
   scope: McpScope
   /** Appended to every message the token sends. Null or absent = off. */
   sendDisclaimer?: string | null
+  /**
+   * False: the row is created with no secret anyone sees (`secret_issued`
+   * false, `token_hash` = `unseenTokenHash()`), like an approved request
+   * nobody has collected. Used while OAuth is on: the holder's AI signs in and
+   * the consent page collects this row, or the holder generates a token for
+   * it later (rotate). Default true: mint and return the plaintext.
+   */
+  issueSecret?: boolean
 }
 
-export async function createToken(input: CreateTokenInput, db?: Db): Promise<{ token: string, record: PublicToken }> {
-  const { token, hash } = mintMcpToken()
+export async function createToken(input: CreateTokenInput, db?: Db): Promise<{ token: string | null, record: PublicToken }> {
+  const issueSecret = input.issueSecret !== false
+  const minted = issueSecret ? mintMcpToken() : null
   const sql = db ?? await appDb()
   const [record] = await sql<AppMcpToken[]>`
     INSERT INTO app.mcp_tokens ${sql({
       assigned_to: input.assignedTo,
       created_by: input.createdBy,
       instance: input.instanceId,
-      token_hash: hash,
+      token_hash: minted?.hash ?? unseenTokenHash(),
       label: input.label.trim() || 'Untitled token',
       expires_at: expiryFromPreset(input.preset),
       revoked: false,
       send_disclaimer: input.sendDisclaimer ?? null,
+      secret_issued: issueSecret,
       ...scopeFields(input.scope),
     })}
     RETURNING *
   `
 
-  return { token, record: toPublicToken(record!) }
+  return { token: minted?.token ?? null, record: toPublicToken(record!) }
 }
 
 /** A new OAuth grant: an approval on the consent screen, exchanged for its first tokens. */

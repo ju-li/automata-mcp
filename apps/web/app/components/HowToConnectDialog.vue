@@ -1,60 +1,121 @@
 <script setup lang="ts">
-import { KeyRoundIcon } from '@lucide/vue'
+import { ArrowLeftIcon, PlugIcon } from '@lucide/vue'
 
+/**
+ * "Which AI do you use?", then that assistant's steps alone, with a way back
+ * to the list. Opened right after a connection is created and from its row's
+ * How to.
+ *
+ * No token wording outside the token steps: while OAuth is on, signing in is
+ * the path and needs none. Token steps sit under "Not working? …" and get
+ * their token from Generate token (GenerateTokenPrompt → `generate`); the
+ * parent rotates and passes the plaintext back in as `token`.
+ */
 const props = defineProps<{
   open: boolean
   kind: InstanceKind
   /** The connection the token is bound to; part of the connector URL. */
   instanceId: string
-  /** The token's name, so the dialog says which one it is describing. */
+  /** The connection's name, so the dialog says which one it is describing. */
   label?: string
   scope?: TokenScope
-  /** The connection's tool catalogue, so the scope line accounts for opt-in actions. */
+  /** The connection's tool catalogue, so the permissions line accounts for opt-in actions. */
   tools?: readonly McpToolInfo[]
-  /**
-   * The plaintext token, known only in the moment it is minted. Everywhere else
-   * the list endpoint has no token material to give, so the URL is masked.
-   */
+  /** The plaintext token while one is on screen (just created or generated); null otherwise. */
   token?: string | null
+  /** Opened straight after creating it: the title says it is ready. */
+  justCreated?: boolean
+  /** Set when the connection is issued to someone else: who, to say they connect it themselves. */
+  heldBy?: string
+  canGenerate?: boolean
+  cannotGenerateReason?: string
+  generating?: boolean
 }>()
 
-const emit = defineEmits<{ 'update:open': [boolean], 'create': [] }>()
+const emit = defineEmits<{ 'update:open': [boolean], 'generate': [] }>()
 
-const known = computed(() => Boolean(props.token))
-const oauth = useOAuthSignIn()
+const agent = ref<ConnectAgent | null>(null)
+
+// Every open starts at the question: the dialog is about one connection, and
+// the AI asked about last time may not be the one this person uses.
+watch(() => props.open, (open) => {
+  if (open) agent.value = null
+}, { immediate: true })
 </script>
 
 <template>
   <Dialog :open="open" @update:open="value => emit('update:open', value)">
-    <DialogContent class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+    <DialogContent class="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>
-          {{ label ? `How to connect “${label}”` : 'How to connect' }}
+          <template v-if="agent">
+            Connect {{ CONNECT_AGENT_LABELS[agent] }}{{ label ? ` to “${label}”` : '' }}
+          </template>
+          <template v-else-if="justCreated">
+            {{ label ? `“${label}” is ready.` : 'Ready.' }} Which AI do you use?
+          </template>
+          <template v-else>
+            Which AI do you use?
+          </template>
         </DialogTitle>
         <DialogDescription>
-          This token adds one {{ describeKind(kind) }} to your AI assistant. Pick yours — the steps differ.
+          <template v-if="agent">
+            Do this once. Your AI then reaches this {{ describeKind(kind) }}, with this connection's permissions.
+          </template>
+          <template v-else>
+            Pick yours to see how to connect it. The steps differ for each.
+          </template>
         </DialogDescription>
       </DialogHeader>
 
-      <p v-if="scope" class="text-sm">
-        <span class="text-muted-foreground">Scope:</span> {{ describeScope(scope, kind, tools) }}
+      <p v-if="heldBy" class="rounded-md border bg-muted/40 p-3 text-sm">
+        This connection is for {{ heldBy }}. They follow these steps themselves, signed in
+        to their own account.
       </p>
 
-      <div v-if="!known" class="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
-        <div class="flex items-start gap-2">
-          <KeyRoundIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          <p>
-            The token is shown once, when it is created — only a hash is stored, so
-            it cannot be recovered. It is masked below. If you no longer have it,
-            create a new token and revoke this one{{ oauth ? ' — or sign in instead, which needs no token (steps below)' : '' }}.
-          </p>
+      <template v-if="!agent">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Button
+            v-for="key in CONNECT_AGENTS"
+            :key="key"
+            variant="outline"
+            class="h-auto flex-col gap-2 py-4 font-normal"
+            @click="agent = key"
+          >
+            <span class="inline-flex gap-1.5" aria-hidden="true">
+              <span v-for="(icon, i) in CONNECT_AGENT_ICONS[key]" :key="i" class="inline-flex [&_svg]:size-6" v-html="icon" />
+              <PlugIcon v-if="!CONNECT_AGENT_ICONS[key].length" class="size-6" />
+            </span>
+            {{ CONNECT_AGENT_LABELS[key] }}
+          </Button>
         </div>
-        <Button variant="outline" size="sm" @click="emit('create')">
-          Create new token
-        </Button>
-      </div>
+        <p v-if="scope" class="text-sm">
+          <span class="text-muted-foreground">Permissions:</span> {{ describeScope(scope, kind, tools) }}
+        </p>
+      </template>
 
-      <ConnectInstructions :kind="kind" :instance-id="instanceId" :token="token" />
+      <template v-else>
+        <!-- Styled like the page's "All connections" back link: the link
+             button variant is the brand lime, unreadable on the dialog. -->
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
+          @click="agent = null"
+        >
+          <ArrowLeftIcon class="size-4" />
+          Choose a different AI
+        </button>
+        <ConnectInstructions
+          :kind="kind"
+          :instance-id="instanceId"
+          :agent="agent"
+          :token="token"
+          :can-generate="canGenerate"
+          :cannot-generate-reason="cannotGenerateReason"
+          :generating="generating"
+          @generate="emit('generate')"
+        />
+      </template>
 
       <DialogFooter>
         <Button @click="emit('update:open', false)">

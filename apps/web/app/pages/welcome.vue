@@ -110,7 +110,7 @@ const steps = computed(() => {
     { id: 'pick' as const, title: 'Pick a connector' },
     { id: 'details' as const, title: 'Name and credentials' },
     ...(!k || pairs(k) ? [{ id: 'pair' as const, title: 'Scan the QR code' }] : []),
-    { id: 'token' as const, title: 'Create a token' },
+    { id: 'token' as const, title: 'Connect your AI' },
     ...(offersUpdates ? [{ id: 'updates' as const, title: 'Stay informed' }] : []),
   ]
 })
@@ -286,11 +286,11 @@ async function finish() {
     <section v-else-if="step === 'token' && connectionId && connectionKind" class="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Create your first connector token</CardTitle>
+          <CardTitle>Connect your AI</CardTitle>
           <CardDescription>
-            A token is what your AI assistant signs in with. It reaches this connection and no
-            other, you choose what it may do, and you can revoke it at any time.
-            Once it is created, the next screen shows how to add it to your AI assistant.
+            Choose what your AI assistant may do here. It reaches this connection and no
+            other, and you can revoke it at any time. Then pick your AI assistant to see
+            how to add it.
           </CardDescription>
         </CardHeader>
         <CardContent class="flex flex-wrap gap-3">
@@ -299,7 +299,7 @@ async function finish() {
             Back
           </Button>
           <Button v-if="!tokenCreated" @click="tokens?.openCreate()">
-            Create token
+            Connect your AI
           </Button>
           <Button v-else :disabled="finishing" @click="afterToken">
             {{ offersUpdates ? 'Continue' : 'Finish setup' }}

@@ -55,9 +55,9 @@ const chatAxis = computed(() => {
     case 'telegram':
     // A database never renders this section (it has the table axis instead).
     case 'postgres':
-      return { blurb: 'Which conversations this token can read and reply in.', all: 'All chats', some: 'Only selected chats', search: 'Search conversations', addable: true }
+      return { blurb: 'Which conversations your AI can read and reply in.', all: 'All chats', some: 'Only selected chats', search: 'Search conversations', addable: true }
     case 'imap':
-      return { blurb: 'Which folders this token can list, search and read emails in. Saving drafts also needs the Drafts folder.', all: 'All folders', some: 'Only selected folders', search: 'Search folders', addable: false }
+      return { blurb: 'Which folders your AI can list, search and read emails in. Saving drafts also needs the Drafts folder.', all: 'All folders', some: 'Only selected folders', search: 'Search folders', addable: false }
     default:
       return assertNever(props.kind, 'connection kind')
   }
@@ -436,7 +436,7 @@ async function addByNumber() {
                   v-if="tool.allTablesOnly && !scope.all_tables && grantsTool(scope, tool)"
                   class="mt-0.5 text-xs text-amber-700 dark:text-amber-400"
                 >
-                  Needs “All tables”: unavailable while this token is limited to selected tables.
+                  Needs “All tables”: unavailable while this connection is limited to selected tables.
                 </p>
               </div>
             </div>
@@ -449,7 +449,7 @@ async function addByNumber() {
     <section v-if="section === 'reach' && isDatabase" class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <div class="shrink-0">
         <p class="text-xs text-muted-foreground">
-          Which tables this token can reach. Checked against the query plan before
+          Which tables your AI can reach. Checked against the query plan before
           any row is read, so a query that joins outside this list is refused
           rather than silently returning less.
         </p>
@@ -675,7 +675,7 @@ async function addByNumber() {
             account. Sending many messages, messaging people who have not
             messaged you first, or repeating the same text can get the account
             restricted or permanently banned. Keep volume low, and consider
-            limiting the token to selected chats.
+            limiting it to selected chats.
           </p>
         </template>
       </NoticeCard>
@@ -694,7 +694,7 @@ async function addByNumber() {
             </Label>
             <p class="mt-0.5 text-xs text-muted-foreground">
               Added on its own line at the end of every message, caption and
-              forwarded message this token sends, and to a poll's question, so
+              forwarded message your AI sends, and to a poll's question, so
               recipients know it came through an assistant. Reactions carry none.
             </p>
           </div>

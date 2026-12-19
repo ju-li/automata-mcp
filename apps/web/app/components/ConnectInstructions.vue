@@ -1,79 +1,42 @@
 <script setup lang="ts">
-import { PlugIcon } from '@lucide/vue'
-import { useLocalStorage } from '@vueuse/core'
 import { assertNever } from '#shared/connection'
-import claudeIcon from '~/assets/agent-icons/claude.svg?raw'
-import claudeCodeIcon from '~/assets/agent-icons/claude-code.svg?raw'
-import cursorIcon from '~/assets/agent-icons/cursor.svg?raw'
-import grokIcon from '~/assets/agent-icons/grok.svg?raw'
-import grokBotIcon from '~/assets/agent-icons/grok-bot.svg?raw'
-import museIcon from '~/assets/agent-icons/muse.svg?raw'
-import openaiIcon from '~/assets/agent-icons/openai.svg?raw'
 
 const props = defineProps<{
   kind: InstanceKind
   /** The connection the token is bound to; its id makes this connector's URL unique. */
   instanceId: string
+  /** Which assistant's steps to show (picked in HowToConnectDialog). */
+  agent: ConnectAgent
   /**
-   * The plaintext token, known only in the moment it is minted. Everywhere else
-   * it is null and every value carrying it is masked and not copyable.
+   * The plaintext token, known only in the moment it is minted or generated.
+   * Everywhere else it is null, and token steps show GenerateTokenPrompt in
+   * place of any value carrying it.
    */
   token?: string | null
+  /** Whether this viewer may generate a token here (see GenerateTokenPrompt). */
+  canGenerate?: boolean
+  /** Why not, when `canGenerate` is false. */
+  cannotGenerateReason?: string
+  generating?: boolean
 }>()
 
-/**
- * The assistants we write steps for. Order = pill order (by how often each is
- * used); the first is the default. Steps follow the getautomata.app/blog guides.
- */
-const AGENTS = ['claude', 'grok', 'muse', 'dots', 'claudeCode', 'grokBuild', 'other'] as const
-type Agent = typeof AGENTS[number]
-
-const AGENT_LABELS: Record<Agent, string> = {
-  claude: 'Claude',
-  grok: 'Grok Bot',
-  muse: 'Meta Muse',
-  dots: 'OpenAI Dots',
-  claudeCode: 'Claude Code',
-  grokBuild: 'Grok Build / Cursor',
-  other: 'Other',
-}
-
-/** Each pill's marks (assets/agent-icons); `other` gets a plug from the icon set. */
-const AGENT_ICONS: Record<Agent, readonly string[]> = {
-  claude: [claudeIcon],
-  grok: [grokBotIcon],
-  muse: [museIcon],
-  dots: [openaiIcon],
-  claudeCode: [claudeCodeIcon],
-  grokBuild: [grokIcon, cursorIcon],
-  other: [],
-}
+const emit = defineEmits<{ generate: [] }>()
 
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
-const CONNECTS_REMOTELY: ReadonlySet<Agent> = new Set(['claude', 'grok', 'muse', 'dots'])
-
-/**
- * The last tab picked, so the next token opens on the same assistant. Browser
- * storage only: a convenience, nothing depends on it. useLocalStorage swallows
- * a storage that throws (private window, blocked site data) and keeps the
- * default; an unknown stored value (a renamed or removed pill) also falls back to Claude.
- */
-const stored = useLocalStorage<string>('automata:connect-agent', 'claude')
-const agent = computed<Agent>({
-  get: () => (AGENTS as readonly string[]).includes(stored.value) ? stored.value as Agent : 'claude',
-  set: (value) => { stored.value = value },
-})
+const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'grok', 'muse', 'dots'])
 
 const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 
 /**
- * Whether clients can sign in instead of using the token (#413). When they can,
+ * Whether clients can sign in instead of using a token (#413). When they can,
  * the assistants verified against our OAuth flow — Claude.ai, ChatGPT, Claude
- * Code, Cursor — lead with signing in and keep the token steps below it. Grok
- * Bot and Meta Muse stay token-only until someone has seen them sign in.
+ * Code, Cursor — lead with signing in, and their token steps sit closed under
+ * "Not working? …". Grok Bot, Meta Muse and Grok Build stay token-only until
+ * someone has seen them sign in.
  *
- * Signing in never uses this token: it ends on our consent page, which makes
- * its own access (listed beside the tokens as "Signed in from …").
+ * Signing in ends on our consent page, which collects this connection's row
+ * when it has no secret yet (what "Create new connection" makes while OAuth is
+ * on), or makes new access.
  */
 const oauth = useOAuthSignIn()
 const bearerUrl = computed(() => bearerUrlFor(props.instanceId))
@@ -169,62 +132,39 @@ const localOrigin = computed(() => {
 
 <template>
   <div class="min-w-0 space-y-4">
-    <Tabs v-model="agent" class="min-w-0 gap-4">
-      <TabsList class="h-auto w-full flex-wrap justify-start gap-2 bg-transparent p-0">
-        <TabsTrigger
-          v-for="key in AGENTS"
-          :key="key"
-          :value="key"
-          class="h-8 flex-none rounded-full border-border px-3 font-normal hover:bg-muted dark:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-primary dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
-        >
-          <span
-            v-for="(icon, i) in AGENT_ICONS[key]"
-            :key="i"
-            class="inline-flex"
-            v-html="icon"
-          />
-          <PlugIcon v-if="!AGENT_ICONS[key].length" />
-          {{ AGENT_LABELS[key] }}
-        </TabsTrigger>
-      </TabsList>
+    <p
+      v-if="localOrigin && CONNECTS_REMOTELY.has(agent)"
+      class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground"
+    >
+      {{ agent === 'claude' ? 'Claude.ai' : CONNECT_AGENT_LABELS[agent] }} connects from its own
+      servers, so it cannot reach <code class="font-mono">{{ origin }}</code>. Use a public
+      HTTPS address for this app{{ agent === 'claude' ? ', or Claude Code, which runs on your machine' : '' }}.
+    </p>
 
-      <p
-        v-if="localOrigin && CONNECTS_REMOTELY.has(agent)"
-        class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground"
-      >
-        {{ agent === 'claude' ? 'Claude.ai' : AGENT_LABELS[agent] }} connects from its own
-        servers, so it cannot reach <code class="font-mono">{{ origin }}</code>. Use a public
-        HTTPS address for this app{{ agent === 'claude' ? ', or Claude Code, which runs on your machine' : '' }}.
-      </p>
-
-      <TabsContent value="claude" class="min-w-0 space-y-4">
-        <div v-if="oauth" class="space-y-2">
-          <h3 class="text-sm font-semibold">
-            Claude.ai and Claude Desktop: sign in (recommended)
-          </h3>
+    <div v-if="agent === 'claude'" class="min-w-0 space-y-4">
+      <div v-if="oauth" class="space-y-2">
+        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
+          <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
+          <li>
+            <p class="mb-2">
+              Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this URL:
+            </p>
+            <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+          </li>
+          <li>Keep the OAuth sign-in option for authentication (not <strong class="font-semibold">No sign-in</strong>) and click <strong class="font-semibold">Add</strong>, then <strong class="font-semibold">Connect</strong>.</li>
+          <li>A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+        </ol>
+        <p class="text-xs text-muted-foreground">
+          In a Team or Enterprise organization, everyone who adds the connector signs in
+          with their own account.
+        </p>
+      </div>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+        <template v-if="known">
           <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-            <li>Open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
-            <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
-            <li>
-              <p class="mb-2">
-                Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this URL:
-              </p>
-              <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
-            </li>
-            <li>Keep the OAuth sign-in option for authentication (not <strong class="font-semibold">No sign-in</strong>) and click <strong class="font-semibold">Add</strong>, then <strong class="font-semibold">Connect</strong>.</li>
-            <li>A page on this app opens. Sign in if asked, choose what Claude may reach, and click <strong class="font-semibold">Allow access</strong>.</li>
-          </ol>
-          <p class="text-xs text-muted-foreground">
-            No token is needed: each person signs in with their own account. In a Team or
-            Enterprise organization, everyone who adds the connector signs in themselves.
-          </p>
-        </div>
-        <TokenFallback :collapsed="oauth">
-          <h3 v-if="!oauth" class="text-sm font-semibold">
-            Claude.ai and Claude Desktop
-          </h3>
-          <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-            <li>Open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
+            <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Customize → Connectors</strong>.</li>
             <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
             <li>
               <p class="mb-2">
@@ -240,7 +180,7 @@ const localOrigin = computed(() => {
               <Label>Name</Label>
               <CopyableSnippet value="Authorization" aria-label="Copy header name" class="mb-2" />
               <Label>Value</Label>
-              <CopyableSnippet :value="headerValue" :copyable="known" aria-label="Copy header value" />
+              <CopyableSnippet :value="headerValue" aria-label="Copy header value" />
             </li>
             <li>Click <strong class="font-semibold">Add</strong>, then turn the connector on from the tools menu in a chat.</li>
           </ol>
@@ -254,31 +194,35 @@ const localOrigin = computed(() => {
               rolling it out. Paste this URL in step 3 instead and skip step 4 — the token
               travels in the URL:
             </p>
-            <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL with token" />
+            <CopyableSnippet :value="url" aria-label="Copy connector URL with token" />
           </div>
-        </TokenFallback>
-      </TabsContent>
+        </template>
+      </TokenFallback>
+    </div>
 
-      <TabsContent value="grok" class="min-w-0">
-        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>
-            <p class="mb-2">
-              Grok Bot has no settings page for this — you ask it in a chat. Send this message:
-            </p>
-            <CopyableSnippet :value="grokMessage" wrap aria-label="Copy message for Grok Bot" />
-          </li>
-          <li>
-            <p class="mb-2">
-              When it asks for the key, paste the token into its secure prompt —
-              never into the chat itself:
-            </p>
-            <CopyableSnippet :value="tokenValue" :copyable="known" aria-label="Copy token" />
-          </li>
-          <li>Wait for <strong class="font-semibold">Secrets Saved</strong>. Grok Bot then says it is connected and lists the tools it found.</li>
-        </ol>
-      </TabsContent>
+    <div v-else-if="agent === 'grok'" class="min-w-0 space-y-3">
+      <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+      <ol v-if="known" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          <p class="mb-2">
+            Grok Bot has no settings page for this — you ask it in a chat. Send this message:
+          </p>
+          <CopyableSnippet :value="grokMessage" wrap aria-label="Copy message for Grok Bot" />
+        </li>
+        <li>
+          <p class="mb-2">
+            When it asks for the key, paste the token into its secure prompt —
+            never into the chat itself:
+          </p>
+          <CopyableSnippet :value="tokenValue" aria-label="Copy token" />
+        </li>
+        <li>Wait for <strong class="font-semibold">Secrets Saved</strong>. Grok Bot then says it is connected and lists the tools it found.</li>
+      </ol>
+    </div>
 
-      <TabsContent value="muse" class="min-w-0 space-y-3">
+    <div v-else-if="agent === 'muse'" class="min-w-0 space-y-3">
+      <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+      <template v-if="known">
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
           <li>
             <p class="mb-2">
@@ -291,7 +235,7 @@ const localOrigin = computed(() => {
               When it asks for the key, paste the token into its secure credentials
               prompt — never into the chat itself:
             </p>
-            <CopyableSnippet :value="tokenValue" :copyable="known" aria-label="Copy token" />
+            <CopyableSnippet :value="tokenValue" aria-label="Copy token" />
             <p class="mt-2 text-xs text-muted-foreground">
               If Muse offers only OAuth, ask it to use an API key sent as a bearer token instead.
             </p>
@@ -301,182 +245,187 @@ const localOrigin = computed(() => {
         <p class="text-xs text-muted-foreground">
           Meta is still rolling out custom connectors. If Muse says it cannot create one, try again later.
         </p>
-      </TabsContent>
+      </template>
+    </div>
 
-      <TabsContent value="dots" class="min-w-0 space-y-3">
-        <p class="text-sm">
-          Dots use the plugins you add to ChatGPT, so you add it there once:
-        </p>
-        <template v-if="oauth">
-          <h3 class="text-sm font-semibold">
-            Sign in (recommended)
-          </h3>
-          <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-            <li>
-              On chatgpt.com (not the mobile app), open
-              <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
-            </li>
-            <li>
-              Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
-            </li>
-            <li>
-              <p class="mb-2">
-                Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
-              </p>
-              <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
-            </li>
-            <li>Set authentication to <strong class="font-semibold">OAuth</strong>.</li>
-            <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
-            <li>A page on this app opens. Sign in if asked, choose what ChatGPT may reach, and click <strong class="font-semibold">Allow access</strong>.</li>
-            <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
-          </ol>
-        </template>
-        <TokenFallback :collapsed="oauth">
-          <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-            <li>
-              On chatgpt.com (not the mobile app), open
-              <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
-            </li>
-            <li>
-              Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
-            </li>
-            <li>
-              <p class="mb-2">
-                Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
-              </p>
-              <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL" />
-            </li>
-            <li>
-              Set authentication to <strong class="font-semibold">No authentication</strong> —
-              the token is already in the URL.
-            </li>
-            <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
-            <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
-          </ol>
-        </TokenFallback>
-        <p class="text-xs text-muted-foreground">
-          The plugin works in ordinary ChatGPT chats too. In a Business, Enterprise or Edu
-          workspace an admin may have to allow custom MCP servers first.
-        </p>
-      </TabsContent>
-
-      <TabsContent value="claudeCode" class="min-w-0 space-y-2">
-        <template v-if="oauth">
-          <h3 class="text-sm font-semibold">
-            Sign in (recommended)
-          </h3>
-          <p class="text-sm">
-            Run this in your project, then run <code class="font-mono">/mcp</code> inside
-            Claude Code, pick <strong class="font-semibold">{{ kind }}</strong> and choose
-            <strong class="font-semibold">Authenticate</strong>. Your browser opens a page on
-            this app: choose what Claude Code may reach and click
-            <strong class="font-semibold">Allow access</strong>.
+    <div v-else-if="agent === 'dots'" class="min-w-0 space-y-3">
+      <p class="text-sm">
+        Dots use the plugins you add to ChatGPT, so you add it there once:
+      </p>
+      <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          On chatgpt.com (not the mobile app), open
+          <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
+        </li>
+        <li>
+          Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
+        </li>
+        <li>
+          <p class="mb-2">
+            Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
           </p>
-          <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
-        </template>
-        <TokenFallback :collapsed="oauth">
+          <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+        </li>
+        <li>Set authentication to <strong class="font-semibold">OAuth</strong>.</li>
+        <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
+        <li>A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+        <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
+      </ol>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+        <ol v-if="known" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>
+            On chatgpt.com (not the mobile app), open
+            <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
+          </li>
+          <li>
+            Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
+          </li>
+          <li>
+            <p class="mb-2">
+              Name it <strong class="font-semibold">{{ kindCopy.name }}</strong> and paste this as the server URL:
+            </p>
+            <CopyableSnippet :value="url" aria-label="Copy connector URL" />
+          </li>
+          <li>
+            Set authentication to <strong class="font-semibold">No authentication</strong> —
+            the token is already in the URL.
+          </li>
+          <li>Tick <strong class="font-semibold">I understand and want to continue</strong>, then <strong class="font-semibold">Create as a plugin</strong>.</li>
+          <li>In a new chat, type <code class="font-mono">@</code> and pick the plugin.</li>
+        </ol>
+      </TokenFallback>
+      <p class="text-xs text-muted-foreground">
+        The plugin works in ordinary ChatGPT chats too. In a Business, Enterprise or Edu
+        workspace an admin may have to allow custom MCP servers first.
+      </p>
+    </div>
+
+    <div v-else-if="agent === 'claudeCode'" class="min-w-0 space-y-3">
+      <div v-if="oauth" class="min-w-0 space-y-2">
+        <p class="text-sm">
+          Run this in your project, then run <code class="font-mono">/mcp</code> inside
+          Claude Code, pick <strong class="font-semibold">{{ kind }}</strong> and choose
+          <strong class="font-semibold">Authenticate</strong>. Your browser opens a page on
+          this app: click <strong class="font-semibold">Allow access</strong>.
+        </p>
+        <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
+      </div>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+        <template v-if="known">
           <p class="text-sm">
             Run this in your project. Add <code class="font-mono">--scope user</code> to
             make it available in every project instead.
           </p>
-          <CopyableSnippet :value="cliCommand" :copyable="known" wrap aria-label="Copy token command" />
+          <CopyableSnippet :value="cliCommand" wrap aria-label="Copy token command" />
           <p class="text-xs text-muted-foreground">
             Confirm it registered with <code class="font-mono">claude mcp list</code>.
           </p>
-        </TokenFallback>
-      </TabsContent>
+        </template>
+      </TokenFallback>
+    </div>
 
-      <TabsContent value="grokBuild" class="min-w-0 space-y-4">
-        <div class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Grok Build
-          </h3>
+    <div v-else-if="agent === 'grokBuild'" class="min-w-0 space-y-4">
+      <div class="min-w-0 space-y-2">
+        <h3 class="text-sm font-semibold">
+          Grok Build
+        </h3>
+        <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+        <template v-if="known">
           <p class="text-sm">
             Run this. Add <code class="font-mono">--scope project</code> to save it in this
             project's <code class="font-mono">.grok/config.toml</code> instead.
           </p>
-          <CopyableSnippet :value="grokCommand" :copyable="known" wrap aria-label="Copy Grok Build command" />
+          <CopyableSnippet :value="grokCommand" wrap aria-label="Copy Grok Build command" />
           <p class="text-xs text-muted-foreground">
             Check it with <code class="font-mono">grok mcp doctor {{ kind }}</code>.
           </p>
+        </template>
+      </div>
+      <Separator />
+      <div class="min-w-0 space-y-2">
+        <h3 class="text-sm font-semibold">
+          Cursor
+        </h3>
+        <div v-if="oauth" class="min-w-0 space-y-2">
+          <p class="text-sm">
+            Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
+            <code class="font-mono">.cursor/mcp.json</code> in one project, merging it into
+            <code class="font-mono">mcpServers</code> if the file already has servers. Then
+            open <strong class="font-semibold">Cursor Settings → MCP</strong>, click
+            <strong class="font-semibold">Connect</strong> next to it, and click
+            <strong class="font-semibold">Allow access</strong> on the page that opens.
+          </p>
+          <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy Cursor sign-in configuration" />
         </div>
-        <Separator />
-        <div class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Cursor
-          </h3>
-          <template v-if="oauth">
-            <p class="text-sm">
-              <strong class="font-semibold">Sign in (recommended).</strong> Add this to
-              <code class="font-mono">~/.cursor/mcp.json</code>, or to
-              <code class="font-mono">.cursor/mcp.json</code> in one project, merging it into
-              <code class="font-mono">mcpServers</code> if the file already has servers. Then
-              open <strong class="font-semibold">Cursor Settings → MCP</strong>, click
-              <strong class="font-semibold">Connect</strong> next to it, and click
-              <strong class="font-semibold">Allow access</strong> on the page that opens.
-            </p>
-            <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy Cursor sign-in configuration" />
-          </template>
-          <TokenFallback :collapsed="oauth">
+        <TokenFallback :collapsed="oauth" :open="known">
+          <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+          <template v-if="known">
             <p class="text-sm">
               Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
               <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
               <code class="font-mono">mcpServers</code> if the file already has servers.
             </p>
-            <CopyableSnippet :value="cursorJson" :copyable="known" wrap aria-label="Copy Cursor configuration" />
+            <CopyableSnippet :value="cursorJson" wrap aria-label="Copy Cursor configuration" />
             <p class="text-xs text-muted-foreground">
               Grok Build reads this file too, so one entry serves both.
             </p>
-          </TokenFallback>
-        </div>
-      </TabsContent>
+          </template>
+        </TokenFallback>
+      </div>
+    </div>
 
-      <TabsContent value="other" class="min-w-0 space-y-4">
-        <div v-if="oauth" class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Clients that sign in with OAuth (recommended)
-          </h3>
-          <p class="text-sm">
-            Add this endpoint with OAuth as the authentication. The client discovers the
-            sign-in by itself and opens a page on this app to approve it — no token needed.
-          </p>
-          <CopyableSnippet :value="bearerUrl" aria-label="Copy endpoint URL" />
-        </div>
-        <div class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Clients that can set request headers{{ oauth ? '' : ' (recommended)' }}
-          </h3>
-          <p class="text-sm">
-            The token travels in the header, so it stays out of the URL, the client's settings
-            and its logs. Point the client at this connection's endpoint.
-          </p>
-          <Label>Endpoint</Label>
-          <CopyableSnippet :value="bearerUrl" aria-label="Copy endpoint URL" />
-          <Label>Header</Label>
-          <CopyableSnippet :value="authHeader" :copyable="known" aria-label="Copy authorization header" />
-          <Label>Token on its own</Label>
-          <CopyableSnippet :value="tokenValue" :copyable="known" aria-label="Copy token" />
-        </div>
-        <div class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Clients that take only a URL
-          </h3>
-          <p class="text-sm">
-            The token is part of this URL, so treat the whole URL as a password.
-          </p>
-          <CopyableSnippet :value="url" :copyable="known" aria-label="Copy connector URL" />
-        </div>
-        <div class="min-w-0 space-y-2">
-          <h3 class="text-sm font-semibold">
-            Testing by hand
-          </h3>
-          <p class="text-sm">
-            Run the MCP Inspector and point it at either form above:
-          </p>
-          <CopyableSnippet value="pnpm dlx @modelcontextprotocol/inspector" aria-label="Copy inspector command" />
-        </div>
-      </TabsContent>
-    </Tabs>
+    <div v-else-if="agent === 'other'" class="min-w-0 space-y-4">
+      <div v-if="oauth" class="min-w-0 space-y-2">
+        <h3 class="text-sm font-semibold">
+          Clients that sign in with OAuth (recommended)
+        </h3>
+        <p class="text-sm">
+          Add this endpoint with OAuth as the authentication. The client discovers the
+          sign-in by itself and opens a page on this app to approve it.
+        </p>
+        <CopyableSnippet :value="bearerUrl" aria-label="Copy endpoint URL" />
+      </div>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <GenerateTokenPrompt :known="known" :can-generate="canGenerate" :reason="cannotGenerateReason" :busy="generating" @generate="emit('generate')" />
+        <template v-if="known">
+          <div class="min-w-0 space-y-2">
+            <h3 class="text-sm font-semibold">
+              Clients that can set request headers{{ oauth ? '' : ' (recommended)' }}
+            </h3>
+            <p class="text-sm">
+              The token travels in the header, so it stays out of the URL, the client's settings
+              and its logs. Point the client at this connection's endpoint.
+            </p>
+            <Label>Endpoint</Label>
+            <CopyableSnippet :value="bearerUrl" aria-label="Copy endpoint URL" />
+            <Label>Header</Label>
+            <CopyableSnippet :value="authHeader" aria-label="Copy authorization header" />
+            <Label>Token on its own</Label>
+            <CopyableSnippet :value="tokenValue" aria-label="Copy token" />
+          </div>
+          <div class="min-w-0 space-y-2">
+            <h3 class="text-sm font-semibold">
+              Clients that take only a URL
+            </h3>
+            <p class="text-sm">
+              The token is part of this URL, so treat the whole URL as a password.
+            </p>
+            <CopyableSnippet :value="url" aria-label="Copy connector URL" />
+          </div>
+        </template>
+      </TokenFallback>
+      <div class="min-w-0 space-y-2">
+        <h3 class="text-sm font-semibold">
+          Testing by hand
+        </h3>
+        <p class="text-sm">
+          Run the MCP Inspector and point it at this connection:
+        </p>
+        <CopyableSnippet value="pnpm dlx @modelcontextprotocol/inspector" aria-label="Copy inspector command" />
+      </div>
+    </div>
 
     <div class="min-w-0 space-y-2">
       <p class="text-sm text-muted-foreground">

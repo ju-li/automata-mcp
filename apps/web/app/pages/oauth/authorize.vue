@@ -184,10 +184,10 @@ async function switchAccount() {
 }
 
 function tokenNote(t: ConsentToken): string {
-  if (t.sameClient) return `${appName.value} already uses this token. Approving signs it in again.`
-  if (t.otherClient) return 'Another app is signed in with this token; it will be signed out.'
-  if (t.pasted) return 'Its current secret stops working: anything using it would have to sign in instead.'
-  return 'Approved and waiting to be collected.'
+  if (t.sameClient) return `${appName.value} already uses this connection. Approving signs it in again.`
+  if (t.otherClient) return 'Another app is signed in with this connection; it will be signed out.'
+  if (t.pasted) return 'Its token stops working: anything using it would have to sign in instead.'
+  return 'Waiting for your AI to connect.'
 }
 
 /** The basics step's answers, as the review step lists them. */
@@ -312,7 +312,7 @@ const approveLabel = computed(() => choice.value === 'request' ? 'Send request' 
             >
               <RadioGroupItem :value="`collect:${t.id}`" class="mt-0.5" />
               <span class="space-y-0.5 text-sm">
-                <span class="block font-medium">Use your token “{{ t.label }}”</span>
+                <span class="block font-medium">Use “{{ t.label }}”</span>
                 <span class="block text-muted-foreground">{{ tokenNote(t) }}</span>
               </span>
             </label>
