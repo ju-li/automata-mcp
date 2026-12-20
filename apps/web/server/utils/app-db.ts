@@ -510,6 +510,37 @@ export interface AppMcpToken {
    * approved request until they rotate ("Get token").
    */
   secret_issued: boolean
+  /**
+   * Set on an OAuth grant: the client the holder signed in from. Its access
+   * and refresh tokens live in `app.oauth_tokens`; `token_hash` is then the
+   * hash of a value nobody holds. See oauth.ts.
+   */
+  oauth_client_id?: string
+  /** Who the grant is for across registrations (CIMD URL, or DCR redirect origin). */
+  oauth_client_key?: string
+}
+
+/** A client that has asked to sign users in. See oauth.ts. */
+export interface AppOAuthClient {
+  id: string
+  kind: 'cimd' | 'dcr'
+  client_name?: string
+  redirect_uris: unknown
+  metadata_fetched_at?: string
+  last_used_at?: string
+  created?: string
+}
+
+/** One OAuth access or refresh token, stored hashed. See oauth.ts. */
+export interface AppOAuthToken {
+  hash: string
+  token_id: string
+  kind: 'access' | 'refresh'
+  family: string
+  expires_at: string
+  used_at?: string
+  replaced_by?: string
+  created?: string
 }
 
 /** One recorded MCP tool call. See tool-calls.ts. */

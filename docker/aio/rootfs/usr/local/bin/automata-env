@@ -81,6 +81,7 @@ export NUXT_REDIS_URL=${NUXT_REDIS_URL:-${REDIS_URL:-}}
 export NUXT_SIGNUP=${NUXT_SIGNUP:-${SIGNUP:-invite-only}}
 export NUXT_SIGNUP_CODE=${NUXT_SIGNUP_CODE:-${SIGNUP_CODE:-}}
 export NUXT_EMAIL_VERIFICATION=${NUXT_EMAIL_VERIFICATION:-${EMAIL_VERIFICATION:-auto}}
+export NUXT_OAUTH=${NUXT_OAUTH:-${OAUTH:-}}
 export NUXT_ALLOW_PRIVATE_TARGETS=${NUXT_ALLOW_PRIVATE_TARGETS:-${ALLOW_PRIVATE_TARGETS:-false}}
 
 # ── Evolution (mirrors the evolution service in docker-compose.yml) ──────────

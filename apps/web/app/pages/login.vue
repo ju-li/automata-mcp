@@ -37,7 +37,9 @@ async function finish() {
   leaving.value = true
   try {
     await refresh()
-    await navigateTo('/instances')
+    // Back to an app's sign-in request when that is what sent them here; never
+    // anywhere else a link could name.
+    await navigateTo(oauthReturn(route.query.redirect) ?? '/instances')
   }
   catch (err) {
     leaving.value = false

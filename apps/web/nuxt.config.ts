@@ -33,6 +33,21 @@ export default defineNuxtConfig({
 
   modules: ['shadcn-nuxt', '@nuxtjs/mcp-toolkit'],
 
+  routeRules: {
+    // The OAuth consent screen and endpoints (#413). Never framed (a framed
+    // consent screen is a clickjacking kit for "Allow access"), never cached,
+    // and no Referer: the page URL carries the request's state and PKCE
+    // challenge, and the token endpoint's answers carry tokens.
+    '/oauth/**': {
+      headers: {
+        'x-frame-options': 'DENY',
+        'content-security-policy': "frame-ancestors 'none'",
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    },
+  },
+
   nitro: {
     experimental: {
       // Required. MCP tool handlers are invoked by the MCP SDK and receive its
@@ -60,6 +75,8 @@ export default defineNuxtConfig({
       '*/2 * * * *': ['imap:sync'],
       // Recorded tool calls past their 30 days. Idempotent, so replicas are fine.
       '23 4 * * *': ['mcp:prune-tool-calls'],
+      // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
+      '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour (leased per row), and
       // upload links an hour past expiry (idempotent). Replicas are fine.
       '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune'],
@@ -202,6 +219,10 @@ export default defineNuxtConfig({
     // NUXT_SMTP_HOST is set), `required` or `off`; anything else is read as
     // required. See server/utils/email-verification.ts.
     emailVerification: 'auto',
+    // OAuth sign-in for MCP connectors (#413). On whenever NUXT_PUBLIC_APP_URL
+    // is a usable issuer; `off` (or any value but `on`) turns it off. See
+    // server/utils/oauth.ts.
+    oauth: '',
 
     webhookUrl: '',
     webhookSecret: '',

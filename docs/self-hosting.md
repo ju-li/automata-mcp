@@ -91,6 +91,7 @@ ignored. `PORT` is the one extra; it has no line there.
 | `ALLOW_PRIVATE_TARGETS` | `true` lets connections reach private and loopback addresses — see below |
 | `SIGNUP`, `SIGNUP_CODE` | who can create an account — see [Who can sign up](#who-can-sign-up) |
 | `EMAIL_VERIFICATION` | `auto` / `required` / `off` — see [Email verification](#email-verification) |
+| `OAUTH` | `off` turns off sign-in for AI apps — see [OAuth sign-in](#oauth-sign-in) |
 | `MCP_RATE_TOKEN_PER_MINUTE`, `MCP_RATE_ORG_PER_MINUTE`, `MCP_RATE_EXPENSIVE_PER_MINUTE`, `REDIS_URL` | [MCP rate limits](#mcp-rate-limits) and where their counts live |
 | `PORT` | the web app's port inside the container (default 3000) |
 
@@ -311,6 +312,40 @@ COMMIT;
 
 Check who is asking before you do this, and send the password to them over a
 channel you trust.
+
+## OAuth sign-in
+
+AI apps that support it — Claude, ChatGPT, Grok, Cursor, Claude Code, Codex —
+connect by **signing in** instead of pasting a token: the user adds the
+connection's URL (`https://<app>/mcp/<connection id>`) as a custom connector,
+approves on a consent page in this app, and the client keeps a one-hour access
+token it refreshes itself. Each sign-in is a row in the connection's
+**Connect your AI** list, revoked like a token. Connector tokens keep working
+alongside it.
+
+It is **on whenever `NUXT_PUBLIC_APP_URL` is an `https://` address** (or
+`http://localhost`); that address's origin is the OAuth issuer. Two things
+follow:
+
+- **Clients must use URLs on that exact host.** A client checks that the server
+  it signed in for is the one it called, so a connector added at another
+  address for the same app — a Railway `*.up.railway.app` domain behind your
+  custom domain, say — fails to sign in. Hand out URLs from the app, which
+  builds them from `NUXT_PUBLIC_APP_URL`.
+- **Changing the address means adding the connectors again.** Every app was
+  set up with a URL on the old host and signed in to the old issuer.
+
+`OAUTH=off` (`NUXT_OAUTH=off` on Railway or with your own compose file) turns it
+off: the sign-in routes answer 404, access tokens already issued stop working,
+and the connect steps show token steps only. Any value other than `on` or `off`
+is read as off and logged. A plain `http://` address on a LAN can't be an
+issuer, so sign-in stays off there, with one line in the log.
+
+The consent page fetches the metadata document of the app asking (ChatGPT,
+Claude and Codex publish one at an `https://` URL) from the public internet,
+never from a private address, even with `ALLOW_PRIVATE_TARGETS`. Apps that
+register themselves (Cursor) need no fetch. Nothing here needs SMTP; with it,
+the person an app connects for is emailed each time one does.
 
 ## ⚠️ WhatsApp pairing burns a real phone number
 
