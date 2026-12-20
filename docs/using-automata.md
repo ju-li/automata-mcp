@@ -42,6 +42,9 @@
    authentication), **Claude Code** (`claude mcp add --transport http <name>
    <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`),
    **Cursor / Grok Build** (an `mcpServers` entry in `~/.cursor/mcp.json`),
+   **Codex** (an `[mcp_servers.<name>]` entry in `~/.codex/config.toml` with
+   `url` and `http_headers = { Authorization = "Bearer <token>" }`; the Codex
+   app, CLI and IDE extension share that file),
    **Grok CLI** (`grok mcp add` with the same arguments as Claude Code) and
    **Other** (`Authorization: Bearer` header first, then the token URL, the MCP
    Inspector). The browser remembers the last pill picked, so the next token

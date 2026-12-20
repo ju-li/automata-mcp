@@ -21,7 +21,7 @@
 # Automata — Open-Source MCP Access Control for WhatsApp, Telegram, PostgreSQL & Email
 
 Automata is a free, open-source MCP access control layer for AI agents. It gives
-Claude, ChatGPT, Cursor, Grok, Meta Muse and other MCP clients scoped, revocable
+Claude, ChatGPT, Cursor, Codex, Grok, Meta Muse and other MCP clients scoped, revocable
 access to your WhatsApp, Telegram, PostgreSQL and email (IMAP). Every connector token
 is limited chat by chat, table by table and folder by folder, and to the tools you
 grant, so the AI sees and does only what you allow. Use the hosted version or
@@ -397,6 +397,14 @@ built from it. See [Self-hosting](docs/self-hosting.md).
      ```
 
      Self-hosted: replace the URL with your own `https://<your-domain>/mcp`.
+   - **Codex** (app, CLI and IDE extension share `~/.codex/config.toml`):
+     add the server with a token header:
+
+     ```toml
+     [mcp_servers.automata]
+     url = "https://mcp.getautomata.app/mcp/<connection id>"
+     http_headers = { Authorization = "Bearer <token>" }
+     ```
 
    Other clients: <https://www.getautomata.app/docs/clients>.
 

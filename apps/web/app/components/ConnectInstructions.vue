@@ -38,7 +38,7 @@ const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 /**
  * Whether clients can sign in instead of using a token (#413). When they can,
  * the assistants verified against our OAuth flow — Claude.ai, ChatGPT, Claude
- * Code, Cursor — lead with signing in, and their token steps sit closed under
+ * Code, Cursor, Codex — lead with signing in, and their token steps sit closed under
  * "Not working? …". Grok Bot, Meta Muse and Grok CLI stay token-only until
  * someone has seen them sign in.
  *
@@ -82,6 +82,19 @@ const cursorJson = computed(() => JSON.stringify({
 const cursorOAuthJson = computed(() => JSON.stringify({
   mcpServers: { [props.kind]: { url: bearerUrl.value } },
 }, null, 2))
+
+/**
+ * Codex (`codex mcp add`, codex-cli 0.179). The CLI, the Codex app and the IDE
+ * extension share ~/.codex/config.toml, so one add covers all three. It has
+ * no header flag (only `--bearer-token-env-var`, which needs the variable set
+ * wherever Codex starts), so the token form is the config entry itself.
+ */
+const codexOAuthCommand = computed(() => `codex mcp add ${props.kind} --url ${bearerUrl.value}`)
+const codexToml = computed(() => [
+  `[mcp_servers.${props.kind}]`,
+  `url = "${bearerUrl.value}"`,
+  `http_headers = { Authorization = "Bearer ${tokenValue.value}" }`,
+].join('\n'))
 
 /**
  * What the connector is called in the assistant, and the read-only first prompt
@@ -356,6 +369,40 @@ const localOrigin = computed(() => {
           <li>Open <strong class="font-semibold">Settings → MCP</strong> and check it is listed and turned on.</li>
         </ol>
       </TokenFallback>
+    </div>
+
+    <div v-else-if="agent === 'codex'" class="min-w-0 space-y-3">
+      <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          <p class="mb-2">
+            Run this in a terminal:
+          </p>
+          <CopyableSnippet :value="codexOAuthCommand" wrap aria-label="Copy command" />
+        </li>
+        <li>
+          Your browser opens a page on this app. Sign in if asked and click
+          <strong class="font-semibold">Allow access</strong>. If no page opens, run
+          <code class="font-mono">codex mcp login {{ kind }}</code>.
+        </li>
+        <li>Start Codex and type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ kind }}</strong> is listed.</li>
+      </ol>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <TokenOnceNotice v-if="known" />
+        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>
+            <p class="mb-2">
+              Add this to <code class="font-mono">~/.codex/config.toml</code> (create the file if
+              it doesn't exist):
+            </p>
+            <TokenSnippet :value="codexToml" wrap aria-label="Copy configuration" />
+          </li>
+          <li>Restart Codex, then type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ kind }}</strong> is listed.</li>
+        </ol>
+      </TokenFallback>
+      <p class="text-xs text-muted-foreground">
+        The Codex app, the CLI and the IDE extension share this setting, so adding it once
+        covers all three.
+      </p>
     </div>
 
     <div v-else-if="agent === 'grokCli'" class="min-w-0 space-y-3">
