@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue'
+import { createReusableTemplate } from '@vueuse/core'
 
 /**
  * "Which AI do you use?", then that assistant's steps alone, with a way back
@@ -10,6 +11,10 @@ import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue'
  * the path and needs none. Token steps sit under "Not working? …" and get
  * their token from the Generate token button in each token field (TokenSnippet → `generate`); the
  * parent rotates and passes the plaintext back in as `token`.
+ *
+ * `inline` (first-run setup): the same content in a card on the page, open
+ * while mounted, its footer the `footer` slot (Done by default) — shown only
+ * once an AI is picked, so setup cannot be finished from the picker.
  */
 const props = defineProps<{
   open: boolean
@@ -30,44 +35,42 @@ const props = defineProps<{
   canGenerate?: boolean
   cannotGenerateReason?: string
   generating?: boolean
+  inline?: boolean
 }>()
 
 const emit = defineEmits<{ 'update:open': [boolean], 'generate': [] }>()
 
 const agent = ref<ConnectAgent | null>(null)
 
+// Setup's funnel counts the answer (composables/analytics.ts); the
+// dashboard's dialog is not setup, and is not counted.
+watch(agent, (picked) => {
+  if (picked && props.inline) track('onboarding_ai_picked', { connection_id: props.instanceId, kind: props.kind, agent: picked })
+})
+
 // Every open starts at the question: the dialog is about one connection, and
 // the AI asked about last time may not be the one this person uses.
 watch(() => props.open, (open) => {
   if (open) agent.value = null
 }, { immediate: true })
+
+const title = computed(() => {
+  // Inline (setup) leaves the name out: it is a default nobody chose there.
+  const named = props.label && !props.inline
+  if (agent.value) return `Connect ${CONNECT_AGENT_LABELS[agent.value]}${named ? ` to “${props.label}”` : ''}`
+  if (props.justCreated && !props.inline) return `${props.label ? `“${props.label}” is ready.` : 'Ready.'} Which AI do you use?`
+  return 'Which AI do you use?'
+})
+const description = computed(() => agent.value
+  ? `Do this once. Your AI then reaches this ${describeKind(props.kind)}, with the permissions you chose.`
+  : 'Pick yours to see how to connect it. The steps differ for each.')
+
+/** Everything under the header, written once for the dialog and the inline card. */
+const [DefineBody, ReuseBody] = createReusableTemplate()
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="value => emit('update:open', value)">
-    <DialogContent class="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-2xl">
-      <DialogHeader>
-        <DialogTitle>
-          <template v-if="agent">
-            Connect {{ CONNECT_AGENT_LABELS[agent] }}{{ label ? ` to “${label}”` : '' }}
-          </template>
-          <template v-else-if="justCreated">
-            {{ label ? `“${label}” is ready.` : 'Ready.' }} Which AI do you use?
-          </template>
-          <template v-else>
-            Which AI do you use?
-          </template>
-        </DialogTitle>
-        <DialogDescription>
-          <template v-if="agent">
-            Do this once. Your AI then reaches this {{ describeKind(kind) }}, with the permissions you chose.
-          </template>
-          <template v-else>
-            Pick yours to see how to connect it. The steps differ for each.
-          </template>
-        </DialogDescription>
-      </DialogHeader>
-
+  <DefineBody>
       <p v-if="heldBy" class="rounded-md border bg-muted/40 p-3 text-sm">
         This is for {{ heldBy }}. They follow these steps themselves, signed in
         to their own account.
@@ -128,6 +131,34 @@ watch(() => props.open, (open) => {
           @generate="emit('generate')"
         />
       </template>
+
+  </DefineBody>
+
+  <Card v-if="inline">
+    <CardHeader>
+      <CardTitle>{{ title }}</CardTitle>
+      <CardDescription>{{ description }}</CardDescription>
+    </CardHeader>
+    <CardContent class="flex flex-col gap-4">
+      <ReuseBody />
+      <div v-if="agent" class="flex flex-wrap justify-end gap-3">
+        <slot name="footer">
+          <Button @click="emit('update:open', false)">
+            Done
+          </Button>
+        </slot>
+      </div>
+    </CardContent>
+  </Card>
+
+  <Dialog v-else :open="open" @update:open="value => emit('update:open', value)">
+    <DialogContent class="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>{{ title }}</DialogTitle>
+        <DialogDescription>{{ description }}</DialogDescription>
+      </DialogHeader>
+
+      <ReuseBody />
 
       <DialogFooter>
         <Button @click="emit('update:open', false)">

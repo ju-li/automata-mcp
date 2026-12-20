@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PlusIcon } from '@lucide/vue'
+import { createReusableTemplate } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 
 const props = withDefaults(defineProps<{
@@ -18,17 +19,27 @@ const props = withDefaults(defineProps<{
    * Presentation only: the server refuses each of these independently.
    */
   canManage?: boolean
-}>(), { canManage: false })
+  /**
+   * First-run setup (pages/welcome.vue): the create flow alone, inline and open
+   * from the start, with no token list, heading or dialog around it. Its Cancel
+   * reads "Skip for now" and emits `skip`. Once created, "Which AI do you use?"
+   * takes its place, inline too, its footer the `done` slot.
+   */
+  setup?: boolean
+}>(), { canManage: false, setup: false })
 
 /**
  * `created`: a connection for an AI was created (the "Which AI do you use?"
- * dialog is open now). First-run setup (pages/welcome.vue) moves on from it;
- * it opens the create dialog through `openCreate`.
+ * dialog is open now). `skip`: setup's "Skip for now". First-run setup
+ * (pages/welcome.vue) follows both.
  */
-const emit = defineEmits<{ created: [] }>()
+const emit = defineEmits<{ created: [], skip: [] }>()
 // Before the first `await` below: exposed after it, a parent's template ref
 // has already resolved without it. `openCreate` is a hoisted declaration.
 defineExpose({ openCreate })
+
+/** The create flow, written once: a dialog on the dashboard, inline in setup. */
+const [DefineCreateFlow, ReuseCreateFlow] = createReusableTemplate()
 
 const { user, isAdmin } = useSession()
 
@@ -253,7 +264,8 @@ async function generate() {
   )
   if (!result) return
   howToToken.value = result.token
-  revealed.value = result.token
+  // Setup shows the steps inline, token included: no popup on top of them.
+  if (!props.setup) revealed.value = result.token
   howTo.value = { ...token, secretIssued: true }
   await refresh()
 }
@@ -263,8 +275,10 @@ async function generate() {
  * a previous open is what the next token is minted with.
  */
 function openCreate() {
-  newLabel.value = ''
-  newExpiry.value = '90d'
+  // Setup skips the basics step, so it starts from these. The name can be
+  // changed later under Edit permissions; the expiry only by a new token.
+  newLabel.value = props.setup ? 'First Token' : ''
+  newExpiry.value = props.setup ? 'never' : '90d'
   newScope.value = initialScope()
   // On by default for every new token (owner can turn it off): people receiving
   // an agent's messages should be able to tell. Existing tokens keep theirs.
@@ -383,7 +397,8 @@ async function create() {
     ...result.record,
     assignedTo: { ...holder, email: holder.email ?? assigneeOptions.value.find(m => m.userId === holder.id)?.email },
   }, result.token, true)
-  revealed.value = result.token
+  // Setup shows the steps inline, token included: no popup on top of them.
+  if (!props.setup) revealed.value = result.token
   createOpen.value = false
   newLabel.value = ''
   newScope.value = openScope()
@@ -418,10 +433,16 @@ function statusOf(token: TokenRow) {
   if (token.expired) return { label: 'Expired', variant: 'outline' as const }
   return { label: 'Active', variant: 'default' as const }
 }
+
+// Setup shows the create flow from the start. Last, so everything openCreate
+// reaches (refreshAssignable among it) is declared.
+if (props.setup) openCreate()
 </script>
 
 <template>
   <section class="space-y-4">
+    <!-- Setup has no list yet, and its own heading (pages/welcome.vue). -->
+    <template v-if="!setup">
     <div class="flex items-end justify-between gap-4">
       <div>
         <h2 class="font-heading text-lg font-semibold">
@@ -666,40 +687,31 @@ function statusOf(token: TokenRow) {
         </Table>
       </CardContent>
     </Card>
+    </template>
 
-    <Dialog v-model:open="createOpen">
-      <DialogContent class="flex h-[min(90vh,46rem)] flex-col overflow-hidden sm:max-w-2xl">
-        <DialogHeader class="shrink-0">
-          <DialogTitle>{{ canManage ? 'Connect an AI' : 'Ask to connect an AI' }}</DialogTitle>
-          <DialogDescription v-if="canManage">
-            A few questions about what your AI may do. Then pick your AI assistant
-            to see how to connect it.
-          </DialogDescription>
-          <DialogDescription v-else>
-            Whoever manages this {{ describeKind(kind) }} reviews the request and may
-            change what it can do. Once approved, connect your AI from this page.
-          </DialogDescription>
-        </DialogHeader>
-
+    <DefineCreateFlow>
         <TokenSetupFlow
           v-model="newScope"
           v-model:disclaimer="newDisclaimer"
           :instance-id="instanceId"
           :kind="kind"
-          :basics="createBasics"
-          :basics-check="newLabel.trim() ? true : 'Give it a name.'"
+          :basics="setup ? [] : createBasics"
+          :basics-check="newLabel.trim() ? true : 'Add a name.'"
+          :skip-basics="setup"
           :submit-label="canManage ? 'Continue' : 'Send request'"
           :busy-label="canManage ? 'Saving…' : 'Sending…'"
           :busy="creating"
-          @cancel="createOpen = false"
+          :cancel-label="setup ? 'Skip for now' : 'Cancel'"
+          @cancel="setup ? emit('skip') : (createOpen = false)"
           @submit="canManage ? create() : request()"
         >
           <template #basics>
             <div class="space-y-2">
               <Label for="token-label">Name</Label>
-              <Input id="token-label" v-model="newLabel" placeholder="Claude at work" />
+              <Input id="token-label" v-model="newLabel" placeholder="Support inbox assistant" />
               <p class="text-xs text-muted-foreground">
-                Name it after the AI and where you use it, so you know which is which later.
+                Shown in your list of connected AIs. Name it after who uses it or
+                what it's for.
               </p>
             </div>
 
@@ -747,6 +759,31 @@ function statusOf(token: TokenRow) {
             </div>
           </template>
         </TokenSetupFlow>
+    </DefineCreateFlow>
+
+    <!-- Setup: inline, as tall as the dialog so the table and chat lists scroll
+         inside it rather than stretching the page. Gone once created. -->
+    <Card v-if="setup && createOpen" class="flex h-[min(80vh,42rem)] flex-col overflow-hidden">
+      <CardContent class="flex min-h-0 flex-1 flex-col">
+        <ReuseCreateFlow />
+      </CardContent>
+    </Card>
+
+    <Dialog v-else-if="!setup" v-model:open="createOpen">
+      <DialogContent class="flex h-[min(90vh,46rem)] flex-col overflow-hidden sm:max-w-2xl">
+        <DialogHeader class="shrink-0">
+          <DialogTitle>{{ canManage ? 'Connect an AI' : 'Ask to connect an AI' }}</DialogTitle>
+          <DialogDescription v-if="canManage">
+            A few questions about what your AI may do. Then pick your AI assistant
+            to see how to connect it.
+          </DialogDescription>
+          <DialogDescription v-else>
+            Whoever manages this {{ describeKind(kind) }} reviews the request and may
+            change what it can do. Once approved, connect your AI from this page.
+          </DialogDescription>
+        </DialogHeader>
+
+        <ReuseCreateFlow />
       </DialogContent>
     </Dialog>
 
@@ -774,7 +811,7 @@ function statusOf(token: TokenRow) {
           :kind="kind"
           start-at="review"
           :basics="editBasics"
-          :basics-check="editLabel.trim() ? true : 'Give it a name.'"
+          :basics-check="editLabel.trim() ? true : 'Add a name.'"
           :submit-label="approving ? 'Approve' : 'Save'"
           busy-label="Saving…"
           :busy="saving"
@@ -805,7 +842,11 @@ function statusOf(token: TokenRow) {
       </DialogContent>
     </Dialog>
 
+    <!-- Setup: inline in place of the create flow, and never closed — the
+         page moves on from its footer instead. -->
     <HowToConnectDialog
+      v-if="!setup || howTo"
+      :inline="setup"
       :open="Boolean(howTo)"
       :kind="kind"
       :instance-id="instanceId"
@@ -820,7 +861,11 @@ function statusOf(token: TokenRow) {
       :generating="generating"
       @update:open="value => { if (!value) closeHowTo() }"
       @generate="requestGenerate"
-    />
+    >
+      <template v-if="setup" #footer>
+        <slot name="done" />
+      </template>
+    </HowToConnectDialog>
 
     <AlertDialog v-model:open="confirmReplace">
       <AlertDialogContent>
