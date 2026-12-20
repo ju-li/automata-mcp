@@ -138,9 +138,8 @@ async function created(instance: { id: string, kind: InstanceKind }) {
 const paired = ref(false)
 
 // ── step 4 ────────────────────────────────────────────────────────────────
-const tokens = ref<{ showCreatedSteps: () => void } | null>(null)
-/** The name of the AI set up here, once it is. */
-const tokenCreated = ref<string | null>(null)
+/** Once set, the step shows "Which AI do you use?" in place of the permissions. */
+const tokenCreated = ref(false)
 
 function afterToken() {
   if (offersUpdates) return goTo('updates')
@@ -301,37 +300,23 @@ async function finish() {
         </Button>
       </div>
 
-      <!-- Setup mode: the create flow inline, no token list. Its Skip for now
-           moves on like Finish. -->
+      <!-- Setup mode: the create flow inline, no token list, then "Which AI
+           do you use?" inline in its place. Skip for now moves on like Finish. -->
       <McpTokens
-        ref="tokens"
         :instance-id="connectionId"
         :kind="connectionKind"
         :connected="true"
         can-manage
         setup
-        @created="label => tokenCreated = label"
+        @created="tokenCreated = true"
         @skip="afterToken"
-      />
-
-      <Card v-if="tokenCreated">
-        <CardHeader>
-          <CardTitle>Last step: add Automata to your AI assistant</CardTitle>
-          <CardDescription>
-            Follow the steps for your AI. You can open them again any time from
-            this {{ describeKind(connectionKind) }}'s page, where it is listed as
-            “{{ tokenCreated }}”.
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="flex flex-wrap gap-3">
+      >
+        <template #done>
           <Button :disabled="finishing" @click="afterToken">
             {{ offersUpdates ? 'Continue' : 'Finish setup' }}
           </Button>
-          <Button variant="outline" @click="tokens?.showCreatedSteps()">
-            Show the steps again
-          </Button>
-        </CardContent>
-      </Card>
+        </template>
+      </McpTokens>
     </section>
 
     <!-- ── 5: update mail (self-hosted only) ─────────────────────────────── -->

@@ -22,21 +22,21 @@ const props = withDefaults(defineProps<{
   /**
    * First-run setup (pages/welcome.vue): the create flow alone, inline and open
    * from the start, with no token list, heading or dialog around it. Its Cancel
-   * reads "Skip for now" and emits `skip`.
+   * reads "Skip for now" and emits `skip`. Once created, "Which AI do you use?"
+   * takes its place, inline too, its footer the `done` slot.
    */
   setup?: boolean
 }>(), { canManage: false, setup: false })
 
 /**
  * `created`: a connection for an AI was created (the "Which AI do you use?"
- * dialog is open now), with its name. `skip`: setup's "Skip for now". First-run
- * setup (pages/welcome.vue) moves on from either, and reopens the steps through
- * `showCreatedSteps`.
+ * dialog is open now). `skip`: setup's "Skip for now". First-run setup
+ * (pages/welcome.vue) follows both.
  */
-const emit = defineEmits<{ created: [label: string], skip: [] }>()
+const emit = defineEmits<{ created: [], skip: [] }>()
 // Before the first `await` below: exposed after it, a parent's template ref
-// has already resolved without it. Both are hoisted declarations.
-defineExpose({ openCreate, showCreatedSteps })
+// has already resolved without it. `openCreate` is a hoisted declaration.
+defineExpose({ openCreate })
 
 /** The create flow, written once: a dialog on the dashboard, inline in setup. */
 const [DefineCreateFlow, ReuseCreateFlow] = createReusableTemplate()
@@ -140,8 +140,6 @@ const newExpiry = ref<ExpiryChoice>('90d')
 const newScope = ref<TokenScope>(openScope())
 /** On for every new token (see openCreate); the owner may turn it off. */
 const newDisclaimer = ref<string | null>(DEFAULT_SEND_DISCLAIMER)
-/** The token this component created last, so setup can show its steps again. */
-const lastCreated = ref<TokenRow | null>(null)
 /** The plaintext in the token popup (RevealTokenDialog); null when it is closed. */
 const revealed = ref<string | null>(null)
 /** Which token is mid-revoke, so only that row's button is disabled. */
@@ -289,15 +287,6 @@ function openCreate() {
   if (props.canManage) refreshAssignable()
 }
 
-/**
- * The last created token's "Which AI do you use?" steps, as its row's How to
- * opens them: the plaintext is gone with the dialog that first showed it, so a
- * token is generated from the steps if one is needed.
- */
-function showCreatedSteps() {
-  if (lastCreated.value) openHowTo(lastCreated.value)
-}
-
 function startEdit(token: TokenRow, approve = false) {
   approving.value = approve
   approveExpiry.value = token.request?.requestedExpiry ?? '90d'
@@ -408,11 +397,10 @@ async function create() {
     assignedTo: { ...holder, email: holder.email ?? assigneeOptions.value.find(m => m.userId === holder.id)?.email },
   }, result.token, true)
   revealed.value = result.token
-  lastCreated.value = result.record
   createOpen.value = false
   newLabel.value = ''
   newScope.value = openScope()
-  emit('created', result.record.label)
+  emit('created')
   await refresh()
 }
 
@@ -852,7 +840,11 @@ if (props.setup) openCreate()
       </DialogContent>
     </Dialog>
 
+    <!-- Setup: inline in place of the create flow, and never closed — the
+         page moves on from its footer instead. -->
     <HowToConnectDialog
+      v-if="!setup || howTo"
+      :inline="setup"
       :open="Boolean(howTo)"
       :kind="kind"
       :instance-id="instanceId"
@@ -867,7 +859,11 @@ if (props.setup) openCreate()
       :generating="generating"
       @update:open="value => { if (!value) closeHowTo() }"
       @generate="requestGenerate"
-    />
+    >
+      <template v-if="setup" #footer>
+        <slot name="done" />
+      </template>
+    </HowToConnectDialog>
 
     <AlertDialog v-model:open="confirmReplace">
       <AlertDialogContent>
