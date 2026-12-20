@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeftIcon, PlugIcon } from '@lucide/vue'
+import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue'
 
 /**
  * "Which AI do you use?", then that assistant's steps alone, with a way back
@@ -74,21 +74,33 @@ watch(() => props.open, (open) => {
       </p>
 
       <template v-if="!agent">
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Button
-            v-for="key in CONNECT_AGENTS"
-            :key="key"
-            variant="outline"
-            class="h-auto flex-col gap-2 py-4 font-normal"
-            @click="agent = key"
-          >
-            <span class="inline-flex gap-1.5" aria-hidden="true">
-              <span v-for="(icon, i) in CONNECT_AGENT_ICONS[key]" :key="i" class="inline-flex [&_svg]:size-6" v-html="icon" />
-              <PlugIcon v-if="!CONNECT_AGENT_ICONS[key].length" class="size-6" />
-            </span>
-            {{ CONNECT_AGENT_LABELS[key] }}
-          </Button>
+        <div v-for="group in CONNECT_AGENT_GROUPS" :key="group.title" class="space-y-2">
+          <h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            {{ group.title }}
+          </h3>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="key in group.agents"
+              :key="key"
+              type="button"
+              class="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-sm transition-colors hover:border-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              @click="agent = key"
+            >
+              <span class="inline-flex gap-1" aria-hidden="true">
+                <span v-for="(icon, i) in CONNECT_AGENT_ICONS[key]" :key="i" class="inline-flex [&_svg]:size-4" v-html="icon" />
+              </span>
+              {{ CONNECT_AGENT_LABELS[key] }}
+            </button>
+          </div>
         </div>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 self-start text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          @click="agent = 'other'"
+        >
+          Using something else? See the general steps
+          <ArrowRightIcon class="size-4" aria-hidden="true" />
+        </button>
         <p v-if="scope" class="text-sm">
           <span class="text-muted-foreground">Permissions:</span> {{ describeScope(scope, kind, tools) }}
         </p>

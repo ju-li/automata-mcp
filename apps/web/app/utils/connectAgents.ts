@@ -14,6 +14,15 @@ import openaiIcon from '~/assets/agent-icons/openai.svg?raw'
 export const CONNECT_AGENTS = ['claude', 'chatgpt', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'grokCli', 'other'] as const
 export type ConnectAgent = typeof CONNECT_AGENTS[number]
 
+/**
+ * How the picker groups them. `other` is in no group: the picker offers it as
+ * a link under the groups.
+ */
+export const CONNECT_AGENT_GROUPS: readonly { title: string, agents: readonly ConnectAgent[] }[] = [
+  { title: 'Chat apps', agents: ['claude', 'chatgpt', 'grok', 'muse', 'dots'] },
+  { title: 'Coding tools', agents: ['claudeCode', 'cursor', 'grokCli'] },
+]
+
 export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
   claude: 'Claude',
   chatgpt: 'ChatGPT',
