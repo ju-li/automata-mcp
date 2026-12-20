@@ -19,7 +19,8 @@ export type ConnectAgent = typeof CONNECT_AGENTS[number]
  * a link under the groups.
  */
 export const CONNECT_AGENT_GROUPS: readonly { title: string, agents: readonly ConnectAgent[] }[] = [
-  { title: 'Chat apps', agents: ['claude', 'chatgpt', 'grok', 'muse', 'dots'] },
+  { title: 'Chat apps', agents: ['claude', 'chatgpt'] },
+  { title: 'AI agents', agents: ['grok', 'muse', 'dots'] },
   { title: 'Coding tools', agents: ['claudeCode', 'cursor', 'grokCli'] },
 ]
 
