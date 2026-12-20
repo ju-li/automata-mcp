@@ -264,7 +264,8 @@ async function generate() {
   )
   if (!result) return
   howToToken.value = result.token
-  revealed.value = result.token
+  // Setup shows the steps inline, token included: no popup on top of them.
+  if (!props.setup) revealed.value = result.token
   howTo.value = { ...token, secretIssued: true }
   await refresh()
 }
@@ -396,7 +397,8 @@ async function create() {
     ...result.record,
     assignedTo: { ...holder, email: holder.email ?? assigneeOptions.value.find(m => m.userId === holder.id)?.email },
   }, result.token, true)
-  revealed.value = result.token
+  // Setup shows the steps inline, token included: no popup on top of them.
+  if (!props.setup) revealed.value = result.token
   createOpen.value = false
   newLabel.value = ''
   newScope.value = openScope()

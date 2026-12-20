@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeftIcon, CheckIcon, MailIcon } from '@lucide/vue'
+import { toast } from 'vue-sonner'
 import { assertNever } from '#shared/connection'
 
 /**
@@ -137,6 +138,22 @@ async function created(instance: { id: string, kind: InstanceKind }) {
 // ── step 3 ────────────────────────────────────────────────────────────────
 const paired = ref(false)
 
+/**
+ * The connection went away while its pairing screen was open — the unpaired
+ * cleanup after an hour, or deleted elsewhere. Back to the form for the same
+ * connector, as "Delete and try again" does; the panel would otherwise poll a
+ * connection that is not there, with nothing on screen to get out.
+ */
+let restarting = false
+async function connectionGone() {
+  if (restarting) return
+  restarting = true
+  const k = connectionKind.value
+  toast.info('That connection no longer exists. Set it up again.')
+  await navigateTo({ query: k ? { kind: k } : {} })
+  restarting = false
+}
+
 // ── step 4 ────────────────────────────────────────────────────────────────
 /** Once set, the step shows "Which AI do you use?" in place of the permissions. */
 const tokenCreated = ref(false)
@@ -263,6 +280,7 @@ async function finish() {
         can-manage
         setup
         @paired="paired = true"
+        @gone="connectionGone"
       />
       <InstanceTelegram
         v-else-if="connectionKind === 'telegram'"
@@ -270,9 +288,17 @@ async function finish() {
         can-manage
         setup
         @paired="paired = true"
+        @gone="connectionGone"
       />
 
-      <div class="flex justify-end">
+      <!-- Finish later: the one way off this step that is not success. A
+           Telegram password nobody knows, a bridge that is down, a session that
+           dropped — the connection's own page has delete, reconnect and pairing
+           for all of them. -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <Button variant="ghost" :disabled="finishing" @click="finish">
+          Finish later
+        </Button>
         <Button :disabled="!paired" @click="goTo('token')">
           Continue
         </Button>
@@ -352,11 +378,9 @@ async function finish() {
                 and used for these emails only.
               </p>
             </div>
+            <!-- No Back: the step before made the token, and reopening it
+                 would offer to make another. -->
             <div class="flex flex-wrap gap-3">
-              <Button v-if="previousStep" variant="outline" :disabled="subscribing || finishing" @click="goTo(previousStep)">
-                <ArrowLeftIcon />
-                Back
-              </Button>
               <Button :disabled="subscribing || !email.trim()" @click="subscribe">
                 {{ subscribing ? 'Signing up…' : 'Sign me up' }}
               </Button>

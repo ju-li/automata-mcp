@@ -20,12 +20,14 @@ const props = withDefaults(defineProps<{
   /**
    * First-run setup (pages/welcome.vue): only the pairing and import screens,
    * no header, dashboard, tokens or controls — setup shows those steps itself.
-   * Emits `paired` once the phone is linked.
+   * Emits `paired` once the phone is linked, and `gone` once the connection no
+   * longer exists (the unpaired cleanup, or deleted elsewhere), so setup can
+   * start it again rather than poll a connection that is not there.
    */
   setup?: boolean
 }>(), { canManage: false, setup: false })
 
-const emit = defineEmits<{ paired: [] }>()
+const emit = defineEmits<{ paired: [], gone: [] }>()
 
 interface StatusResponse {
   instance: PublicInstanceRow
@@ -93,9 +95,12 @@ const id = computed(() => props.id)
  */
 const freshCounts = ref(false)
 
-const { data, refresh } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
+const { data, refresh, error: statusError } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
 })
+watch(statusError, (error) => {
+  if (props.setup && isNotFound(error)) emit('gone')
+}, { immediate: true })
 
 /**
  * The QR poll reports state far more often than the status fetch does, so it is
@@ -256,8 +261,11 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     if (result.qr?.pairingCode) codeSeen.value = true
     noteRefusal(result.qr)
   }
-  catch {
-    // Transient. The next tick retries; a hard failure surfaces on the status poll.
+  catch (error) {
+    // Transient. The next tick retries; a hard failure surfaces on the status
+    // poll — which is paused while pairing, so a connection gone meanwhile is
+    // caught here.
+    if (props.setup && isNotFound(error)) emit('gone')
   }
 }, 2000, { immediate: false })
 
