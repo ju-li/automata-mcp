@@ -189,7 +189,9 @@ async function finish() {
           A few steps to give your AI assistant its first connection.
         </p>
       </div>
-      <Button variant="ghost" size="sm" :disabled="finishing" @click="finish">
+      <!-- Not before a connection exists: an admin with none is sent back here
+           from everywhere, so skipping would only reload this page. -->
+      <Button v-if="connectionKind" variant="ghost" size="sm" :disabled="finishing" @click="finish">
         Skip setup
       </Button>
     </div>

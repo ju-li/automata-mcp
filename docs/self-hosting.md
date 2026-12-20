@@ -235,10 +235,11 @@ on a self-hosted install offers update mail — breaking changes and security
 advisories only, no marketing. Nothing leaves your install unless the admin
 submits an address there; it is then posted with the install's version to
 `https://billing.getautomata.app/self-host/updates`. Set
-`NUXT_SELF_HOST_UPDATES_URL=off` to hide the offer. Invited members and
-accounts that existed before this release never see the setup, and it is offered
-only until a connector is picked: someone who leaves part-way comes back to the
-ordinary screens.
+`NUXT_SELF_HOST_UPDATES_URL=off` to hide the offer. Invited members never see
+the setup. An admin whose organization has no connection is always sent to it
+instead of the bare create page; once a connection exists, someone who leaves
+part-way comes back to the ordinary screens. The update-mail offer is made only
+to the admin whose signup created the organization.
 
 **`ALLOW_PRIVATE_TARGETS=true` with `SIGNUP=open` is the risky
 combination**, with Compose and the single container alike. Any stranger who

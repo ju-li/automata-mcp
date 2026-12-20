@@ -91,9 +91,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
 
   // First-run setup: the admin whose signup made the organization lands in it
-  // instead of the bare create page, until they finish or skip it. Only the
-  // landing routes redirect — Billing (hosted checkout returns there), Profile
-  // and the rest stay reachable mid-setup.
+  // instead of the bare create page, until they finish or skip it — and so
+  // does any admin whose organization has no connection (`onboarding` says
+  // both). Only the landing routes redirect — Billing (hosted checkout returns
+  // there), Profile and the rest stay reachable mid-setup.
   if (onboarding.value && (to.path === '/instances' || to.path === '/instances/new')) {
     return navigateTo('/welcome')
   }
