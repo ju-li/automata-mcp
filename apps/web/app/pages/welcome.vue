@@ -28,7 +28,7 @@ import { assertNever } from '#shared/connection'
  * The run in progress carries on through `welcome:active`, which lasts for this
  * page load only; middleware/auth.global.ts reads it.
  */
-type Step = 'pick' | 'details' | 'pair' | 'token' | 'updates'
+type Step = OnboardingStep
 
 const route = useRoute()
 const { user, onboarding, refresh: refreshSession } = useSession()
@@ -127,6 +127,16 @@ const previousStep = computed<Step | undefined>(() => {
   return before === 'pair' || before === 'token' ? before : undefined
 })
 
+// Each step shown, for the setup funnel (composables/analytics.ts): the
+// steps differ only in the query string, which analytics never sees.
+watch(step, (shown) => {
+  track('onboarding_step_viewed', {
+    step: shown,
+    kind: connectionKind.value ?? kind.value,
+    connection_id: connectionKind.value ? connectionId.value : undefined,
+  })
+}, { immediate: true })
+
 function goTo(next: Step) {
   return navigateTo({ query: { connection: connectionId.value, step: next } })
 }
@@ -137,6 +147,15 @@ async function created(instance: { id: string, kind: InstanceKind }) {
 
 // ── step 3 ────────────────────────────────────────────────────────────────
 const paired = ref(false)
+
+/** The panel says so on every change into a linked mode; counted once. */
+function onPaired() {
+  if (paired.value) return
+  paired.value = true
+  if (connectionId.value && connectionKind.value) {
+    track('onboarding_paired', { connection_id: connectionId.value, kind: connectionKind.value })
+  }
+}
 
 /**
  * The connection went away while its pairing screen was open — the unpaired
@@ -149,6 +168,7 @@ async function connectionGone() {
   if (restarting) return
   restarting = true
   const k = connectionKind.value
+  if (k && connectionId.value) track('onboarding_connection_gone', { connection_id: connectionId.value, kind: k })
   toast.info('That connection no longer exists. Set it up again.')
   await navigateTo({ query: k ? { kind: k } : {} })
   restarting = false
@@ -158,9 +178,9 @@ async function connectionGone() {
 /** Once set, the step shows "Which AI do you use?" in place of the permissions. */
 const tokenCreated = ref(false)
 
-function afterToken() {
+function afterToken(how: 'finished' | 'skip_for_now') {
   if (offersUpdates) return goTo('updates')
-  return finish()
+  return finish(how)
 }
 
 // ── step 5 ────────────────────────────────────────────────────────────────
@@ -184,9 +204,15 @@ async function subscribe() {
 const { busy: finishing, run: runFinish } = useApiAction()
 
 /** Finish or skip: either way setup is over, and the connection's page (or the list) is next. */
-async function finish() {
+async function finish(how: AnalyticsEvents['onboarding_ended']['how']) {
   const done = await runFinish(clearOnboarding, { failure: 'Could not finish setup' })
   if (!done) return
+  track('onboarding_ended', {
+    how,
+    step: step.value,
+    kind: connectionKind.value,
+    connection_id: connectionKind.value ? connectionId.value : undefined,
+  })
   await navigateTo(connectionKind.value && connectionId.value ? `/instances/${connectionId.value}` : '/instances/new')
 }
 </script>
@@ -279,7 +305,7 @@ async function finish() {
         :id="connectionId"
         can-manage
         setup
-        @paired="paired = true"
+        @paired="onPaired"
         @gone="connectionGone"
       />
       <InstanceTelegram
@@ -287,7 +313,7 @@ async function finish() {
         :id="connectionId"
         can-manage
         setup
-        @paired="paired = true"
+        @paired="onPaired"
         @gone="connectionGone"
       />
 
@@ -296,7 +322,7 @@ async function finish() {
            dropped — the connection's own page has delete, reconnect and pairing
            for all of them. -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="ghost" :disabled="finishing" @click="finish">
+        <Button variant="ghost" :disabled="finishing" @click="finish('finish_later')">
           Finish later
         </Button>
         <Button :disabled="!paired" @click="goTo('token')">
@@ -332,10 +358,10 @@ async function finish() {
         can-manage
         setup
         @created="tokenCreated = true"
-        @skip="afterToken"
+        @skip="afterToken('skip_for_now')"
       >
         <template #done>
-          <Button :disabled="finishing" @click="afterToken">
+          <Button :disabled="finishing" @click="afterToken('finished')">
             {{ offersUpdates ? 'Continue' : 'Finish setup' }}
           </Button>
         </template>
@@ -384,7 +410,7 @@ async function finish() {
               <Button :disabled="subscribing || !email.trim()" @click="subscribe">
                 {{ subscribing ? 'Signing up…' : 'Sign me up' }}
               </Button>
-              <Button variant="ghost" :disabled="finishing" @click="finish">
+              <Button variant="ghost" :disabled="finishing" @click="finish('no_thanks')">
                 No thanks
               </Button>
             </div>
@@ -402,7 +428,7 @@ async function finish() {
               <CheckIcon class="size-4 text-primary" />
               You're on the list.
             </p>
-            <Button :disabled="finishing" @click="finish">
+            <Button :disabled="finishing" @click="finish('finished')">
               Finish setup
             </Button>
           </template>

@@ -42,6 +42,12 @@ const emit = defineEmits<{ 'update:open': [boolean], 'generate': [] }>()
 
 const agent = ref<ConnectAgent | null>(null)
 
+// Setup's funnel counts the answer (composables/analytics.ts); the
+// dashboard's dialog is not setup, and is not counted.
+watch(agent, (picked) => {
+  if (picked && props.inline) track('onboarding_ai_picked', { connection_id: props.instanceId, kind: props.kind, agent: picked })
+})
+
 // Every open starts at the question: the dialog is about one connection, and
 // the AI asked about last time may not be the one this person uses.
 watch(() => props.open, (open) => {
