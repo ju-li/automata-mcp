@@ -255,10 +255,8 @@ const localOrigin = computed(() => {
         Dots use the plugins you add to ChatGPT, so you add it there once:
       </p>
       <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-        <li>
-          On chatgpt.com (not the mobile app), open
-          <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
-        </li>
+        <li>On chatgpt.com (not the mobile app), click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
+        <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Browse Directory</strong>.</li>
         <li>
           Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
         </li>
@@ -276,10 +274,8 @@ const localOrigin = computed(() => {
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>
-            On chatgpt.com (not the mobile app), open
-            <strong class="font-semibold">Settings → Plugins → Browse Directory</strong>.
-          </li>
+          <li>On chatgpt.com (not the mobile app), click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
+          <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Browse Directory</strong>.</li>
           <li>
             Click <strong class="font-semibold">Add → Add Custom MCP Server</strong>.
           </li>

@@ -374,7 +374,8 @@ built from it. See [Self-hosting](docs/self-hosting.md).
      `Bearer <token>`. In a Team or Enterprise organization every member uses
      that one token. For Claude Code:
      `claude mcp add --transport http <name> <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`.
-   - **ChatGPT:** open **Settings → Plugins → Browse Directory**, click
+   - **ChatGPT:** click your profile (bottom left) → **Settings → Plugins →
+     Browse Directory**, click
      **Add → Add Custom MCP Server**, paste the connector URL
      (the `/mcp/<token>` form, since ChatGPT cannot set a header) and choose no
      authentication. Guide:
