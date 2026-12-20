@@ -11,11 +11,12 @@ import openaiIcon from '~/assets/agent-icons/openai.svg?raw'
  * "Which AI do you use?" picker lists them (by how often each is used). Steps
  * follow the getautomata.app/blog guides; ConnectInstructions renders one.
  */
-export const CONNECT_AGENTS = ['claude', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'grokCli', 'other'] as const
+export const CONNECT_AGENTS = ['claude', 'chatgpt', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'grokCli', 'other'] as const
 export type ConnectAgent = typeof CONNECT_AGENTS[number]
 
 export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
   claude: 'Claude',
+  chatgpt: 'ChatGPT',
   grok: 'Grok Bot',
   muse: 'Meta Muse',
   dots: 'OpenAI Dots',
@@ -26,15 +27,22 @@ export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
 }
 
 /**
+ * Stand-in for OpenAI Dots until its official mark is added: lucide's
+ * `ellipsis` (ISC), so Dots does not wear ChatGPT's logo.
+ */
+const DOTS_PLACEHOLDER_ICON = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>'
+
+/**
  * Each assistant's marks (assets/agent-icons); `other` has none and gets a
  * plug icon. Cursor was renamed Grok Build, so they are one choice; Grok CLI
  * (`grok mcp add`) is a different tool.
  */
 export const CONNECT_AGENT_ICONS: Record<ConnectAgent, readonly string[]> = {
   claude: [claudeIcon],
+  chatgpt: [openaiIcon],
   grok: [grokBotIcon],
   muse: [museIcon],
-  dots: [openaiIcon],
+  dots: [DOTS_PLACEHOLDER_ICON],
   claudeCode: [claudeCodeIcon],
   cursor: [cursorIcon, grokIcon],
   grokCli: [grokIcon],

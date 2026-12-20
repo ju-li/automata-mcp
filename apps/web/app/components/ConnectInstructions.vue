@@ -31,7 +31,7 @@ provide(TOKEN_FIELD, {
 })
 
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
-const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'grok', 'muse', 'dots'])
+const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grok', 'muse', 'dots'])
 
 const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 
@@ -250,8 +250,9 @@ const localOrigin = computed(() => {
       </p>
     </div>
 
-    <div v-else-if="agent === 'dots'" class="min-w-0 space-y-3">
-      <p class="text-sm">
+    <!-- ChatGPT and Dots: one set of steps, since Dots use ChatGPT's plugins. -->
+    <div v-else-if="agent === 'chatgpt' || agent === 'dots'" class="min-w-0 space-y-3">
+      <p v-if="agent === 'dots'" class="text-sm">
         Dots use the plugins you add to ChatGPT, so you add it there once:
       </p>
       <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
@@ -294,8 +295,8 @@ const localOrigin = computed(() => {
         </ol>
       </TokenFallback>
       <p class="text-xs text-muted-foreground">
-        The plugin works in ordinary ChatGPT chats too. In a Business, Enterprise or Edu
-        workspace an admin may have to allow custom MCP servers first.
+        {{ agent === 'dots' ? 'The plugin works in ordinary ChatGPT chats too. ' : '' }}In a
+        Business, Enterprise or Edu workspace an admin may have to allow custom MCP servers first.
       </p>
     </div>
 
