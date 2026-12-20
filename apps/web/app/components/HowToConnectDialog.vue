@@ -13,7 +13,8 @@ import { createReusableTemplate } from '@vueuse/core'
  * parent rotates and passes the plaintext back in as `token`.
  *
  * `inline` (first-run setup): the same content in a card on the page, open
- * while mounted, its footer the `footer` slot (Done by default).
+ * while mounted, its footer the `footer` slot (Done by default) — shown only
+ * once an AI is picked, so setup cannot be finished from the picker.
  */
 const props = defineProps<{
   open: boolean
@@ -134,7 +135,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
     </CardHeader>
     <CardContent class="flex flex-col gap-4">
       <ReuseBody />
-      <div class="flex flex-wrap justify-end gap-3">
+      <div v-if="agent" class="flex flex-wrap justify-end gap-3">
         <slot name="footer">
           <Button @click="emit('update:open', false)">
             Done
