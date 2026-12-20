@@ -9,10 +9,16 @@ import { issuerFrom, OAUTH_ACCESS_PREFIX, OAUTH_REFRESH_PREFIX } from './oauth-r
  * row, so scope, limits, rate limits, Telemetry and revocation all keep keying
  * on the token row as they do for minted `wamcp_` tokens.
  *
- * Off unless `NUXT_OAUTH=on` while the flow is being built; the issuer is the
- * origin of `NUXT_PUBLIC_APP_URL` (https, or http on loopback). Never derived
- * from the request: `Host` is the requester's choice, and an issuer it named
- * would point a client's sign-in wherever the requester liked.
+ * On by default whenever `NUXT_PUBLIC_APP_URL` is a usable issuer: its origin,
+ * https, or http on loopback. Never derived from the request: `Host` is the
+ * requester's choice, and an issuer it named would point a client's sign-in
+ * wherever the requester liked. `NUXT_OAUTH=off` is the kill switch; it also
+ * stops every access token already issued from authenticating (minted `wamcp_`
+ * tokens keep working).
+ *
+ * `NUXT_OAUTH` empty or `on` = on; any other value = off. A misspelled kill
+ * switch must not leave sign-in running, and a misspelled `on` costs only a
+ * feature, so the unknown value lands on off, and says so in the log.
  */
 
 /** Access token lifetime. Short, so a stolen one dies on its own; revoking the grant ends it sooner. */
@@ -24,16 +30,27 @@ export const OAUTH_CODE_TTL_MS = 2 * 60 * 1000
 /** A refresh token presented again within this window is a client retry, not theft. */
 export const OAUTH_REFRESH_GRACE_MS = 60 * 1000
 
+let warnedSwitch = false
 let warnedUnusable = false
 
 /** The issuer origin when OAuth is on, else undefined (every OAuth route then answers 404). */
 export function oauthIssuer(): string | undefined {
   const config = useRuntimeConfig()
-  if (String(config.oauth ?? '').trim().toLowerCase() !== 'on') return undefined
-  const issuer = issuerFrom(String(config.public.appUrl ?? ''))
-  if (!issuer && !warnedUnusable) {
+  const setting = String(config.oauth ?? '').trim().toLowerCase()
+  if (setting !== '' && setting !== 'on') {
+    if (setting !== 'off' && !warnedSwitch) {
+      warnedSwitch = true
+      console.error(`[oauth] NUXT_OAUTH=${JSON.stringify(setting.slice(0, 20))} is neither on nor off; OAuth sign-in is off`)
+    }
+    return undefined
+  }
+  const appUrl = String(config.public.appUrl ?? '').trim()
+  const issuer = issuerFrom(appUrl)
+  // Unset is the ordinary self-hosted case and stays quiet; a URL that is set
+  // but can't be an issuer (plain http on a LAN address) is worth one line.
+  if (!issuer && (appUrl || setting === 'on') && !warnedUnusable) {
     warnedUnusable = true
-    console.error('[oauth] NUXT_OAUTH=on but NUXT_PUBLIC_APP_URL is not an https origin (or http on localhost); OAuth stays off')
+    console.error('[oauth] NUXT_PUBLIC_APP_URL is not an https origin (or http on localhost); OAuth sign-in is off')
   }
   return issuer
 }

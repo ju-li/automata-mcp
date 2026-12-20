@@ -219,8 +219,9 @@ export default defineNuxtConfig({
     // NUXT_SMTP_HOST is set), `required` or `off`; anything else is read as
     // required. See server/utils/email-verification.ts.
     emailVerification: 'auto',
-    // OAuth sign-in for MCP connectors (#413). Off unless `on`, and then only
-    // when NUXT_PUBLIC_APP_URL is a usable issuer. See server/utils/oauth.ts.
+    // OAuth sign-in for MCP connectors (#413). On whenever NUXT_PUBLIC_APP_URL
+    // is a usable issuer; `off` (or any value but `on`) turns it off. See
+    // server/utils/oauth.ts.
     oauth: '',
 
     webhookUrl: '',

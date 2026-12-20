@@ -239,11 +239,11 @@ back to the browser session.**
 
 | | Web UI | MCP |
 |---|---|---|
-| Credential | Session cookie (`automata_session`, `httpOnly`) | `Authorization: Bearer <token>`, or `/mcp/<token>` |
+| Credential | Session cookie (`automata_session`, `httpOnly`) | `Authorization: Bearer` with a connector token (`wamcp_`) or an OAuth access token (`amcp_at_`, header only), or `/mcp/<wamcp_ token>` |
 | Resolved by | `server/middleware/session.ts` → `server/utils/session.ts` | `server/mcp/index.ts` → `server/utils/mcp-auth.ts` |
 | Context key | `event.context.user` | `event.context.mcpAuth` |
 | Backend client | `evolutionClientForInstance(instance)` / `withPg(instance, fn)` | `useEvolutionClient()` / `withPg(instance, fn)` |
-| On failure | 401 JSON | **401 + `WWW-Authenticate`** — never 200 |
+| On failure | 401 JSON | **401 + `WWW-Authenticate`** (with `resource_metadata` while OAuth is on) — never 200 |
 
 `server/middleware/session.ts` returns early on `/mcp`, so cookies are never even
 parsed there. The cookie is 32 random bytes; `app.sessions` stores only its
@@ -258,6 +258,19 @@ SHA-256 hash is stored, in `app.mcp_tokens`, alongside
 connection — which holds that connection's credentials server-side: an Evolution
 token for WhatsApp, a bridge session key for Telegram, a connection string for
 Postgres, a mailbox username and app password for IMAP.
+
+**OAuth sign-in** (#413, `server/utils/oauth*.ts`, on whenever
+`NUXT_PUBLIC_APP_URL` is https or loopback http; `NUXT_OAUTH=off` turns it off)
+makes the app its own authorization server. A sign-in approved on the consent
+page (`/oauth/authorize`, a session page) is an `app.mcp_tokens` row with
+`oauth_client_id` set, so scope, limits and revocation work as for a connector
+token. The client holds an access token (`amcp_at_`, 1 h) and a refresh token
+(`amcp_rt_`, 30 days, rotated on use), stored only as SHA-256 in
+`app.oauth_tokens`. `/oauth/token`, `/oauth/register`, `/oauth/revoke` and
+`/.well-known/*` never read the cookie. Locally, run with
+`NUXT_PUBLIC_APP_URL=http://localhost:3000` and add
+`http://localhost:3000/mcp/<connection id>` in Claude Code, Codex or the MCP
+Inspector to sign in.
 
 **This deployment's Evolution global key never reaches a user record.** It is
 used only to create and delete instances on this deployment's server

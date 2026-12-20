@@ -198,7 +198,11 @@ migrates its own `app` schema at boot, beside Evolution's tables and the bridge'
 user-supplied connection that resolves to it.
 
 `NUXT_PUBLIC_APP_URL` is what connector URLs are built from. Get it wrong and
-every token you hand out points at the wrong host.
+every token you hand out points at the wrong host. Its origin is also the OAuth
+issuer, so AI apps sign in only through URLs on that exact host: with a custom
+domain, set it to the custom domain and never hand out the
+`*.up.railway.app` one. `NUXT_OAUTH=off` turns sign-in off; see
+[OAuth sign-in](self-hosting.md#oauth-sign-in).
 
 `NUXT_EVOLUTION_ADMIN_KEY` is the most sensitive value in the deployment: it can
 create, read and delete every user's WhatsApp connection.

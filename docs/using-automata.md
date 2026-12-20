@@ -25,50 +25,55 @@
    **Email:** enter the IMAP server and an app password. It is proved by logging
    in before anything is saved, and headers start syncing at once (see
    [Email (IMAP) connections](imap.md)).
-4. On the connection's dashboard, press **New token** and answer one screen
-   at a time: a name and expiry (30 days, 90 days — the default — 1 year, or
-   never), what it may do, which chats, folders or tables it reaches, the send
-   disclaimer (when it can send), then a review of all of it.
-5. Add it to your AI assistant. The dialog shown when a token is created, and
-   the **How to connect** dialog, have a pill per assistant: **Claude** (Claude.ai
-   and Desktop: your profile (bottom left) → Settings → Plugins → Find and add
-   more plugins → Add → Add custom connector, the token URL as the Server URL, then a name on the next
-   step; where Claude offers Request headers, the connection's
-   `/mcp/<connection id>` URL, No sign-in, and an `Authorization: Bearer
-   <token>` header instead), **Grok Bot** and **Meta Muse** (asked in
-   a chat; the token goes into their secure key prompt, sent as
-   `Authorization: Bearer`), **Grok** on grok.com (your profile → Connect Apps →
-   Add a custom connector at the bottom of the list; the connection's
-   `/mcp/<connection id>` URL and an `Authorization` header of `Bearer <token>`),
-   **ChatGPT** and **OpenAI Dots** (a ChatGPT plugin: your profile
-   (bottom left) → Settings → Plugins → Browse Directory → Add → Add Custom MCP Server, the token URL, No
-   authentication), **Claude Code** (`claude mcp add --transport http <name>
-   <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`),
-   **Cursor / Grok Build** (an `mcpServers` entry in `~/.cursor/mcp.json`),
-   **Codex** (an `[mcp_servers.<name>]` entry in `~/.codex/config.toml` with
-   `url` and `http_headers = { Authorization = "Bearer <token>" }`; the Codex
-   app, CLI and IDE extension share that file),
-   **Grok CLI** (`grok mcp add` with the same arguments as Claude Code) and
-   **Other** (`Authorization: Bearer` header first, then the token URL, the MCP
-   Inspector). The browser remembers the last pill picked, so the next token
-   opens on it.
-   The header URL carries the connection id because Claude refuses to add a
-   second connector with a URL it already has — with one shared `/mcp`, only one
-   Automata connection fit in a Claude account. The token must be bound to the
-   connection the URL names, else 401. Plain `/mcp` still works for connectors
-   set up before; the token alone decides the connection there.
-   The header is the recommended form: the token URL (`/mcp/<token>`) ends up
-   in the assistant's settings, history and logs, so it is the fallback for
-   assistants that cannot send a header — ChatGPT, and Claude.ai organizations
-   that don't have the **Request headers** section yet (it is a beta). In a
-   Claude Team or Enterprise organization, the header's token is shared by
-   every member, so all of them act as the member the token was issued to.
-   **Cursor** (hosted server only): install the Automata plugin from
+4. On the connection's dashboard, under **Connect your AI**, press **Connect an
+   AI** and answer one screen at a time: a name and expiry (30 days, 90 days —
+   the default — 1 year, or never), what it may do, which chats, folders or
+   tables it reaches, the send disclaimer (when it can send), then a review of
+   all of it. Members on a connection they don't manage press **Ask to connect
+   an AI** instead (see [Organizations and roles](#organizations-and-roles)).
+5. **Which AI do you use?** Pick it, and the dialog shows that AI's steps only
+   (**How to** on the row opens them again). Most AI apps **sign in** with
+   OAuth: you add the connection's URL, `https://<app>/mcp/<connection id>`, as
+   a custom connector, a page on Automata opens, and you press **Allow access**.
+   Nothing is copied; the AI holds a one-hour access token it refreshes by
+   itself, and the row reads **Not connected yet** until it does.
+   - **Claude** (Claude.ai and Desktop): your profile (bottom left) → Settings →
+     Plugins → Find and add more plugins → Add → Add custom connector, the URL
+     as the Server URL, a name on the next step.
+   - **ChatGPT** and **OpenAI Dots**: your profile (bottom left) → Settings →
+     Plugins → Browse Directory → Add → Add Custom MCP Server, the URL, OAuth.
+   - **Grok** (grok.com): your profile → Connect Apps → Add a custom connector
+     at the bottom of the list, the URL, Headers left empty, Add MCP.
+   - **Claude Code**: `claude mcp add --transport http <name> <app-url>/mcp/<connection id>`,
+     then `/mcp` → Authenticate.
+   - **Codex**: `codex mcp add <name> --url <app-url>/mcp/<connection id>`
+     opens the sign-in itself (`codex mcp login <name>` if it doesn't). The
+     Codex app, CLI and IDE extension share `~/.codex/config.toml`.
+   - **Cursor / Grok Build**: `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
+     in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
+
+   The consent page names the app by its web address (apps that register
+   themselves on the spot read **Unverified**) and is never skipped. A manager
+   approves new access with a scope; anyone may let the app take over a row of
+   their own, which is what happens after **Connect an AI**.
+
+   **Not working? Try using a token instead** opens token steps for the same
+   AI. **Grok Bot**, **Meta Muse** and **Grok CLI** use them always (Grok Bot
+   and Muse are asked in a chat and take the token in their secure key prompt).
+   Each token field holds a **Generate token** button until a token exists; the
+   token is shown once, in a popup, and fills the steps. Send it as
+   `Authorization: Bearer <token>` to `/mcp/<connection id>`; only clients that
+   take nothing but a URL should use the token URL (`/mcp/<token>`), which ends
+   up in their settings, history and logs. Generating again replaces the
+   token, after asking. A row an app signed in to has no token to generate.
+   The connector URL carries the connection id because Claude refuses to add a
+   second connector with a URL it already has. A token or sign-in must belong to
+   the connection the URL names, else 401. Plain `/mcp` still works for token
+   connectors set up before; the token alone decides the connection there.
+   **Cursor** (hosted server only, token): install the Automata plugin from
    [cursor.directory](https://cursor.directory), or add this repository's
    `mcp.json` entry to your own. It sends the token from the `AUTOMATA_TOKEN`
-   environment variable, so set that where Cursor starts — a Cursor opened from
-   the dock or start menu may not see variables exported in your shell profile —
-   and restart Cursor.
+   environment variable, so set that where Cursor starts, and restart Cursor.
 
 **One connection per connector.** A token is bound to the connection it was
 created on, so no tool takes a connection argument, and Claude cannot address the
@@ -89,14 +94,16 @@ invitation, and an account belongs to exactly one organization.
   would — pairs and deletes it, shares it with colleagues (**Who can use this**),
   and mints or edits tokens on it for them — for as long as they keep access to
   it; an admin can take it away from them. On connections someone else created,
-  a member sees only their own tokens, and may revoke a token or rotate its
-  secret but never widen its scope. To get a token there, a member presses
-  **Request token** and proposes a name, expiry and scope. Whoever manages the
+  a member sees only their own rows, and may disconnect one or generate a new
+  token for it but never widen its scope. To connect an AI there, a member
+  presses **Ask to connect an AI** and proposes a name, expiry and scope. Whoever manages the
   connection is emailed (its creator, or every admin if the creator no longer
   manages it; needs SMTP). They see the request on the token list, can change
   anything, and then **Approve** or **Decline** it. Approving reveals nothing: the
-  member collects the secret afterwards with **Get token** on the same row. A
-  pending request never authenticates. Reconnecting, re-pairing and deleting are
+  member then connects their AI from **How to**, by signing in (the consent page
+  offers the approved row) or with **Generate token**. Signing in before the
+  approval files the request from the consent page itself, and the member
+  connects again once it is approved. A pending request never authenticates. Reconnecting, re-pairing and deleting are
   management, so a member is told what is wrong and who can fix it.
 - Every connection counts against the organization's limits, whoever created it.
 
