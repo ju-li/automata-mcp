@@ -406,6 +406,11 @@ built from it. See [Self-hosting](docs/self-hosting.md).
      http_headers = { Authorization = "Bearer <token>" }
      ```
 
+   - **Grok** (grok.com): click your profile → **Connect Apps**, scroll to the
+     bottom of the list and click **Add a custom connector**. Paste the
+     `/mcp/<connection id>` URL and add a header `Authorization` with value
+     `Bearer <token>`.
+
    Other clients: <https://www.getautomata.app/docs/clients>.
 
 ## Development

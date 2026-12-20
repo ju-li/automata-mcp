@@ -31,14 +31,14 @@ provide(TOKEN_FIELD, {
 })
 
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
-const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grok', 'muse', 'dots'])
+const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grokCom', 'grok', 'muse', 'dots'])
 
 const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 
 /**
  * Whether clients can sign in instead of using a token (#413). When they can,
  * the assistants verified against our OAuth flow — Claude.ai, ChatGPT, Claude
- * Code, Cursor, Codex — lead with signing in, and their token steps sit closed under
+ * Code, Cursor, Codex, Grok — lead with signing in, and their token steps sit closed under
  * "Not working? …". Grok Bot, Meta Muse and Grok CLI stay token-only until
  * someone has seen them sign in.
  *
@@ -82,6 +82,12 @@ const cursorJson = computed(() => JSON.stringify({
 const cursorOAuthJson = computed(() => JSON.stringify({
   mcpServers: { [props.kind]: { url: bearerUrl.value } },
 }, null, 2))
+
+/**
+ * grok.com's Name field suggests a slug (placeholder `my-mcp-server`), so the
+ * connector gets one rather than kindCopy's display name.
+ */
+const grokComName = computed(() => `automata-${props.kind}`)
 
 /**
  * Codex (`codex mcp add`, codex-cli 0.179). The CLI, the Codex app and the IDE
@@ -135,7 +141,7 @@ const museMessage = computed(() => [
 ].join('\n'))
 
 /**
- * Claude.ai, ChatGPT (and its dots), Grok Bot and Muse connect from their own servers, so an
+ * Claude.ai, ChatGPT (and its dots), Grok, Grok Bot and Muse connect from their own servers, so an
  * app URL on this machine or a private network is unreachable for them. Worth
  * saying, since the failure there is a vague "couldn't connect".
  */
@@ -214,6 +220,43 @@ const localOrigin = computed(() => {
           </p>
           <TokenSnippet :value="headerValue" aria-label="Copy header value" />
         </div>
+      </TokenFallback>
+    </div>
+
+    <div v-else-if="agent === 'grokCom'" class="min-w-0 space-y-3">
+      <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>On grok.com, click your profile and choose <strong class="font-semibold">Connect Apps</strong>.</li>
+        <li>Scroll to the bottom of the app list and click <strong class="font-semibold">Add a custom connector</strong>.</li>
+        <li>
+          <p class="mb-2">
+            Name it <strong class="font-semibold">{{ grokComName }}</strong> and paste this as the
+            <strong class="font-semibold">Server URL</strong>. Leave <strong class="font-semibold">Headers</strong> empty.
+          </p>
+          <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+        </li>
+        <li>Click <strong class="font-semibold">Add MCP</strong>. A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+      </ol>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <TokenOnceNotice v-if="known" />
+        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>On grok.com, click your profile and choose <strong class="font-semibold">Connect Apps</strong>.</li>
+          <li>Scroll to the bottom of the app list and click <strong class="font-semibold">Add a custom connector</strong>.</li>
+          <li>
+            <p class="mb-2">
+              Name it <strong class="font-semibold">{{ grokComName }}</strong> and paste this as the
+              <strong class="font-semibold">Server URL</strong>:
+            </p>
+            <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+          </li>
+          <li>
+            <p class="mb-2">
+              Under <strong class="font-semibold">Headers</strong>, enter
+              <code class="font-mono">Authorization</code> as the key and this as the value:
+            </p>
+            <TokenSnippet :value="headerValue" aria-label="Copy header value" />
+          </li>
+          <li>Click <strong class="font-semibold">Add MCP</strong>.</li>
+        </ol>
       </TokenFallback>
     </div>
 

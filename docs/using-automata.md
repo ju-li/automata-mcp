@@ -37,7 +37,10 @@
    `/mcp/<connection id>` URL, No sign-in, and an `Authorization: Bearer
    <token>` header instead), **Grok Bot** and **Meta Muse** (asked in
    a chat; the token goes into their secure key prompt, sent as
-   `Authorization: Bearer`), **ChatGPT** and **OpenAI Dots** (a ChatGPT plugin: your profile
+   `Authorization: Bearer`), **Grok** on grok.com (your profile → Connect Apps →
+   Add a custom connector at the bottom of the list; the connection's
+   `/mcp/<connection id>` URL and an `Authorization` header of `Bearer <token>`),
+   **ChatGPT** and **OpenAI Dots** (a ChatGPT plugin: your profile
    (bottom left) → Settings → Plugins → Browse Directory → Add → Add Custom MCP Server, the token URL, No
    authentication), **Claude Code** (`claude mcp add --transport http <name>
    <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`),

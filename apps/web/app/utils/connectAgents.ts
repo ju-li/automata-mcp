@@ -12,7 +12,7 @@ import openaiIcon from '~/assets/agent-icons/openai.svg?raw'
  * "Which AI do you use?" picker lists them (by how often each is used). Steps
  * follow the getautomata.app/blog guides; ConnectInstructions renders one.
  */
-export const CONNECT_AGENTS = ['claude', 'chatgpt', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'codex', 'grokCli', 'other'] as const
+export const CONNECT_AGENTS = ['claude', 'chatgpt', 'grokCom', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'codex', 'grokCli', 'other'] as const
 export type ConnectAgent = typeof CONNECT_AGENTS[number]
 
 /**
@@ -20,7 +20,7 @@ export type ConnectAgent = typeof CONNECT_AGENTS[number]
  * a link under the groups.
  */
 export const CONNECT_AGENT_GROUPS: readonly { title: string, agents: readonly ConnectAgent[] }[] = [
-  { title: 'Chat apps', agents: ['claude', 'chatgpt'] },
+  { title: 'Chat apps', agents: ['claude', 'chatgpt', 'grokCom'] },
   { title: 'AI agents', agents: ['grok', 'muse', 'dots'] },
   { title: 'Coding tools', agents: ['claudeCode', 'cursor', 'codex', 'grokCli'] },
 ]
@@ -28,6 +28,7 @@ export const CONNECT_AGENT_GROUPS: readonly { title: string, agents: readonly Co
 export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
   claude: 'Claude',
   chatgpt: 'ChatGPT',
+  grokCom: 'Grok',
   grok: 'Grok Bot',
   muse: 'Meta Muse',
   dots: 'OpenAI Dots',
@@ -40,12 +41,14 @@ export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
 
 /**
  * Each assistant's marks (assets/agent-icons); `other` has none and gets a
- * plug icon. Cursor was renamed Grok Build, so they are one choice; Grok CLI
+ * plug icon. Grok (grok.com's Connect Apps) and Grok Bot are separate
+ * routes into Grok. Cursor was renamed Grok Build, so they are one choice; Grok CLI
  * (`grok mcp add`) is a different tool.
  */
 export const CONNECT_AGENT_ICONS: Record<ConnectAgent, readonly string[]> = {
   claude: [claudeIcon],
   chatgpt: [openaiIcon],
+  grokCom: [grokIcon],
   grok: [grokBotIcon],
   muse: [museIcon],
   dots: [openaiIcon],
