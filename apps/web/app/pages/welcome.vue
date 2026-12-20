@@ -138,8 +138,9 @@ async function created(instance: { id: string, kind: InstanceKind }) {
 const paired = ref(false)
 
 // ── step 4 ────────────────────────────────────────────────────────────────
-const tokens = ref<{ openCreate: () => void } | null>(null)
-const tokenCreated = ref(false)
+const tokens = ref<{ showCreatedSteps: () => void } | null>(null)
+/** The name of the AI set up here, once it is. */
+const tokenCreated = ref<string | null>(null)
 
 function afterToken() {
   if (offersUpdates) return goTo('updates')
@@ -283,41 +284,54 @@ async function finish() {
     </section>
 
     <!-- ── 4: first token ────────────────────────────────────────────────── -->
-    <section v-else-if="step === 'token' && connectionId && connectionKind" class="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Connect your AI</CardTitle>
-          <CardDescription>
-            Choose what your AI assistant may do here. It reaches this connection and no
-            other, and you can revoke it at any time. Then pick your AI assistant to see
-            how to add it.
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="flex flex-wrap gap-3">
-          <Button v-if="previousStep" variant="outline" :disabled="finishing" @click="goTo(previousStep)">
-            <ArrowLeftIcon />
-            Back
-          </Button>
-          <Button v-if="!tokenCreated" @click="tokens?.openCreate()">
-            Connect your AI
-          </Button>
-          <Button v-else :disabled="finishing" @click="afterToken">
-            {{ offersUpdates ? 'Continue' : 'Finish setup' }}
-          </Button>
-          <Button v-if="!tokenCreated" variant="ghost" :disabled="finishing" @click="afterToken">
-            Skip for now
-          </Button>
-        </CardContent>
-      </Card>
+    <section v-else-if="step === 'token' && connectionId && connectionKind" class="space-y-4">
+      <div v-if="!tokenCreated" class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 class="font-heading text-lg font-semibold">
+            Choose what your AI may do
+          </h2>
+          <p class="mt-1 text-sm text-muted-foreground">
+            It reaches this {{ describeKind(connectionKind) }} and nothing else. You can
+            change or disconnect it any time.
+          </p>
+        </div>
+        <Button v-if="previousStep" variant="outline" size="sm" :disabled="finishing" @click="goTo(previousStep)">
+          <ArrowLeftIcon />
+          Back
+        </Button>
+      </div>
 
+      <!-- Setup mode: the create flow inline, no token list. Its Skip for now
+           moves on like Finish. -->
       <McpTokens
         ref="tokens"
         :instance-id="connectionId"
         :kind="connectionKind"
         :connected="true"
         can-manage
-        @created="tokenCreated = true"
+        setup
+        @created="label => tokenCreated = label"
+        @skip="afterToken"
       />
+
+      <Card v-if="tokenCreated">
+        <CardHeader>
+          <CardTitle>Last step: add Automata to your AI assistant</CardTitle>
+          <CardDescription>
+            Follow the steps for your AI. You can open them again any time from
+            this {{ describeKind(connectionKind) }}'s page, where it is listed as
+            “{{ tokenCreated }}”.
+          </CardDescription>
+        </CardHeader>
+        <CardContent class="flex flex-wrap gap-3">
+          <Button :disabled="finishing" @click="afterToken">
+            {{ offersUpdates ? 'Continue' : 'Finish setup' }}
+          </Button>
+          <Button variant="outline" @click="tokens?.showCreatedSteps()">
+            Show the steps again
+          </Button>
+        </CardContent>
+      </Card>
     </section>
 
     <!-- ── 5: update mail (self-hosted only) ─────────────────────────────── -->

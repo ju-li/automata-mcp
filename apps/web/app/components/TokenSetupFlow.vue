@@ -26,7 +26,14 @@ const props = withDefaults(defineProps<{
   submitLabel: string
   busyLabel: string
   busy?: boolean
-}>(), { startAt: 'basics', basicsCheck: true, busy: false })
+  /** "Skip for now" in first-run setup, where leaving moves the setup on. */
+  cancelLabel?: string
+  /**
+   * No basics step: first-run setup fills them with defaults the caller chose,
+   * and passes no `basics`, so the review offers no way back to a missing step.
+   */
+  skipBasics?: boolean
+}>(), { startAt: 'basics', basicsCheck: true, busy: false, cancelLabel: 'Cancel', skipBasics: false })
 
 const scope = defineModel<TokenScope>({ required: true })
 const disclaimer = defineModel<string | null>('disclaimer', { default: null })
@@ -37,8 +44,14 @@ const { data: toolData } = useToolCatalogue(props.instanceId)
 const isDatabase = computed(() => connectionFamily(props.kind) === 'database')
 const canSend = computed(() => allowsSending(scope.value, props.kind, toolData.value?.tools))
 
-const steps = computed<Step[]>(() => ['basics', 'actions', 'reach', ...(canSend.value ? ['sending' as const] : []), 'review'])
-const current = ref<Step>(props.startAt)
+const steps = computed<Step[]>(() => [
+  ...(props.skipBasics ? [] : ['basics' as const]),
+  'actions',
+  'reach',
+  ...(canSend.value ? ['sending' as const] : []),
+  'review',
+])
+const current = ref<Step>(props.skipBasics && props.startAt === 'basics' ? 'actions' : props.startAt)
 const problem = ref('')
 const index = computed(() => steps.value.indexOf(current.value))
 
@@ -50,7 +63,7 @@ watch(steps, (list) => {
 function stepCopy(step: Step): { short: string, question: string } {
   switch (step) {
     case 'basics':
-      return { short: 'Basics', question: 'Give it a name' }
+      return { short: 'Basics', question: 'Which AI is this for?' }
     case 'actions':
       return { short: 'Actions', question: 'What may it do?' }
     case 'reach':
@@ -162,7 +175,7 @@ function submit() {
 
     <DialogFooter class="shrink-0">
       <Button type="button" variant="ghost" class="sm:mr-auto" @click="emit('cancel')">
-        Cancel
+        {{ cancelLabel }}
       </Button>
       <Button v-if="index > 0" type="button" variant="outline" @click="back">
         Back
