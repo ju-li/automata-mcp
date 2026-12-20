@@ -39,7 +39,7 @@ const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
  * Whether clients can sign in instead of using a token (#413). When they can,
  * the assistants verified against our OAuth flow — Claude.ai, ChatGPT, Claude
  * Code, Cursor — lead with signing in, and their token steps sit closed under
- * "Not working? …". Grok Bot, Meta Muse and Grok Build stay token-only until
+ * "Not working? …". Grok Bot, Meta Muse and Grok CLI stay token-only until
  * someone has seen them sign in.
  *
  * Signing in ends on our consent page, which collects this connection's row
@@ -67,11 +67,11 @@ const cliCommand = computed(() =>
 /** Claude Code with OAuth: no header, it signs in from `/mcp` instead. */
 const cliOAuthCommand = computed(() => `claude mcp add --transport http ${props.kind} ${bearerUrl.value}`)
 
-/** Grok Build's CLI takes the same shape as Claude Code's (docs.grok.com/build/features/mcp-servers). */
+/** Grok CLI's command takes the same shape as Claude Code's (docs.grok.com/build/features/mcp-servers). */
 const grokCommand = computed(() =>
   `grok mcp add --transport http ${props.kind} ${bearerUrl.value} --header "Authorization: Bearer ${tokenValue.value}"`)
 
-/** Cursor's mcp.json entry; Grok Build reads the same file. Header, not the token URL, for the same reason. */
+/** Cursor's (now Grok Build's) mcp.json entry. Header, not the token URL, for the same reason. */
 const cursorJson = computed(() => JSON.stringify({
   mcpServers: {
     [props.kind]: { url: bearerUrl.value, headers: { Authorization: `Bearer ${tokenValue.value}` } },
@@ -328,50 +328,47 @@ const localOrigin = computed(() => {
       </TokenFallback>
     </div>
 
-    <div v-else-if="agent === 'grokBuild'" class="min-w-0 space-y-4">
-      <div class="min-w-0 space-y-2">
-        <h3 class="text-sm font-semibold">
-          Grok Build
-        </h3>
-        <TokenOnceNotice v-if="known" />
-        <p class="text-sm">
-          Run this. Add <code class="font-mono">--scope project</code> to save it in this
-          project's <code class="font-mono">.grok/config.toml</code> instead.
-        </p>
-        <TokenSnippet :value="grokCommand" wrap aria-label="Copy Grok Build command" />
-        <p class="text-xs text-muted-foreground">
-          Check it with <code class="font-mono">grok mcp doctor {{ kind }}</code>.
-        </p>
-      </div>
-      <Separator />
-      <div class="min-w-0 space-y-2">
-        <h3 class="text-sm font-semibold">
-          Cursor
-        </h3>
-        <div v-if="oauth" class="min-w-0 space-y-2">
-          <p class="text-sm">
-            Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
-            <code class="font-mono">.cursor/mcp.json</code> in one project, merging it into
-            <code class="font-mono">mcpServers</code> if the file already has servers. Then
-            open <strong class="font-semibold">Cursor Settings → MCP</strong>, click
-            <strong class="font-semibold">Connect</strong> next to it, and click
-            <strong class="font-semibold">Allow access</strong> on the page that opens.
-          </p>
-          <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy Cursor sign-in configuration" />
-        </div>
-        <TokenFallback :collapsed="oauth" :open="known">
-          <TokenOnceNotice v-if="known" />
-          <p class="text-sm">
+    <div v-else-if="agent === 'cursor'" class="min-w-0 space-y-3">
+      <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          <p class="mb-2">
             Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
             <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
             <code class="font-mono">mcpServers</code> if the file already has servers.
           </p>
-          <TokenSnippet :value="cursorJson" wrap aria-label="Copy Cursor configuration" />
-          <p class="text-xs text-muted-foreground">
-            Grok Build reads this file too, so one entry serves both.
+          <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy sign-in configuration" />
+        </li>
+        <li>Open <strong class="font-semibold">Settings → MCP</strong> and click <strong class="font-semibold">Connect</strong> next to it.</li>
+        <li>A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+      </ol>
+      <TokenFallback :collapsed="oauth" :open="known">
+        <TokenOnceNotice v-if="known" />
+        <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+          <li>
+            <p class="mb-2">
+              Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
+              <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
+              <code class="font-mono">mcpServers</code> if the file already has servers.
+            </p>
+            <TokenSnippet :value="cursorJson" wrap aria-label="Copy configuration" />
+          </li>
+          <li>Open <strong class="font-semibold">Settings → MCP</strong> and check it is listed and turned on.</li>
+        </ol>
+      </TokenFallback>
+    </div>
+
+    <div v-else-if="agent === 'grokCli'" class="min-w-0 space-y-3">
+      <TokenOnceNotice v-if="known" />
+      <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          <p class="mb-2">
+            Run this in a terminal. Add <code class="font-mono">--scope project</code> to save
+            it in this project's <code class="font-mono">.grok/config.toml</code> instead.
           </p>
-        </TokenFallback>
-      </div>
+          <TokenSnippet :value="grokCommand" wrap aria-label="Copy Grok CLI command" />
+        </li>
+        <li>Check it with <code class="font-mono">grok mcp doctor {{ kind }}</code>.</li>
+      </ol>
     </div>
 
     <div v-else-if="agent === 'other'" class="min-w-0 space-y-4">

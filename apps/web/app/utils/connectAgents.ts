@@ -11,7 +11,7 @@ import openaiIcon from '~/assets/agent-icons/openai.svg?raw'
  * "Which AI do you use?" picker lists them (by how often each is used). Steps
  * follow the getautomata.app/blog guides; ConnectInstructions renders one.
  */
-export const CONNECT_AGENTS = ['claude', 'grok', 'muse', 'dots', 'claudeCode', 'grokBuild', 'other'] as const
+export const CONNECT_AGENTS = ['claude', 'grok', 'muse', 'dots', 'claudeCode', 'cursor', 'grokCli', 'other'] as const
 export type ConnectAgent = typeof CONNECT_AGENTS[number]
 
 export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
@@ -20,14 +20,15 @@ export const CONNECT_AGENT_LABELS: Record<ConnectAgent, string> = {
   muse: 'Meta Muse',
   dots: 'OpenAI Dots',
   claudeCode: 'Claude Code',
-  grokBuild: 'Grok Build / Cursor',
+  cursor: 'Cursor / Grok Build',
+  grokCli: 'Grok CLI',
   other: 'Something else',
 }
 
 /**
  * Each assistant's marks (assets/agent-icons); `other` has none and gets a
- * plug icon. Grok Build and Cursor are one choice: one product now, sharing
- * one config file.
+ * plug icon. Cursor was renamed Grok Build, so they are one choice; Grok CLI
+ * (`grok mcp add`) is a different tool.
  */
 export const CONNECT_AGENT_ICONS: Record<ConnectAgent, readonly string[]> = {
   claude: [claudeIcon],
@@ -35,6 +36,7 @@ export const CONNECT_AGENT_ICONS: Record<ConnectAgent, readonly string[]> = {
   muse: [museIcon],
   dots: [openaiIcon],
   claudeCode: [claudeCodeIcon],
-  grokBuild: [grokIcon, cursorIcon],
+  cursor: [cursorIcon, grokIcon],
+  grokCli: [grokIcon],
   other: [],
 }

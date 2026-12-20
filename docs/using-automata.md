@@ -41,8 +41,8 @@
    (bottom left) → Settings → Plugins → Browse Directory → Add → Add Custom MCP Server, the token URL, No
    authentication), **Claude Code** (`claude mcp add --transport http <name>
    <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`),
-   **Grok Build / Cursor** (`grok mcp add` with the same arguments, or an
-   `mcpServers` entry in `~/.cursor/mcp.json`, which Grok Build reads too) and
+   **Cursor / Grok Build** (an `mcpServers` entry in `~/.cursor/mcp.json`),
+   **Grok CLI** (`grok mcp add` with the same arguments as Claude Code) and
    **Other** (`Authorization: Bearer` header first, then the token URL, the MCP
    Inspector). The browser remembers the last pill picked, so the next token
    opens on it.
