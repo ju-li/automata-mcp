@@ -152,7 +152,8 @@ const localOrigin = computed(() => {
     <div v-if="agent === 'claude'" class="min-w-0 space-y-4">
       <div v-if="oauth" class="space-y-2">
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Plugins → Find and add more plugins</strong>.</li>
+          <li>In Claude.ai or Claude Desktop, click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
+          <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Find and add more plugins</strong>.</li>
           <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
@@ -171,7 +172,8 @@ const localOrigin = computed(() => {
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, open <strong class="font-semibold">Settings → Plugins → Find and add more plugins</strong>.</li>
+          <li>In Claude.ai or Claude Desktop, click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
+          <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Find and add more plugins</strong>.</li>
           <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
@@ -190,7 +192,7 @@ const localOrigin = computed(() => {
         <div class="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3">
           <p class="text-sm">
             <strong class="font-semibold">Claude offers Request headers?</strong> Then keep the
-            token out of the URL: paste this plain URL in step 3 instead,
+            token out of the URL: paste this plain URL in step 4 instead,
           </p>
           <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
           <p class="text-sm">

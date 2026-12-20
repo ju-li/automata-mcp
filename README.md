@@ -365,8 +365,8 @@ built from it. See [Self-hosting](docs/self-hosting.md).
 1. Create a connection and pair it, link it, or enter its credentials.
 2. On its dashboard, create a **connector token** and choose what it may reach.
 3. Add the connector URL to your AI client:
-   - **Claude:** open **Settings → Plugins → Find and add more plugins → Add →
-     Add custom connector**, paste the connector URL (`/mcp/<token>`) as the
+   - **Claude:** click your profile (bottom left) → **Settings → Plugins → Find
+     and add more plugins → Add → Add custom connector**, paste the connector URL (`/mcp/<token>`) as the
      **Server URL**, and name it on the next step. Where Claude offers
      **Request headers**, paste the connection's URL (`/mcp/<connection id>` —
      one URL per connection, since Claude won't add the same URL twice) instead,
