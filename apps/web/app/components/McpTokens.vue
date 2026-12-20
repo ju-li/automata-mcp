@@ -706,7 +706,7 @@ if (props.setup) openCreate()
           :instance-id="instanceId"
           :kind="kind"
           :basics="setup ? [] : createBasics"
-          :basics-check="newLabel.trim() ? true : 'Name this AI.'"
+          :basics-check="newLabel.trim() ? true : 'Add a name.'"
           :skip-basics="setup"
           :submit-label="canManage ? 'Continue' : 'Send request'"
           :busy-label="canManage ? 'Saving…' : 'Sending…'"
@@ -718,10 +718,10 @@ if (props.setup) openCreate()
           <template #basics>
             <div class="space-y-2">
               <Label for="token-label">Name</Label>
-              <Input id="token-label" v-model="newLabel" placeholder="Claude at work" />
+              <Input id="token-label" v-model="newLabel" placeholder="Support inbox assistant" />
               <p class="text-xs text-muted-foreground">
-                The AI and where you use it. Shown in your list of connected AIs,
-                so you can tell them apart later.
+                Shown in your list of connected AIs. Name it after who uses it or
+                what it's for.
               </p>
             </div>
 
@@ -821,7 +821,7 @@ if (props.setup) openCreate()
           :kind="kind"
           start-at="review"
           :basics="editBasics"
-          :basics-check="editLabel.trim() ? true : 'Name this AI.'"
+          :basics-check="editLabel.trim() ? true : 'Add a name.'"
           :submit-label="approving ? 'Approve' : 'Save'"
           busy-label="Saving…"
           :busy="saving"

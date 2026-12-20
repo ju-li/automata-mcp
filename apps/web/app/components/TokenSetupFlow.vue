@@ -63,7 +63,7 @@ watch(steps, (list) => {
 function stepCopy(step: Step): { short: string, question: string } {
   switch (step) {
     case 'basics':
-      return { short: 'Basics', question: 'Which AI is this for?' }
+      return { short: 'Basics', question: 'Name this access' }
     case 'actions':
       return { short: 'Actions', question: 'What may it do?' }
     case 'reach':
