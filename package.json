@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",
+    "check:build": "pnpm --filter web check:build",
     "preview": "pnpm --filter web preview",
     "generate": "pnpm --filter web generate",
     "typecheck": "pnpm --filter web typecheck",
@@ -33,6 +34,7 @@
     "test:imap-body-search": "node --test apps/web/test/imap-body-search.test.mjs",
     "test:oauth": "node --test apps/web/test/oauth-rules.test.mjs",
     "test:crypto": "node --test apps/web/test/message-crypto.test.mjs",
+    "test:free-refs": "node --test apps/web/test/free-refs.test.mjs",
     "bridge:dev": "pnpm --filter telegram-bridge dev",
     "bridge:typecheck": "pnpm --filter telegram-bridge typecheck",
     "cloud:dev": "pnpm --filter cloud dev",

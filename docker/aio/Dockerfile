@@ -37,7 +37,8 @@ COPY --from=web-deps /app/node_modules ./node_modules
 COPY --from=web-deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web ./apps/web
-RUN cd apps/web && pnpm exec nuxt build
+# Same check as apps/web/Dockerfile: no unbound names in the server bundle (#456).
+RUN cd apps/web && pnpm exec nuxt build && node scripts/check-free-refs.mjs .output/server
 
 
 # ── bridge: mirrors the deps stage of apps/telegram-bridge/Dockerfile ───────
