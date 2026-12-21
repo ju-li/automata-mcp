@@ -86,6 +86,19 @@ Searching message **text** is separate: it goes to the mail server's own search
 3. When the log says `every row is sealed with the current key` for every
    email connection, remove the old key from `NUXT_ENCRYPTION_PREVIOUS_KEYS`.
 
+The names depend on where the web service runs:
+
+| Deployment | Current key | Previous keys |
+|---|---|---|
+| Docker Compose (`.env`) | `ENCRYPTION_MASTER_KEY` | `ENCRYPTION_PREVIOUS_KEYS` |
+| All-in-one image | `ENCRYPTION_MASTER_KEY` (overrides the generated `/data/secrets/ENCRYPTION_MASTER_KEY`) | `ENCRYPTION_PREVIOUS_KEYS` |
+| Railway, `pnpm dev`, anything else | `NUXT_ENCRYPTION_MASTER_KEY` | `NUXT_ENCRYPTION_PREVIOUS_KEYS` |
+
+Compose passes only the unprefixed names into the container, so a
+`NUXT_ENCRYPTION_PREVIOUS_KEYS` line in its `.env` never reaches the app. On
+the all-in-one image the old key to move is the one in
+`/data/secrets/ENCRYPTION_MASTER_KEY`, unless you had already overridden it.
+
 Removing a previous key too early is not fatal for mail: rows it sealed can't be
 read and listing them answers an error asking to retry, and within about ten minutes a sync
 fetches those headers again from the mail server. Until it has, a search can't

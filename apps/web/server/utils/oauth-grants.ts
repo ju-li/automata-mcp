@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import type { AppInstance, AppMcpToken, AppUser, Db } from './app-db'
+import type { AppInstance, AppMcpToken, AppUser, Db, OrgRole } from './app-db'
+import type { Actor } from './org'
 import { appConnectedEmail } from '../emails/account'
-import { hostOfClientKey, parseResource, validCimdUrl, verifyPkceS256 } from './oauth-rules'
+import { hostOfClientKey, OAUTH_CODE_PREFIX, parseResource, validCimdUrl, verifyPkceS256 } from './oauth-rules'
 import { scopeSchema, type ExpiryPreset } from './scope-schema'
 import {
   mintOAuthToken,
@@ -82,7 +83,7 @@ export async function mintAuthorizationCode(values: {
   tokenId?: string
   newGrant?: NewGrantPlan
 }): Promise<string> {
-  const code = `amcp_ac_${randomBytes(32).toString('base64url')}`
+  const code = `${OAUTH_CODE_PREFIX}${randomBytes(32).toString('base64url')}`
   const sql = await appDb()
   await sql`
     INSERT INTO app.oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, resource, token_id, new_grant, expires_at)
@@ -120,21 +121,52 @@ async function issuePair(tx: Db, grant: AppMcpToken, family: string): Promise<{ 
   }
 }
 
-function grantIsLive(grant: AppMcpToken): boolean {
-  if (grant.revoked) return false
-  if (grant.expires_at && new Date(grant.expires_at).getTime() <= Date.now()) return false
-  if (grant.requested_at && !grant.approved_at) return false
-  return true
-}
-
-/** The holder's actor and whether they still reach the instance. Throws 503 on a read failure. */
-async function holderReach(tx: Db, userId: string, instance: AppInstance) {
-  const [user] = await tx<AppUser[]>`SELECT id, email, name FROM app.users WHERE id = ${userId}`
-  if (!user) return undefined
-  const actor = await loadActor(user)
-  if (!actor || actor.org.id !== instance.org) return undefined
-  const reaches = await memberReaches({ role: actor.role, userId: user.id }, actor.org.id, instance)
-  return reaches ? actor : undefined
+/**
+ * The holder's actor, when they still reach the instance. One query on the
+ * exchange's own transaction — never a second pool connection while `tx`
+ * holds the grant's row lock (concurrent refreshes would starve the pool).
+ * Same facts as `loadActor` + `memberReaches`, judged by `authorizesInstance`.
+ * A read failure throws and rolls back (503).
+ */
+async function holderReach(tx: Db, userId: string, instance: AppInstance): Promise<Actor | undefined> {
+  const [row] = await tx<{
+    id: string
+    email: string
+    name?: string
+    membership_id: string
+    role: OrgRole
+    org_id: string
+    org_name: string
+    org_created?: string
+    members_create_connections: boolean
+    onboarding_for?: string
+    assigned: boolean
+  }[]>`
+    SELECT u.id, u.email, u.name,
+           m.id AS membership_id, m.role, o.id AS org_id, o.name AS org_name, o.created AS org_created,
+           o.members_create_connections, o.onboarding_for,
+           EXISTS (
+             SELECT 1 FROM app.instance_assignments a WHERE a.user_id = u.id AND a.instance = ${instance.id}
+           ) AS assigned
+    FROM app.users u
+    JOIN app.memberships m ON m.user_id = u.id
+    JOIN app.organizations o ON o.id = m.org
+    WHERE u.id = ${userId}
+  `
+  if (!row || row.org_id !== instance.org) return undefined
+  if (!authorizesInstance({ role: row.role, orgId: row.org_id }, instance.org, row.role !== 'admin' && row.assigned)) return undefined
+  return {
+    user: { id: row.id, email: row.email, name: row.name } as AppUser,
+    org: {
+      id: row.org_id,
+      name: row.org_name,
+      created: row.org_created,
+      members_create_connections: row.members_create_connections,
+      onboarding_for: row.onboarding_for,
+    },
+    role: row.role,
+    membershipId: row.membership_id,
+  }
 }
 
 /** Whether a `resource` sent to the token endpoint names this grant's connection (or the bare `/mcp`). */
@@ -228,7 +260,7 @@ export async function exchangeCode(issuer: string, input: {
     const [token] = await tx<AppMcpToken[]>`
       SELECT * FROM app.mcp_tokens WHERE id = ${code.token_id!} AND assigned_to = ${code.user_id} FOR UPDATE
     `
-    if (!token || !grantIsLive(token)) return fail('invalid_grant', 'That token is no longer active. Sign in again.')
+    if (!token || !tokenIsLive(token)) return fail('invalid_grant', 'That token is no longer active. Sign in again.')
     const [instance] = await tx<AppInstance[]>`SELECT * FROM app.instances WHERE id = ${token.instance}`
     if (!instance || !await holderReach(tx, code.user_id, instance)) {
       return fail('invalid_grant', 'Your account can no longer reach this connection.')
@@ -273,8 +305,8 @@ export async function refreshGrant(issuer: string, input: {
   const sql = await appDb()
   return await sql.begin(async (tx): Promise<{ ok: true, pair: TokenPair } | OAuthFailure> => {
     const invalid = fail('invalid_grant', 'The refresh token is invalid, expired or revoked. Sign in again.')
-    const [row] = await tx<{ hash: string, token_id: string, family: string, expires_at: string, used_at?: string, replaced_by?: string }[]>`
-      SELECT hash, token_id, family, expires_at, used_at, replaced_by
+    const [row] = await tx<{ hash: string, token_id: string, family: string, expires_at: string }[]>`
+      SELECT hash, token_id, family, expires_at
       FROM app.oauth_tokens WHERE hash = ${hashMcpToken(input.refreshToken)} AND kind = 'refresh'
     `
     if (!row) return invalid
@@ -300,7 +332,7 @@ export async function refreshGrant(issuer: string, input: {
       await tx`DELETE FROM app.oauth_tokens WHERE hash = ${current.replaced_by!}`
     }
     if (new Date(row.expires_at).getTime() <= Date.now()) return invalid
-    if (!grantIsLive(grant)) return invalid
+    if (!tokenIsLive(grant)) return invalid
     if (!resourceFits(issuer, input.resource, grant.instance)) return fail('invalid_target', 'resource does not match this grant.')
     const [instance] = await tx<AppInstance[]>`SELECT * FROM app.instances WHERE id = ${grant.instance}`
     if (!instance || !await holderReach(tx, grant.assigned_to, instance)) return invalid

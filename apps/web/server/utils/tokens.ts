@@ -73,6 +73,16 @@ export function isPendingRequest(token: Pick<AppMcpToken, 'requested_at' | 'appr
   return Boolean(token.requested_at) && !token.approved_at
 }
 
+/**
+ * Not revoked, not expired, not a pending request: a token the consent screen
+ * may offer and the token endpoint may exchange or refresh.
+ */
+export function tokenIsLive(token: Pick<AppMcpToken, 'revoked' | 'expires_at' | 'requested_at' | 'approved_at'>): boolean {
+  if (token.revoked) return false
+  if (token.expires_at && new Date(token.expires_at).getTime() <= Date.now()) return false
+  return !isPendingRequest(token)
+}
+
 function requestView(token: AppMcpToken): PublicToken['request'] {
   if (!token.requested_at) return undefined
   const status = token.approved_at ? 'approved' : token.revoked ? 'declined' : 'pending'
@@ -209,28 +219,15 @@ export interface CreateTokenInput {
 export async function createToken(input: CreateTokenInput, db?: Db): Promise<{ token: string | null, record: PublicToken }> {
   const issueSecret = input.issueSecret !== false
   const minted = issueSecret ? mintMcpToken() : null
-  const sql = db ?? await appDb()
-  const [record] = await sql<AppMcpToken[]>`
-    INSERT INTO app.mcp_tokens ${sql({
-      assigned_to: input.assignedTo,
-      created_by: input.createdBy,
-      instance: input.instanceId,
-      token_hash: minted?.hash ?? unseenTokenHash(),
-      label: input.label.trim() || 'Untitled token',
-      expires_at: expiryFromPreset(input.preset),
-      revoked: false,
-      send_disclaimer: input.sendDisclaimer ?? null,
-      secret_issued: issueSecret,
-      ...scopeFields(input.scope),
-    })}
-    RETURNING *
-  `
-
-  return { token: minted?.token ?? null, record: toPublicToken(record!) }
+  const record = await insertToken(input, {
+    token_hash: minted?.hash ?? unseenTokenHash(),
+    secret_issued: issueSecret,
+  }, db ?? await appDb())
+  return { token: minted?.token ?? null, record: toPublicToken(record) }
 }
 
 /** A new OAuth grant: an approval on the consent screen, exchanged for its first tokens. */
-export interface CreateOAuthGrantInput extends Omit<CreateTokenInput, 'createdBy'> {
+export interface CreateOAuthGrantInput extends Omit<CreateTokenInput, 'createdBy' | 'issueSecret'> {
   clientId: string
   /** `clientKeyFor()`: finds this grant again on the next sign-in from the same client. */
   clientKey: string
@@ -244,19 +241,30 @@ export interface CreateOAuthGrantInput extends Omit<CreateTokenInput, 'createdBy
  * and issued to the member who approved it. Pass the exchange's transaction.
  */
 export async function createOAuthGrant(input: CreateOAuthGrantInput, db: Db): Promise<AppMcpToken> {
+  return await insertToken({ ...input, createdBy: input.assignedTo }, {
+    token_hash: unseenTokenHash(),
+    secret_issued: true,
+    oauth_client_id: input.clientId,
+    oauth_client_key: input.clientKey,
+  }, db)
+}
+
+/** The one `mcp_tokens` INSERT: what every new token has in common, plus how its secret (or client) is set. */
+async function insertToken(
+  input: Omit<CreateTokenInput, 'issueSecret'>,
+  credential: { token_hash: string, secret_issued: boolean, oauth_client_id?: string, oauth_client_key?: string },
+  db: Db,
+): Promise<AppMcpToken> {
   const [record] = await db<AppMcpToken[]>`
     INSERT INTO app.mcp_tokens ${db({
       assigned_to: input.assignedTo,
-      created_by: input.assignedTo,
+      created_by: input.createdBy,
       instance: input.instanceId,
-      token_hash: unseenTokenHash(),
       label: input.label.trim() || 'Untitled token',
       expires_at: expiryFromPreset(input.preset),
       revoked: false,
       send_disclaimer: input.sendDisclaimer ?? null,
-      secret_issued: true,
-      oauth_client_id: input.clientId,
-      oauth_client_key: input.clientKey,
+      ...credential,
       ...scopeFields(input.scope),
     })}
     RETURNING *
@@ -269,13 +277,6 @@ export function unseenTokenHash(): string {
   return hashMcpToken(`unissued_${randomBytes(32).toString('base64url')}`)
 }
 
-/**
- * Change a token's scope without reissuing it.
- *
- * The connector already configured in Claude keeps working; only what it may
- * reach changes, from the next request onward. Scope is read fresh on every MCP
- * request, so there is nothing to invalidate.
- */
 /**
  * Issue a new secret for an existing token, leaving everything else alone.
  *
@@ -290,9 +291,22 @@ export function unseenTokenHash(): string {
  * into a new secret that is already dead on arrival. `last_used_at` stays as
  * well: it is the row's audit trail, not the secret's.
  *
- * The plaintext is returned here and nowhere else, exactly as at creation.
+ * The plaintext is returned here and nowhere else, exactly as at creation —
+ * and only to the token's holder (`actorId` must be `assigned_to`).
  */
-export async function rotateToken(token: AppMcpToken): Promise<{ token: string, record: PublicToken }> {
+export async function rotateToken(token: AppMcpToken, actorId: string): Promise<{ token: string, record: PublicToken }> {
+  // Holder only. A new secret is the credential itself, so whoever rotates
+  // holds it: letting a manager rotate a colleague's token hands them a
+  // working secret issued to someone else — with OAuth on, the very first one,
+  // since new tokens are minted without one. A manager who wants a token to
+  // stop working revokes it.
+  if (token.assigned_to !== actorId) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Only the person this token is for can get a new secret for it. '
+        + 'To stop it working, revoke it instead.',
+    })
+  }
   if (isPendingRequest(token) && !token.revoked) {
     throw createError({
       statusCode: 422,
@@ -328,6 +342,13 @@ export async function rotateToken(token: AppMcpToken): Promise<{ token: string, 
   return { token: plaintext, record: toPublicToken(record) }
 }
 
+/**
+ * Change a token's scope without reissuing it.
+ *
+ * The connector already configured in Claude keeps working; only what it may
+ * reach changes, from the next request onward. Scope is read fresh on every MCP
+ * request, so there is nothing to invalidate.
+ */
 export async function updateTokenScope(
   token: AppMcpToken,
   scope: McpScope,

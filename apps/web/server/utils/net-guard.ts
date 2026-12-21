@@ -244,15 +244,16 @@ async function ownTargets(): Promise<OwnTarget[]> {
   // as the primaries are (added above from their own settings). A malformed list
   // refuses to start at boot; should it ever throw here instead, the throw fails
   // the check closed — never skipped.
-  for (const server of deploymentEvolutionServers()) {
-    if (server.name === PRIMARY_EVOLUTION_SERVER) continue
-    sources.push({ raw: server.url, what: `this app's Evolution server "${server.name}"`, defaultPort: 80 })
-    if (server.databaseUrl) sources.push({ raw: server.databaseUrl, what: `the database of Evolution server "${server.name}"`, defaultPort: 5432 })
-  }
-  for (const bridge of deploymentTelegramBridges()) {
-    if (bridge.name === PRIMARY_TELEGRAM_BRIDGE) continue
-    sources.push({ raw: bridge.url, what: `this app's Telegram bridge "${bridge.name}"`, defaultPort: 80 })
-    if (bridge.databaseUrl) sources.push({ raw: bridge.databaseUrl, what: `the database of Telegram bridge "${bridge.name}"`, defaultPort: 5432 })
+  const extraSets = [
+    { noun: 'Evolution server', backends: deploymentEvolutionServers() },
+    { noun: 'Telegram bridge', backends: deploymentTelegramBridges() },
+  ]
+  for (const { noun, backends } of extraSets) {
+    for (const backend of backends) {
+      if (backend.name === PRIMARY_BACKEND) continue
+      sources.push({ raw: backend.url, what: `this app's ${noun} "${backend.name}"`, defaultPort: 80 })
+      if (backend.databaseUrl) sources.push({ raw: backend.databaseUrl, what: `the database of ${noun} "${backend.name}"`, defaultPort: 5432 })
+    }
   }
 
   const targets: OwnTarget[] = []

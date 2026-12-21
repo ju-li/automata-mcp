@@ -29,7 +29,7 @@ export default defineNitroPlugin(() => {
     throw error
   }
 
-  if (servers.length > 1) console.log(`[evolution] deployment servers: ${describeEvolutionServers(servers)}`)
+  if (servers.length > 1) console.log(`[evolution] deployment servers: ${describeDeploymentBackends(servers)}`)
 
   // Only the primary can lack one: an extra entry without it refuses to start.
   if (!evolutionServersWithoutDatabase().length) return

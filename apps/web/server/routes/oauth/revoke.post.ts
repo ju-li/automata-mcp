@@ -1,3 +1,5 @@
+import { OAUTH_FAMILY_PREFIX } from '../../utils/oauth-rules'
+
 /**
  * RFC 7009 token revocation (#413). A client signing out ends its grant: the
  * token's OAuth sessions are deleted and the token row revoked, as Revoke in
@@ -13,14 +15,13 @@ export default defineEventHandler(async (event) => {
   if (presented.conflict) return oauthError(event, presented.basic ? 401 : 400, 'invalid_client', 'The client id does not match.')
   if (!form.token) return oauthError(event, 400, 'invalid_request', 'token is required.')
   // Only our own token shapes are looked up; anything else was never ours.
-  if (form.token.startsWith('amcp_')) {
+  if (form.token.startsWith(OAUTH_FAMILY_PREFIX)) {
     try {
       await revokeByToken(form.token, presented.clientId)
     }
     catch (error) {
       console.error('[oauth] revocation failed:', (error as Error)?.message ?? error)
-      setResponseStatus(event, 503)
-      return { error: 'temporarily_unavailable', error_description: 'Try again shortly.' }
+      return oauthError(event, 503, 'temporarily_unavailable', 'Try again shortly.')
     }
   }
   return {}

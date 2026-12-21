@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const body = z.object({
   params: z.record(z.string(), z.unknown()),
-  action: z.enum(['grant', 'collect', 'request', 'deny']),
+  action: z.enum(['grant', 'collect', 'request']),
   /** The connection, when the connector URL named none (bare `/mcp`). */
   instance: z.string().min(1).optional(),
   /** `collect`: which of the member's own tokens this client takes over. */
@@ -23,7 +23,8 @@ const body = z.object({
  * - `request` (members who cannot mint): an ordinary token request, mailed to
  *   the approvers; the client is told `access_denied`, and connecting again
  *   once it is approved collects it.
- * - `deny`: `access_denied`.
+ *
+ * Cancelling needs no call: the page follows `info`'s `cancelUrl`.
  *
  * Answers `{ redirect }` — the client's redirect URI with `code` or `error`,
  * `state` and `iss` — which the page follows. Same-origin only.
@@ -38,7 +39,6 @@ export default defineEventHandler(async (event) => {
   const checked = await checkAuthorizeRequest(parsed.params, actor.user.id)
   if (!checked.ok) return { redirect: checked.redirect }
   const request = checked.request
-  if (parsed.action === 'deny') return { redirect: deniedRedirect(request) }
 
   const instanceId = request.resource.instance ?? parsed.instance
   if (request.resource.instance && parsed.instance && parsed.instance !== request.resource.instance) {
@@ -73,6 +73,13 @@ export default defineEventHandler(async (event) => {
     return { requested: true, notified, redirect: deniedRedirect(request, 'access requested; connect again once it is approved') }
   }
 
+  const codeFor = {
+    clientId: request.client.id,
+    userId: actor.user.id,
+    redirectUri: request.redirectUri,
+    codeChallenge: request.codeChallenge,
+    resource: request.resource.resource,
+  }
   let code: string
   if (parsed.action === 'grant') {
     if (!manages) {
@@ -86,11 +93,7 @@ export default defineEventHandler(async (event) => {
     const sql = await appDb()
     await assertCanAdd(sql, actor.org.id, 'token')
     code = await mintAuthorizationCode({
-      clientId: request.client.id,
-      userId: actor.user.id,
-      redirectUri: request.redirectUri,
-      codeChallenge: request.codeChallenge,
-      resource: request.resource.resource,
+      ...codeFor,
       newGrant: {
         instance: instance.id,
         label,
@@ -103,14 +106,7 @@ export default defineEventHandler(async (event) => {
   else {
     const token = parsed.tokenId ? await ownLiveToken(actor, instance.id, parsed.tokenId) : undefined
     if (!token) throw createError({ statusCode: 404, statusMessage: 'That token is not one of your active tokens on this connection.' })
-    code = await mintAuthorizationCode({
-      clientId: request.client.id,
-      userId: actor.user.id,
-      redirectUri: request.redirectUri,
-      codeChallenge: request.codeChallenge,
-      resource: request.resource.resource,
-      tokenId: token.id,
-    })
+    code = await mintAuthorizationCode({ ...codeFor, tokenId: token.id })
   }
   touchClient(request.client.id)
   return { redirect: clientRedirect(request.redirectUri, request.issuer, request.state, { code }) }

@@ -81,9 +81,7 @@ const { isPending: freshCounts, start: startFreshCounts } = useTimeoutFn(() => {
 const { data, refresh, error: statusError } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
 })
-watch(statusError, (error) => {
-  if (props.setup && isNotFound(error)) emit('gone')
-}, { immediate: true })
+const checkGone = useSetupGone(() => props.setup, () => emit('gone'), statusError)
 
 const state = computed<ConnectionState>(() => data.value?.state ?? 'unknown')
 const connected = computed(() => state.value === 'open')
@@ -150,7 +148,7 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
   }
   catch (error) {
     // Transient. The next tick retries — unless the connection is gone.
-    if (props.setup && isNotFound(error)) emit('gone')
+    checkGone(error)
   }
 }, 2000, { immediate: false })
 

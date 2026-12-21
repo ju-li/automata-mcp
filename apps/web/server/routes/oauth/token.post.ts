@@ -53,7 +53,6 @@ export default defineEventHandler(async (event) => {
   catch (error) {
     // Logged with no request detail: the form holds codes and tokens.
     console.error(`[oauth] token request (${form.grant_type}) failed:`, (error as Error)?.message ?? error)
-    setResponseStatus(event, 503)
-    return { error: 'temporarily_unavailable', error_description: 'Try again shortly.' }
+    return oauthError(event, 503, 'temporarily_unavailable', 'Try again shortly.')
   }
 })

@@ -37,10 +37,17 @@ export const SEALED_VERSION = 1
 export const TOKENIZER_VERSION = 1
 
 const KEY_BYTES = 32
-const KEY_ID_BYTES = 4
+export const KEY_ID_BYTES = 4
 const NONCE_BYTES = 12
 const TAG_BYTES = 16
 const HEADER_BYTES = 1 + KEY_ID_BYTES + NONCE_BYTES
+
+/**
+ * Where the key id starts in a sealed value, counted from 1 as SQL's
+ * `substring(… FROM … FOR KEY_ID_BYTES)` counts: byte 1 is the version. For
+ * queries that find rows sealed with some other key without opening them.
+ */
+export const KEY_ID_SQL_START = 2
 
 /** Longest word, in code points, the tokenizer keeps; longer words are cut here on both sides. */
 export const MAX_TOKEN_WORD = 32

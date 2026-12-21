@@ -61,7 +61,7 @@ function fromRow(row: AppOAuthClient): OAuthClient {
 }
 
 /** The client's kind by its id's shape, or undefined for an id that can be neither. */
-export function clientKindOf(clientId: unknown): 'cimd' | 'dcr' | undefined {
+function clientKindOf(clientId: unknown): 'cimd' | 'dcr' | undefined {
   if (typeof clientId !== 'string') return undefined
   if (/^oac_[A-Za-z0-9_-]{20,64}$/.test(clientId)) return 'dcr'
   if (validCimdUrl(clientId)) return 'cimd'
@@ -108,16 +108,6 @@ export async function registerClient(
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
   }
-}
-
-/**
- * The client a stored id names, with no fetch — what the token and revoke
- * endpoints use. Undefined when we have no row for it.
- */
-export async function storedClient(clientId: string): Promise<OAuthClient | undefined> {
-  const sql = await appDb()
-  const [row] = await sql<AppOAuthClient[]>`SELECT * FROM app.oauth_clients WHERE id = ${clientId}`
-  return row ? fromRow(row) : undefined
 }
 
 /** One fetch per document URL at a time; concurrent consent screens share it. */

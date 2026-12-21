@@ -28,7 +28,6 @@ import { assertNever } from '#shared/connection'
  * The run in progress carries on through `welcome:active`, which lasts for this
  * page load only; middleware/auth.global.ts reads it.
  */
-type Step = OnboardingStep
 
 const route = useRoute()
 const { user, onboarding, refresh: refreshSession } = useSession()
@@ -95,7 +94,7 @@ async function start() {
 }
 watch(kind, (picked) => { if (picked) void start() })
 
-const step = computed<Step>(() => {
+const step = computed<OnboardingStep>(() => {
   const k = connectionKind.value
   if (!connectionId.value || !k) return kind.value ? 'details' : 'pick'
   const asked = route.query.step
@@ -122,7 +121,7 @@ const currentIndex = computed(() => steps.value.findIndex(s => s.id === step.val
  * back to the form would create a second connection, so the first of them
  * (scan, or token for a database or mailbox) has none.
  */
-const previousStep = computed<Step | undefined>(() => {
+const previousStep = computed<OnboardingStep | undefined>(() => {
   const before = steps.value[currentIndex.value - 1]?.id
   return before === 'pair' || before === 'token' ? before : undefined
 })
@@ -137,7 +136,7 @@ watch(step, (shown) => {
   })
 }, { immediate: true })
 
-function goTo(next: Step) {
+function goTo(next: OnboardingStep) {
   return navigateTo({ query: { connection: connectionId.value, step: next } })
 }
 

@@ -34,9 +34,6 @@ const props = withDefaults(defineProps<{
  * (pages/welcome.vue) follows both.
  */
 const emit = defineEmits<{ created: [], skip: [] }>()
-// Before the first `await` below: exposed after it, a parent's template ref
-// has already resolved without it. `openCreate` is a hoisted declaration.
-defineExpose({ openCreate })
 
 /** The create flow, written once: a dialog on the dashboard, inline in setup. */
 const [DefineCreateFlow, ReuseCreateFlow] = createReusableTemplate()
@@ -106,10 +103,6 @@ interface TokenRow {
   oauthClient?: { name?: string, host: string, verified: boolean }
 }
 
-type ExpiryChoice = '30d' | '90d' | '1y' | 'never'
-
-const EXPIRY_CHOICES: ExpiryChoice[] = ['30d', '90d', '1y', 'never']
-const EXPIRY_WORDS: Record<ExpiryChoice, string> = { '30d': 'In 30 days', '90d': 'In 90 days', '1y': 'In 1 year', 'never': 'Never' }
 const EXPIRY_AFTER_APPROVAL_WORDS: Record<ExpiryChoice, string> = {
   '30d': '30 days after approval',
   '90d': '90 days after approval',
@@ -856,8 +849,7 @@ if (props.setup) openCreate()
       :token="howToToken"
       :just-created="howToJustCreated"
       :held-by="howTo && howTo.assignedTo.id !== user?.id ? (howTo.assignedTo.email || 'a colleague') : undefined"
-      :can-generate="!generateBlock"
-      :cannot-generate-reason="generateBlock"
+      :generate-block="generateBlock"
       :generating="generating"
       @update:open="value => { if (!value) closeHowTo() }"
       @generate="requestGenerate"

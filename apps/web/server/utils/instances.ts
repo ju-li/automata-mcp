@@ -201,13 +201,16 @@ export function generateInstanceName(): string {
  * after they are read — the same rule chat scope and the Postgres table
  * allowlist follow, and it is what keeps this from becoming an enumeration
  * surface: a member must not learn the size or the labels of the estate.
+ *
+ * `only` narrows it to one connection, inside the same predicate (the consent
+ * screen, when the connector URL names one).
  */
-export async function listInstancesForActor(actor: Actor): Promise<AppInstance[]> {
+export async function listInstancesForActor(actor: Actor, only?: string): Promise<AppInstance[]> {
   const sql = await appDb()
 
   if (actor.role === 'admin') {
     return await sql<AppInstance[]>`
-      SELECT * FROM app.instances WHERE org = ${actor.org.id} ORDER BY created
+      SELECT * FROM app.instances WHERE org = ${actor.org.id} ${only ? sql`AND id = ${only}` : sql``} ORDER BY created
     `
   }
 
@@ -217,7 +220,7 @@ export async function listInstancesForActor(actor: Actor): Promise<AppInstance[]
   return await sql<AppInstance[]>`
     SELECT i.* FROM app.instances i
     JOIN app.instance_assignments a ON a.instance = i.id AND a.user_id = ${actor.user.id}
-    WHERE i.org = ${actor.org.id}
+    WHERE i.org = ${actor.org.id} ${only ? sql`AND i.id = ${only}` : sql``}
     ORDER BY i.created
   `
 }

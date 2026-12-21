@@ -59,7 +59,7 @@ services:
       NUXT_EMAIL_VERIFICATION: ${EMAIL_VERIFICATION:-auto}
 
       # OAuth sign-in for MCP clients. Empty = on whenever NUXT_PUBLIC_APP_URL
-      # is https; `off` turns it off. See docs/self-hosting.md "OAuth sign-in".
+      # is https (or loopback http, e.g. localhost); `off` turns it off. See docs/self-hosting.md "OAuth sign-in".
       NUXT_OAUTH: ${OAUTH:-}
 
       # Private and loopback connection targets. Off unless set; see

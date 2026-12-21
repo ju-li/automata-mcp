@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   cleanClientName,
   clientHost,
+  redirectHost,
   clientKeyFor,
   hostOfClientKey,
   isTokenShaped,
@@ -219,6 +220,9 @@ test('client key and display host', () => {
   assert.deepEqual(clientHost(dcr, 'https://www.cursor.com/cb'), { host: 'www.cursor.com', verified: false })
   assert.deepEqual(clientHost(dcr, 'http://127.0.0.1:8787/cb'), { host: '127.0.0.1', verified: false })
   assert.deepEqual(clientHost(dcr, 'cursor://x/cb'), { host: 'cursor:', verified: false })
+  assert.equal(redirectHost('https://chatgpt.com/connector/oauth/cb'), 'chatgpt.com')
+  assert.equal(redirectHost('http://localhost:5555/callback'), 'localhost')
+  assert.equal(redirectHost('not a uri'), '')
 
   assert.equal(hostOfClientKey(CLAUDE), 'claude.ai')
   assert.equal(hostOfClientKey('https://www.cursor.com'), 'www.cursor.com')

@@ -8,8 +8,12 @@
 export default defineEventHandler((event) => {
   if (event.method !== 'OPTIONS') return
   const [pathname = ''] = event.path.split('?')
-  const machine = /^\/oauth\/(?:token|register|revoke)\/?$/.test(pathname)
-  if (!machine && !pathname.startsWith('/.well-known/oauth-') && pathname !== '/.well-known/openid-configuration') return
+  // `isOAuthMachinePath` covers the three endpoints and every `/.well-known/`
+  // document; CORS answers only OAuth's own documents among the latter.
+  const oauth = pathname.startsWith('/.well-known/')
+    ? pathname.startsWith('/.well-known/oauth-') || pathname === '/.well-known/openid-configuration'
+    : isOAuthMachinePath(pathname)
+  if (!oauth) return
   if (!oauthIssuer()) return
   setOAuthCors(event)
   setResponseStatus(event, 204)

@@ -114,7 +114,13 @@ export interface SealedHeaderColumns {
   search_tokens: string[]
 }
 
-const addressText = (list: MailAddress[]) => list.flatMap(a => [a.name ?? '', a.address ?? '']).join(' ')
+const addressWords = (list: MailAddress[]) => list.flatMap(a => [a.name ?? '', a.address ?? ''])
+const addressText = (list: MailAddress[]) => addressWords(list).join(' ')
+
+/** Every name and address on a message's From, To and Cc: what its `f` and `t` tokens are made from. */
+export function headerAddressWords(headers: MailHeaders): string[] {
+  return addressWords([...headers.from, ...headers.to, ...headers.cc])
+}
 
 /**
  * Seal one message's headers under the connection's current key. Tokens are

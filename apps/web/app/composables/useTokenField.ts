@@ -7,9 +7,8 @@ import type { ComputedRef, InjectionKey } from 'vue'
  */
 export interface TokenFieldContext {
   known: ComputedRef<boolean>
-  canGenerate: ComputedRef<boolean>
-  /** Why not, shown in the field when `canGenerate` is false. */
-  reason: ComputedRef<string | undefined>
+  /** Why this viewer may not generate a token, shown in the field; unset when they may. */
+  generateBlock: ComputedRef<string | undefined>
   generating: ComputedRef<boolean>
   generate: () => void
 }
