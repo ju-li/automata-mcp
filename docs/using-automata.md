@@ -164,10 +164,10 @@ comes back.
 | `send-telegram-poll` | Telegram | **write** | Send a native poll (question ≤ 300 chars, 2–12 options ≤ 100 chars), addressed like `send-telegram-message`; `type: "quiz"` with `correctOptionIndex` reveals the correct answer after voting and can carry an `explanation` (≤ 200 chars). Needs a bridge from this release or later |
 | `create-upload-link` | WhatsApp, Telegram | **write** | A one-time link (15 minutes, one file, sent once) to upload a file for the media sends: the user opens it in a browser and picks the file, or the client POSTs the bytes. Returns the `uploadId` the send tools take. Anyone holding the link can fill it, so it is treated like a password |
 | `download-telegram-media` | Telegram | read, **opt-in** | The file a message carries — photo, video, video note, voice, audio, sticker, document — by `chatId` and message `id` from `read-telegram-messages` (messages with a file carry `media`); same delivery as `download-whatsapp-media`: up to 5 MiB inline, up to 25 MiB as a 10-minute link only the same token can follow; ticked separately |
-| `get-mailbox-status` | Email | read | Which mailbox, whether its sync works, when it last ran, and which folders are still backfilling |
+| `get-mailbox-status` | Email | read | Which mailbox, whether its sync works, when it last ran, which folders are still backfilling, and whether the mail server can search inside messages (`bodySearch`, see [Email connections](imap.md)) |
 | `list-mail-folders` | Email | read | Folders in scope with synced and unread counts; skipped folders (All Mail, Junk, Trash) marked `synced: false` |
 | `list-emails` | Email | read | Headers newest first from one folder or all in scope, 1–100 per page (default 25); filters for date, unread, flagged, attachments |
-| `search-emails` | Email | read | `from`, `to`, `subject` against synced headers and `text` through the mail server's own search; filters for date, unread, attachments; 1–100 per page (default 25) |
+| `search-emails` | Email | read | `from`, `to`, `subject` against synced headers — each word matches a whole word or the start of one (3+ letters), never the middle ([Encryption at rest](encryption.md#searching-encrypted-headers)) — and `text` through the mail server's own search. On a server found unable to search message text, `text` is not applied and the answer says so (`bodySearch.supported: false`) — see [Email connections](imap.md). Filters for date, unread, attachments; 1–100 per page (default 25) |
 | `read-email` | Email | read | One email's headers, body as plain text (fetched live, never stored) and attachment list; `maxChars` 500–100 000 (default 20 000), continued with `offset` |
 | `get-email-attachment` | Email | read | One attachment, fetched live: images as images, text as text, other files embedded — always the whole file; 10 MiB cap by default |
 | `create-email-draft` | Email | **write** | Saves an unsent plain-text draft in the Drafts folder, optionally threaded as a reply; never sends |
@@ -308,8 +308,9 @@ are kept per token. A member sees this for their own tokens; whoever manages the
 connection (an admin, or the member who created it) for all of them.
 
 A client whose name first appears more than a day after the token's first client
-gets a **New client** label for two weeks. If you don't recognise it, issue the
-token a new secret. It's a hint only: a client can call itself anything, so a
+gets a **New client** label for two weeks. If you don't recognise it, generate a
+new token for it (**Generate token** in that AI's steps), or, for an app that
+signed in, **Disconnect** it. It's a hint only: a client can call itself anything, so a
 token without the label isn't proven safe, and nothing about access depends on
 these names.
 

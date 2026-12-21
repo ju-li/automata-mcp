@@ -95,6 +95,8 @@ ignored. `PORT` is the one extra; it has no line there.
 | `EMAIL_VERIFICATION` | `auto` / `required` / `off` — see [Email verification](#email-verification) |
 | `OAUTH` | `off` turns off sign-in for AI apps — see [OAuth sign-in](#oauth-sign-in) |
 | `MCP_RATE_TOKEN_PER_MINUTE`, `MCP_RATE_ORG_PER_MINUTE`, `MCP_RATE_EXPENSIVE_PER_MINUTE`, `REDIS_URL` | [MCP rate limits](#mcp-rate-limits) and where their counts live |
+| `ENCRYPTION_MASTER_KEY`, `ENCRYPTION_PREVIOUS_KEYS` | replace the generated key in `/data/secrets`, or rotate it — see [Encryption at rest](encryption.md#rotating-the-key) |
+| `MEDIA_MAX_BYTES`, `MEDIA_INLINE_MAX_BYTES`, `MEDIA_URL_SECRET` | media download limits and the signing secret for download links — see `.env.example` |
 | `PORT` | the web app's port inside the container (default 3000) |
 
 `ALLOW_PRIVATE_TARGETS=true` (or `NUXT_ALLOW_PRIVATE_TARGETS=true`) reaches
@@ -444,14 +446,16 @@ has.
 | `instance_assignments` | "may use, not manage" grants to members |
 | `invitations` | SHA-256 of the invitation code, address, role, expiry |
 | `invitation_instances` | connections pre-assigned to a pending member invitation, turned into assignments when it is accepted |
-| `mcp_tokens` | SHA-256 of the connector token, holder, scope, expiry, `last_used_at` |
+| `mcp_tokens` | SHA-256 of the connector token, holder, scope, expiry, `last_used_at`; a row with `oauth_client_id` set is an AI app's sign-in (a grant) |
+| `oauth_clients`, `oauth_codes`, `oauth_tokens` | [OAuth sign-in](#oauth-sign-in): the AI apps seen, single-use authorization codes, and access and refresh tokens — every code and token as SHA-256 only |
+| `send_uploads` | one-file upload links from `create-upload-link` — SHA-256 of the link's secret, expiry (15 minutes); the bytes are cleared once a send claims them |
 | `mcp_token_clients`, `mcp_tool_calls` | which MCP clients used each token, and the Telemetry tool-call history (kept 30 days) |
 | `whatsapp_groups`, `whatsapp_group_scans` | WhatsApp group names and sizes from slow, one-group-at-a-time lookups, and when each account last ran them — see [WhatsApp](whatsapp.md) |
 | `totp_credentials`, `webauthn_credentials`, `recovery_codes`, `mfa_challenges` | second sign-in factors — see [Two-factor authentication](two-factor.md) |
 | `email_verifications` | signups and address changes waiting to be confirmed — see [Email verification](#email-verification) |
 | `password_resets` | password resets waiting to be used — SHA-256 of the link and of the code, attempts, expiry (30 minutes); one per account — see [Password reset](#password-reset) |
 | `mail_sync_state`, `mail_folders`, `mail_messages` | synced IMAP headers, encrypted, never bodies — see [Email (IMAP) connections](imap.md) |
-| `hosted_events`, `entitlement_defaults` | the hosted offering only; empty on a self-hosted deployment — see [billing.md](billing.md) |
+| `hosted_events`, `entitlement_defaults`, `mcp_weekly_usage` | the hosted offering only; empty on a self-hosted deployment — see [billing.md](billing.md) |
 
 An `instances` row carries, by kind:
 

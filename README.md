@@ -91,7 +91,7 @@ All clients and connection methods: <https://www.getautomata.app/docs/clients>.
 
 Use the hosted version, or self-host with Railway or Docker.
 
-- **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). The MCP endpoint is `https://mcp.getautomata.app/mcp`.
+- **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). Each connection's MCP URL is `https://mcp.getautomata.app/mcp/<connection id>`, shown in the app.
 - **Railway (one click):**
   <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
 - **Docker (single container):**
@@ -142,7 +142,7 @@ Details: <https://www.getautomata.app/docs/permissions>.
 
 Automata's PostgreSQL connector is a remote MCP server for Claude, ChatGPT,
 Cursor and other clients that support streamable HTTP, hosted at
-`https://mcp.getautomata.app/mcp` or self-hosted on your own domain.
+`https://mcp.getautomata.app` or self-hosted on your own domain.
 
 - **Table allowlists.** A token can be limited to listed tables. Every
   statement's query plan is checked against that list before a row is read,
@@ -346,7 +346,7 @@ generated into the volume on first boot. Back up the volume; see
 ```bash
 git clone https://github.com/ju-li/automata-mcp.git && cd automata-mcp
 cp .env.selfhost.example .env
-for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY; do
+for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY ENCRYPTION_MASTER_KEY; do
   echo "$k=$(openssl rand -hex 32)"; done >> .env
 
 docker compose up -d                                         # database and email connections
@@ -410,7 +410,7 @@ pnpm install
 pnpm services:up            # Postgres (add :whatsapp or :telegram for those stacks)
 pnpm dev                    # web app on http://localhost:3000
 pnpm typecheck              # also: pnpm bridge:typecheck, pnpm cloud:typecheck
-pnpm test:emails            # account-email snapshot tests
+pnpm test:emails            # one of the pnpm test:* checks (see package.json)
 ```
 
 Local setup, networking and the Linux firewall rule are in
@@ -424,16 +424,17 @@ Local setup, networking and the Linux firewall rule are in
   [self-hosting](docs/self-hosting.md), [Railway](docs/deploy-railway.md),
   [using Automata](docs/using-automata.md), [WhatsApp](docs/whatsapp.md),
   [Telegram](docs/telegram.md), [email](docs/imap.md),
-  [PostgreSQL](docs/postgres.md), [alerts](docs/alerts.md),
-  [two-factor](docs/two-factor.md), [releases](docs/releases.md),
+  [PostgreSQL](docs/postgres.md), [encryption](docs/encryption.md),
+  [alerts](docs/alerts.md), [two-factor](docs/two-factor.md),
+  [billing](docs/billing.md), [releases](docs/releases.md),
   [development](docs/development.md)
 
 ## Contributing
 
 Issues and pull requests are welcome at
 <https://github.com/ju-li/automata-mcp>. Before opening a pull request, run
-`pnpm typecheck`, `pnpm bridge:typecheck`, `pnpm cloud:typecheck`,
-`pnpm test:emails` and `pnpm listings:check`; these are the repository's
+`pnpm typecheck`, `pnpm bridge:typecheck`, `pnpm cloud:typecheck`, every
+`pnpm test:*` script and `pnpm listings:check`; these are the repository's
 automated checks.
 
 ## License
