@@ -1,11 +1,4 @@
 /**
- * What the tokens table is able to show. The plaintext is returned exactly once,
- * at mint time, and only its SHA-256 hash is stored — so every URL built for an
- * existing token is a shape, not a working address.
- */
-export const MASKED_TOKEN = `wamcp_${'•'.repeat(12)}`
-
-/**
  * The one place the connector URL is built. `NUXT_PUBLIC_APP_URL` is what every
  * token handed out points at; get it wrong in one component and only that
  * component's users are misdirected.
@@ -22,12 +15,9 @@ export function useConnectorUrl() {
    * attach an Authorization header, and Claude.ai's can only in organizations
    * with its Request headers beta, so the token has to ride in the URL. Legacy
    * fallback — `bearerUrl` is preferred where the client can send a header.
-   *
-   * Falls back to the mask when the token is unknown, which is every case but
-   * the reveal dialog.
    */
-  function connectorUrl(token?: string | null) {
-    return `${origin.value}/mcp/${token || MASKED_TOKEN}`
+  function connectorUrl(token: string) {
+    return `${origin.value}/mcp/${token}`
   }
 
   /**

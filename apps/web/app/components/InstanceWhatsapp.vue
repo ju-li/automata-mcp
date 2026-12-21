@@ -98,9 +98,7 @@ const freshCounts = ref(false)
 const { data, refresh, error: statusError } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
 })
-watch(statusError, (error) => {
-  if (props.setup && isNotFound(error)) emit('gone')
-}, { immediate: true })
+const checkGone = useSetupGone(() => props.setup, () => emit('gone'), statusError)
 
 /**
  * The QR poll reports state far more often than the status fetch does, so it is
@@ -265,7 +263,7 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     // Transient. The next tick retries; a hard failure surfaces on the status
     // poll — which is paused while pairing, so a connection gone meanwhile is
     // caught here.
-    if (props.setup && isNotFound(error)) emit('gone')
+    checkGone(error)
   }
 }, 2000, { immediate: false })
 

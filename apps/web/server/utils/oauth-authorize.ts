@@ -6,6 +6,7 @@ import {
   clientHost,
   clientKeyFor,
   parseResource,
+  redirectHost,
   redirectLeavesClientHost,
   redirectMatches,
   validPkceChallenge,
@@ -156,31 +157,9 @@ export interface ConsentInfo {
   cancelUrl: string
 }
 
-function isLive(token: AppMcpToken): boolean {
-  if (token.revoked) return false
-  if (token.expires_at && new Date(token.expires_at).getTime() <= Date.now()) return false
-  return !token.requested_at || Boolean(token.approved_at)
-}
-
-/** The connections this actor reaches, narrowed to one when the request names it. */
-async function reachableConnections(actor: Actor, only?: string): Promise<AppInstance[]> {
-  const sql = await appDb()
-  if (actor.role === 'admin') {
-    return await sql<AppInstance[]>`
-      SELECT * FROM app.instances WHERE org = ${actor.org.id} ${only ? sql`AND id = ${only}` : sql``} ORDER BY created
-    `
-  }
-  return await sql<AppInstance[]>`
-    SELECT i.* FROM app.instances i
-    JOIN app.instance_assignments a ON a.instance = i.id AND a.user_id = ${actor.user.id}
-    WHERE i.org = ${actor.org.id} ${only ? sql`AND i.id = ${only}` : sql``}
-    ORDER BY i.created
-  `
-}
-
 /** Everything the consent screen shows. Reads only; spends nothing. */
 export async function consentInfo(actor: Actor, request: AuthorizeRequest): Promise<ConsentInfo> {
-  const instances = await reachableConnections(actor, request.resource.instance)
+  const instances = await listInstancesForActor(actor, request.resource.instance)
   const sql = await appDb()
   const ids = instances.map(i => i.id)
   const tokens = ids.length
@@ -191,14 +170,13 @@ export async function consentInfo(actor: Actor, request: AuthorizeRequest): Prom
       `
     : []
   const { host, verified } = clientHost(request.client, request.redirectUri)
-  const redirectHost = clientHost({ id: 'oac_', kind: 'dcr' }, request.redirectUri).host
   return {
     client: {
       name: request.client.name,
       host,
       verified,
       redirectElsewhere: request.client.kind === 'cimd' && redirectLeavesClientHost(request.client.id, request.redirectUri),
-      redirectHost,
+      redirectHost: redirectHost(request.redirectUri),
     },
     account: { email: actor.user.email },
     resourceFixed: request.resource.instance !== undefined,
@@ -208,7 +186,7 @@ export async function consentInfo(actor: Actor, request: AuthorizeRequest): Prom
       name: instance.label || instance.name,
       kind: instanceKind(instance),
       canManage: actorManages(actor, instance),
-      tokens: tokens.filter(t => t.instance === instance.id && isLive(t)).map(t => ({
+      tokens: tokens.filter(t => t.instance === instance.id && tokenIsLive(t)).map(t => ({
         id: t.id,
         label: t.label || 'Untitled token',
         expiresAt: t.expires_at,
@@ -216,7 +194,7 @@ export async function consentInfo(actor: Actor, request: AuthorizeRequest): Prom
         otherClient: Boolean(t.oauth_client_key) && t.oauth_client_key !== request.clientKey,
         pasted: !t.oauth_client_id && t.secret_issued !== false,
       })),
-      pendingRequest: tokens.some(t => t.instance === instance.id && t.requested_at && !t.approved_at),
+      pendingRequest: tokens.some(t => t.instance === instance.id && isPendingRequest(t)),
     })),
     cancelUrl: deniedRedirect(request),
   }
@@ -228,5 +206,5 @@ export async function ownLiveToken(actor: Actor, instanceId: string, tokenId: st
   const [token] = await sql<AppMcpToken[]>`
     SELECT * FROM app.mcp_tokens WHERE id = ${tokenId} AND instance = ${instanceId} AND assigned_to = ${actor.user.id}
   `
-  return token && isLive(token) ? token : undefined
+  return token && tokenIsLive(token) ? token : undefined
 }

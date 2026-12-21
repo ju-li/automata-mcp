@@ -5,8 +5,8 @@ import { bodySearchDue } from './imap-body-search'
 import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
 import type { BodyProbeCandidate, ImapTarget } from './imap-client'
 import type { MailHeaders, SealedHeaderColumns } from './imap-db'
-import { openMailHeaders, sealMailHeaders } from './imap-db'
-import type { AccountKeys } from './message-crypto'
+import { headerAddressWords, openMailHeaders, sealMailHeaders } from './imap-db'
+import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-crypto'
 
 /**
  * Copies a mailbox's **headers** into `app.mail_*`, so listing, counting and
@@ -352,7 +352,7 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
           uidvalidity: row.uidvalidity,
           uid: Number(row.uid),
           textPart: row.text_part,
-          headers: [headers.subject, ...[...headers.from, ...headers.to, ...headers.cc].flatMap(a => [a.name ?? '', a.address ?? ''])],
+          headers: [headers.subject, ...headerAddressWords(headers)],
         }]
       })
     }
@@ -375,6 +375,19 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
 const RESEAL_BATCH = 500
 
 /**
+ * How long a mailbox found fully sealed with the current key goes unscanned
+ * while no rotation is configured. The scan reads every row of the mailbox (no
+ * index serves the key-id test), and with no previous key configured a stale
+ * row can only come from a key removed from config — a restart, which empties
+ * this — or another replica still running a different keyring during a deploy,
+ * which this bounds rather than misses.
+ */
+const SEALED_CLEAN_RECHECK_MS = 60 * 60_000
+
+/** Mailboxes the scan last found clean, and when — in-process; a restart rescans. */
+const sealedCleanAt = new Map<string, number>()
+
+/**
  * Keep every row openable with the current key.
  *
  * After a rotation (new `NUXT_ENCRYPTION_MASTER_KEY`, the old one moved to
@@ -394,13 +407,20 @@ const RESEAL_BATCH = 500
 async function repairSealedRows(instance: AppInstance, keys: AccountKeys, lease: Lease): Promise<void> {
   const rotating = contentKeyRotating()
   if (!rotating && lease.runs % EXPUNGE_EVERY !== 0) return
+  const cleanAt = sealedCleanAt.get(instance.id)
+  if (!rotating && cleanAt !== undefined && Date.now() - cleanAt < SEALED_CLEAN_RECHECK_MS) return
   const sql = await appDb()
   const current = keys.current.id
   const stale = await sql<Array<{ folder_path: string, uid: string, headers_enc: Buffer }>>`
     SELECT folder_path, uid::text AS uid, headers_enc FROM app.mail_messages
-    WHERE instance_id = ${instance.id} AND substring(headers_enc FROM 2 FOR 4) <> ${current}
+    WHERE instance_id = ${instance.id}
+      AND substring(headers_enc FROM ${KEY_ID_SQL_START}::int FOR ${KEY_ID_BYTES}::int) <> ${current}
     LIMIT ${RESEAL_BATCH}`
-  if (!stale.length) return
+  if (!stale.length) {
+    sealedCleanAt.set(instance.id, Date.now())
+    return
+  }
+  sealedCleanAt.delete(instance.id)
 
   const resealed: Array<{ folder_path: string, uid: string } & SealedHeaderColumns> = []
   const unopenable = new Map<string, string[]>()

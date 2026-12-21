@@ -1,12 +1,14 @@
 import type { AppInstance } from './app-db'
 import type { McpAuth } from './mcp-auth'
-import { extraBackendsText } from './deployment-backends'
 import {
-  findEvolutionServer,
-  newSessionEvolutionServer,
-  parseEvolutionServers,
-  type DeploymentEvolutionServer,
-} from './evolution-servers'
+  extraBackendsText,
+  findDeploymentBackend,
+  memoDeploymentBackends,
+  newSessionBackend,
+  placeOnDeployment,
+  type BackendsMemo,
+} from './deployment-backends'
+import { parseEvolutionServers, type DeploymentEvolutionServer } from './evolution-servers'
 
 /**
  * The one Evolution API client. Everything funnels through
@@ -29,7 +31,7 @@ import {
  * guard — see `userSupplied` below.
  */
 
-let serversMemo: { key: string, servers: DeploymentEvolutionServer[] } | undefined
+let serversMemo: BackendsMemo | undefined
 
 /**
  * This deployment's Evolution servers: `NUXT_EVOLUTION_URL` (named `default`),
@@ -43,18 +45,22 @@ let serversMemo: { key: string, servers: DeploymentEvolutionServer[] } | undefin
  */
 export function deploymentEvolutionServers(): DeploymentEvolutionServer[] {
   const config = useRuntimeConfig()
-  const extra = extraBackendsText(config.evolutionExtraServers)
-  const key = [config.evolutionUrl, config.evolutionAdminKey, config.evolutionDatabaseUrl, extra].join('\u0000')
-  if (serversMemo?.key !== key) {
-    serversMemo = {
-      key,
-      servers: parseEvolutionServers(
-        { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl },
-        extra,
-      ),
-    }
-  }
-  return serversMemo.servers
+  serversMemo = memoDeploymentBackends(
+    serversMemo,
+    { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl },
+    extraBackendsText(config.evolutionExtraServers),
+    parseEvolutionServers,
+  )
+  return serversMemo.backends
+}
+
+/**
+ * Where a connection lives: whether on one of this deployment's Evolution
+ * servers (`ours`), and which (`backend`). The rule is `placeOnDeployment`'s;
+ * `onDeploymentServer` and `deploymentServerOf` are its two halves.
+ */
+export function evolutionPlacement(instance: Pick<AppInstance, 'admin_key' | 'base_url'>) {
+  return placeOnDeployment(deploymentEvolutionServers(), instance)
 }
 
 /**
@@ -63,10 +69,7 @@ export function deploymentEvolutionServers(): DeploymentEvolutionServer[] {
  * primary, as it always was.
  */
 export function deploymentServerOf(instance: Pick<AppInstance, 'admin_key' | 'base_url'>): DeploymentEvolutionServer | undefined {
-  if (instance.admin_key) return undefined
-  const servers = deploymentEvolutionServers()
-  if (!instance.base_url) return servers[0]
-  return findEvolutionServer(servers, instance.base_url)
+  return evolutionPlacement(instance).backend
 }
 
 export interface EvolutionCredentials {
@@ -149,7 +152,7 @@ export function evolutionAdminCredentials(
   // our Evolution. That is the case this returns undefined for.
   //
   // No row at all is a connection being created: the server that takes new ones.
-  const own = server ? deploymentServerOf(server) : newSessionEvolutionServer(deploymentEvolutionServers())
+  const own = server ? deploymentServerOf(server) : newSessionBackend(deploymentEvolutionServers())
   if (!own?.url || !own.adminKey) return undefined
   return { baseUrl: own.url, apiKey: own.adminKey }
 }
@@ -175,7 +178,7 @@ export function credentialsForInstance(instance: Pick<AppInstance, 'base_url' | 
   // Anything that is not a server we configured is a server a user chose, so
   // it is guarded. Derived rather than stored, so a row that stops matching our
   // configuration starts being guarded rather than quietly staying exempt.
-  return { baseUrl, apiKey: instance.api_key, userSupplied: !findEvolutionServer(servers, baseUrl) }
+  return { baseUrl, apiKey: instance.api_key, userSupplied: !findDeploymentBackend(servers, baseUrl) }
 }
 
 /** For UI API routes, where the instance was read from the app database. */

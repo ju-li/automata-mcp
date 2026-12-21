@@ -43,10 +43,6 @@ interface ConsentInfo {
   cancelUrl: string
 }
 
-type ExpiryChoice = '30d' | '90d' | '1y' | 'never'
-const EXPIRY_CHOICES: ExpiryChoice[] = ['30d', '90d', '1y', 'never']
-const EXPIRY_WORDS: Record<ExpiryChoice, string> = { '30d': 'In 30 days', '90d': 'In 90 days', '1y': 'In 1 year', 'never': 'Never' }
-
 const route = useRoute()
 const { logout } = useSession()
 

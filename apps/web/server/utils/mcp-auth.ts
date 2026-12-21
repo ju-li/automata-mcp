@@ -5,7 +5,7 @@ import type { AppInstance, AppMcpToken, AppUser, OrgLimits, OrgRole } from './ap
 import type { McpScope } from './mcp-scope'
 import type { EvolutionCredentials } from './evolution'
 import type { TelegramCredentials } from './telegram'
-import { isTokenShaped, looksLikeConnectionId, OAUTH_ACCESS_PREFIX, protectedResourceMetadataUrl } from './oauth-rules'
+import { isTokenShaped, looksLikeConnectionId, OAUTH_ACCESS_PREFIX, OAUTH_FAMILY_PREFIX, protectedResourceMetadataUrl } from './oauth-rules'
 
 /**
  * Auth for the MCP surface — and ONLY the MCP surface.
@@ -22,8 +22,6 @@ import { isTokenShaped, looksLikeConnectionId, OAUTH_ACCESS_PREFIX, protectedRes
  */
 
 const TOKEN_PREFIX = 'wamcp_'
-/** Every OAuth credential (`amcp_at_`, `amcp_rt_`) starts with this. */
-const OAUTH_TOKEN_FAMILY = 'amcp_'
 
 interface McpAuthBase {
   user: AppUser
@@ -165,7 +163,7 @@ function extractCredential(event: H3Event): PresentedCredential {
       return {}
     }
   }
-  if (segment?.startsWith(OAUTH_TOKEN_FAMILY)) return {}
+  if (segment?.startsWith(OAUTH_FAMILY_PREFIX)) return {}
   const pathToken = segment?.startsWith(TOKEN_PREFIX) ? segment : undefined
   const pinnedInstance = segment && !pathToken ? segment : undefined
 

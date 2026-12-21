@@ -13,10 +13,14 @@ import { createHash, timingSafeEqual } from 'node:crypto'
  * without a port), which is why loopback ports are not compared.
  */
 
+/** Every OAuth credential (access, refresh, authorization code) starts with this. */
+export const OAUTH_FAMILY_PREFIX = 'amcp_'
 /** Prefix of an OAuth access token. Accepted only in the `Authorization` header. */
 export const OAUTH_ACCESS_PREFIX = 'amcp_at_'
 /** Prefix of an OAuth refresh token. Never accepted at /mcp. */
 export const OAUTH_REFRESH_PREFIX = 'amcp_rt_'
+/** Prefix of an authorization code. Spent only at the token endpoint. */
+export const OAUTH_CODE_PREFIX = 'amcp_ac_'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Rows imported from PocketBase keep its 15-character ids. */
@@ -33,7 +37,7 @@ export function looksLikeConnectionId(segment: string | undefined): segment is s
 
 /** A path segment carrying one of our credentials (`wamcp_…`, `amcp_…`). */
 export function isTokenShaped(segment: string | undefined): boolean {
-  return typeof segment === 'string' && (segment.startsWith('wamcp_') || segment.startsWith('amcp_'))
+  return typeof segment === 'string' && (segment.startsWith('wamcp_') || segment.startsWith(OAUTH_FAMILY_PREFIX))
 }
 
 /** The issuer origin, or undefined when `appUrl` cannot be one. https, or http on loopback only. */
@@ -262,8 +266,13 @@ export function clientKeyFor(client: { id: string, kind: 'cimd' | 'dcr' }, redir
  */
 export function clientHost(client: { id: string, kind: 'cimd' | 'dcr' }, redirectUri: string): { host: string, verified: boolean } {
   if (client.kind === 'cimd') return { host: new URL(client.id).hostname, verified: true }
+  return { host: redirectHost(redirectUri), verified: false }
+}
+
+/** The host a redirect URI sends the user to (`redirectTarget`'s host, or its `scheme:`); '' when refused. */
+export function redirectHost(redirectUri: string): string {
   const target = redirectTarget(redirectUri) ?? ''
-  return { host: target.startsWith('https://') || target.startsWith('http://') ? new URL(target).hostname : target, verified: false }
+  return target.startsWith('https://') || target.startsWith('http://') ? new URL(target).hostname : target
 }
 
 /**

@@ -1,9 +1,7 @@
 import {
   backendHost,
-  describeDeploymentBackends,
-  findDeploymentBackend,
-  newSessionBackend,
   parseDeploymentBackends,
+  PRIMARY_BACKEND,
   type DeploymentBackend,
 } from './deployment-backends.ts'
 
@@ -20,8 +18,6 @@ import {
  */
 
 export type DeploymentEvolutionServer = DeploymentBackend
-
-export const PRIMARY_EVOLUTION_SERVER = 'default'
 
 export function parseEvolutionServers(
   primary: { url: string, adminKey: string, databaseUrl: string },
@@ -45,12 +41,12 @@ export function parseEvolutionServers(
  * of those names would share a key with a different database.
  */
 export function evolutionServerPoolKey(server: DeploymentEvolutionServer | undefined): string {
-  return !server || server.name === PRIMARY_EVOLUTION_SERVER ? 'evo:default' : `evo:server:${server.name}`
+  return !server || server.name === PRIMARY_BACKEND ? 'evo:default' : `evo:server:${server.name}`
 }
 
 /** The setting that holds this server's message-database URL, for error messages. */
 export function evolutionServerDatabaseSetting(server: DeploymentEvolutionServer | undefined): string {
-  return !server || server.name === PRIMARY_EVOLUTION_SERVER
+  return !server || server.name === PRIMARY_BACKEND
     ? 'NUXT_EVOLUTION_DATABASE_URL'
     : `"databaseUrl" of server "${server.name}" in NUXT_EVOLUTION_EXTRA_SERVERS`
 }
@@ -67,24 +63,4 @@ export function evolutionServiceLabel(
   return servers.length > 1 && server
     ? `the Evolution service "${server.name}" (${backendHost(server)})`
     : 'the Evolution service'
-}
-
-/** The server a connection's `base_url` names, or undefined (bring-your-own). */
-export function findEvolutionServer(
-  servers: readonly DeploymentEvolutionServer[],
-  baseUrl: string | undefined,
-): DeploymentEvolutionServer | undefined {
-  return findDeploymentBackend(servers, baseUrl)
-}
-
-/** Where new connections are created. Undefined only when there is no server at all. */
-export function newSessionEvolutionServer(
-  servers: readonly DeploymentEvolutionServer[],
-): DeploymentEvolutionServer | undefined {
-  return newSessionBackend(servers)
-}
-
-/** One line for the boot log: names and hosts, never keys or database URLs. */
-export function describeEvolutionServers(servers: readonly DeploymentEvolutionServer[]): string {
-  return describeDeploymentBackends(servers)
 }

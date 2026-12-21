@@ -11,15 +11,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  describeEvolutionServers,
   evolutionServerDatabaseSetting,
   evolutionServerPoolKey,
   evolutionServiceLabel,
-  findEvolutionServer,
-  newSessionEvolutionServer,
   parseEvolutionServers,
 } from '../server/utils/evolution-servers.ts'
-import { extraBackendsText } from '../server/utils/deployment-backends.ts'
+import {
+  describeDeploymentBackends,
+  extraBackendsText,
+  findDeploymentBackend,
+  newSessionBackend,
+} from '../server/utils/deployment-backends.ts'
 
 const primary = {
   url: 'http://evolution.internal:8080',
@@ -38,7 +40,7 @@ const extra = (...entries) => JSON.stringify(entries)
 test('unset: one server, taking new connections, named as it always was', () => {
   const servers = parseEvolutionServers(primary, '')
   assert.equal(servers.length, 1)
-  assert.equal(newSessionEvolutionServer(servers)?.url, primary.url)
+  assert.equal(newSessionBackend(servers)?.url, primary.url)
   assert.equal(evolutionServerPoolKey(servers[0]), 'evo:default')
   assert.equal(evolutionServerDatabaseSetting(servers[0]), 'NUXT_EVOLUTION_DATABASE_URL')
   assert.equal(evolutionServiceLabel(servers, servers[0]), 'the Evolution service')
@@ -51,19 +53,19 @@ test('nothing configured: no servers (bring-your-own only)', () => {
 
 test('registered without newSessions: the primary keeps new connections', () => {
   const servers = parseEvolutionServers(primary, extra(evo2))
-  assert.equal(newSessionEvolutionServer(servers)?.name, 'default')
+  assert.equal(newSessionBackend(servers)?.name, 'default')
 })
 
 test('newSessions moves new connections; existing rows keep their own server', () => {
   const servers = parseEvolutionServers(primary, extra({ ...evo2, newSessions: true }))
-  assert.equal(newSessionEvolutionServer(servers)?.name, 'evo2')
-  const old = findEvolutionServer(servers, 'http://evolution.internal:8080/')
+  assert.equal(newSessionBackend(servers)?.name, 'evo2')
+  const old = findDeploymentBackend(servers, 'http://evolution.internal:8080/')
   assert.equal(old?.name, 'default')
   assert.equal(old?.adminKey, primary.adminKey)
-  const fresh = findEvolutionServer(servers, evo2.url)
+  const fresh = findDeploymentBackend(servers, evo2.url)
   assert.equal(fresh?.adminKey, evo2.adminKey)
   assert.equal(fresh?.databaseUrl, evo2.databaseUrl)
-  assert.equal(findEvolutionServer(servers, 'https://evolution.example.com'), undefined)
+  assert.equal(findDeploymentBackend(servers, 'https://evolution.example.com'), undefined)
 })
 
 test('no server name can share a pool key with another database', () => {
@@ -111,6 +113,6 @@ test('refuses malformed values under Evolution\'s setting names, leaking nothing
 })
 
 test('the boot line names hosts, never keys or database URLs', () => {
-  const line = describeEvolutionServers(parseEvolutionServers(primary, extra({ ...evo2, newSessions: true })))
+  const line = describeDeploymentBackends(parseEvolutionServers(primary, extra({ ...evo2, newSessions: true })))
   assert.equal(line, 'default=evolution.internal:8080, evo2=evolution-2.internal:8080 [new connections]')
 })

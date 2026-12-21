@@ -230,8 +230,8 @@ export default defineNuxtConfig({
     // required. See server/utils/email-verification.ts.
     emailVerification: 'auto',
     // OAuth sign-in for MCP connectors (#413). On whenever NUXT_PUBLIC_APP_URL
-    // is a usable issuer; `off` (or any value but `on`) turns it off. See
-    // server/utils/oauth.ts.
+    // is a usable issuer (https, or loopback http). Empty or `on` = on, `off` =
+    // off, anything else = off and logged. See server/utils/oauth.ts.
     oauth: '',
 
     webhookUrl: '',

@@ -1,8 +1,6 @@
 import {
-  describeDeploymentBackends,
-  findDeploymentBackend,
-  newSessionBackend,
   parseDeploymentBackends,
+  PRIMARY_BACKEND,
   type DeploymentBackend,
 } from './deployment-backends.ts'
 
@@ -15,8 +13,6 @@ import {
  */
 
 export type DeploymentTelegramBridge = DeploymentBackend
-
-export const PRIMARY_TELEGRAM_BRIDGE = 'default'
 
 export function parseTelegramBridges(
   primary: { url: string, adminKey: string, databaseUrl: string },
@@ -36,32 +32,12 @@ export function parseTelegramBridges(
  * secret and would rebuild the pool on every alternating read.
  */
 export function telegramBridgePoolKey(bridge: DeploymentTelegramBridge): string {
-  return bridge.name === PRIMARY_TELEGRAM_BRIDGE ? 'tg:default' : `tg:default:${bridge.name}`
+  return bridge.name === PRIMARY_BACKEND ? 'tg:default' : `tg:default:${bridge.name}`
 }
 
 /** The setting that holds this bridge's reader URL, for error messages. */
 export function telegramBridgeDatabaseSetting(bridge: DeploymentTelegramBridge | undefined): string {
-  return !bridge || bridge.name === PRIMARY_TELEGRAM_BRIDGE
+  return !bridge || bridge.name === PRIMARY_BACKEND
     ? 'NUXT_TELEGRAM_DATABASE_URL'
     : `"databaseUrl" of bridge "${bridge.name}" in NUXT_TELEGRAM_EXTRA_BRIDGES`
-}
-
-/** The bridge a connection's `base_url` names, or undefined (bring-your-own). */
-export function findTelegramBridge(
-  bridges: readonly DeploymentTelegramBridge[],
-  baseUrl: string | undefined,
-): DeploymentTelegramBridge | undefined {
-  return findDeploymentBackend(bridges, baseUrl)
-}
-
-/** Where new connections are created. Undefined only when there is no bridge at all. */
-export function newSessionTelegramBridge(
-  bridges: readonly DeploymentTelegramBridge[],
-): DeploymentTelegramBridge | undefined {
-  return newSessionBackend(bridges)
-}
-
-/** One line for the boot log: names and hosts, never keys or database URLs. */
-export function describeTelegramBridges(bridges: readonly DeploymentTelegramBridge[]): string {
-  return describeDeploymentBackends(bridges)
 }

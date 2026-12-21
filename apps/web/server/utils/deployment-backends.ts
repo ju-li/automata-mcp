@@ -203,6 +203,59 @@ export function findDeploymentBackend(
   return backends.find(backend => sameOrigin(backend.url, baseUrl))
 }
 
+/** The two columns of a connection row that say which backend it is on. */
+export interface BackendRow {
+  admin_key?: string
+  base_url?: string
+}
+
+/**
+ * Where a connection lives, as one answer: whether it is on one of this
+ * deployment's backends (`ours`), and which one (`backend`).
+ *
+ * The single rule behind `onDeploymentServer` / `deploymentServerOf` and their
+ * Telegram twins — computing "is this ours" slightly differently in two places
+ * already produced one bug, so both halves come from here:
+ *
+ * - A row carrying its own admin key is bring-your-own, whatever its URL.
+ * - An empty `base_url` is the primary, as it always was (rows created before
+ *   the URL was stored point at whatever the primary setting is).
+ * - Otherwise the backend whose URL has the row's origin, or none.
+ * - With no backend configured at all, a row without its own key still counts
+ *   as ours (`ours` true, `backend` undefined) — unchanged from before there
+ *   could be several.
+ */
+export function placeOnDeployment(
+  backends: readonly DeploymentBackend[],
+  row: BackendRow,
+): { ours: boolean, backend: DeploymentBackend | undefined } {
+  if (row.admin_key) return { ours: false, backend: undefined }
+  const backend = row.base_url ? findDeploymentBackend(backends, row.base_url) : backends[0]
+  return { ours: backend !== undefined || backends.length === 0, backend }
+}
+
+/** A parsed backend list and the raw config it was parsed from. */
+export interface BackendsMemo {
+  key: string
+  backends: DeploymentBackend[]
+}
+
+/**
+ * Parse the backends unless `memo` already holds them for these exact config
+ * values. Memoised on the raw values rather than once, so nothing reads
+ * runtimeConfig at module load (the TDZ trap, see CLAUDE.md): the caller keeps
+ * the memo in its own module-level `let` and passes it in.
+ */
+export function memoDeploymentBackends(
+  memo: BackendsMemo | undefined,
+  primary: { url: string, adminKey: string, databaseUrl: string },
+  extraRaw: string,
+  parse: (primary: { url: string, adminKey: string, databaseUrl: string }, extraRaw: string) => DeploymentBackend[],
+): BackendsMemo {
+  const key = [primary.url, primary.adminKey, primary.databaseUrl, extraRaw].join('\u0000')
+  return memo?.key === key ? memo : { key, backends: parse(primary, extraRaw) }
+}
+
 /** Where new connections are created. Undefined only when there is no backend at all. */
 export function newSessionBackend(backends: readonly DeploymentBackend[]): DeploymentBackend | undefined {
   return backends.find(backend => backend.newSessions)

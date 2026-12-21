@@ -13,19 +13,18 @@ const props = defineProps<{
    * holds the Generate token button instead.
    */
   token?: string | null
-  /** Whether this viewer may generate a token here (see TokenSnippet). */
-  canGenerate?: boolean
-  /** Why not, when `canGenerate` is false. */
-  cannotGenerateReason?: string
+  /** Why this viewer may not generate a token here; unset when they may (see TokenSnippet). */
+  generateBlock?: string
   generating?: boolean
 }>()
 
 const emit = defineEmits<{ generate: [] }>()
 
+const known = computed(() => Boolean(props.token))
+
 provide(TOKEN_FIELD, {
-  known: computed(() => Boolean(props.token)),
-  canGenerate: computed(() => props.canGenerate === true),
-  reason: computed(() => props.cannotGenerateReason),
+  known,
+  generateBlock: computed(() => props.generateBlock),
   generating: computed(() => props.generating === true),
   generate: () => emit('generate'),
 })
@@ -49,9 +48,10 @@ const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 const oauth = useOAuthSignIn()
 const bearerUrl = computed(() => bearerUrlFor(props.instanceId))
 
-const known = computed(() => Boolean(props.token))
-const url = computed(() => connectorUrl(props.token))
-const tokenValue = computed(() => props.token || MASKED_TOKEN)
+// Every value carrying the token reaches the screen only through TokenSnippet,
+// which shows it once the plaintext is known; until then it is never rendered.
+const tokenValue = computed(() => props.token ?? '')
+const url = computed(() => connectorUrl(tokenValue.value))
 const authHeader = computed(() => `Authorization: Bearer ${tokenValue.value}`)
 /**
  * What Claude.ai's Request headers field takes: it sends the value exactly as

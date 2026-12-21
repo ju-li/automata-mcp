@@ -62,11 +62,6 @@ export function contentKeysFor(accountId: string): AccountKeys {
   return keys
 }
 
-/** The current master key's id, as the 8 hex characters stored at bytes 2–5 of every sealed value. */
-export function currentContentKeyId(): string | undefined {
-  return contentKeyring()?.current.id.toString('hex')
-}
-
 /** Whether previous keys are configured, i.e. a rotation may still be in progress. */
 export function contentKeyRotating(): boolean {
   return (contentKeyring()?.previous.length ?? 0) > 0

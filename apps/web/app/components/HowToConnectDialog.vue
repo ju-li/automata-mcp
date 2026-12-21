@@ -13,8 +13,8 @@ import { createReusableTemplate } from '@vueuse/core'
  * parent rotates and passes the plaintext back in as `token`.
  *
  * `inline` (first-run setup): the same content in a card on the page, open
- * while mounted, its footer the `footer` slot (Done by default) — shown only
- * once an AI is picked, so setup cannot be finished from the picker.
+ * while mounted, its footer the `footer` slot (the caller's way on; no Done
+ * of its own) — shown only once an AI is picked, so setup cannot be finished from the picker.
  */
 const props = defineProps<{
   open: boolean
@@ -32,8 +32,8 @@ const props = defineProps<{
   justCreated?: boolean
   /** Set when the connection is issued to someone else: who, to say they connect it themselves. */
   heldBy?: string
-  canGenerate?: boolean
-  cannotGenerateReason?: string
+  /** Why this viewer may not generate a token; unset when they may. */
+  generateBlock?: string
   generating?: boolean
   inline?: boolean
 }>()
@@ -125,8 +125,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           :instance-id="instanceId"
           :agent="agent"
           :token="token"
-          :can-generate="canGenerate"
-          :cannot-generate-reason="cannotGenerateReason"
+          :generate-block="generateBlock"
           :generating="generating"
           @generate="emit('generate')"
         />
@@ -142,11 +141,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
     <CardContent class="flex flex-col gap-4">
       <ReuseBody />
       <div v-if="agent" class="flex flex-wrap justify-end gap-3">
-        <slot name="footer">
-          <Button @click="emit('update:open', false)">
-            Done
-          </Button>
-        </slot>
+        <slot name="footer" />
       </div>
     </CardContent>
   </Card>

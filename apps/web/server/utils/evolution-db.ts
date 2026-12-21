@@ -83,9 +83,7 @@ export function evolutionServersWithoutDatabase(): string[] {
  * still counts as ours.
  */
 export function onDeploymentServer(instance: Pick<AppInstance, 'admin_key' | 'base_url'>): boolean {
-  if (instance.admin_key) return false
-  if (deploymentEvolutionServers().length === 0) return true
-  return deploymentServerOf(instance) !== undefined
+  return evolutionPlacement(instance).ours
 }
 
 /**
@@ -108,10 +106,11 @@ interface MessageDb { url: string, guard: boolean, pool: string }
 
 function messageDbUrlFor(instance: AppInstance): MessageDb | undefined {
   if (instance.evolution_db_url) return { url: instance.evolution_db_url, guard: true, pool: `evo:${instance.id}` }
-  if (!onDeploymentServer(instance)) return undefined
+  // `onDeploymentServer` and `deploymentServerOf` in one lookup.
+  const { ours, backend: server } = evolutionPlacement(instance)
+  if (!ours) return undefined
 
   // No server only when none is configured at all: the variable alone, as before.
-  const server = deploymentServerOf(instance)
   const url = server ? server.databaseUrl : useRuntimeConfig().evolutionDatabaseUrl
   // Ours, on our own network: `net-guard` would (correctly) refuse it as this
   // deployment's own infrastructure, so it is deliberately not guarded.
