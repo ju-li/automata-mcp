@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AppInstance } from './app-db'
 import type { EvolutionClient } from './evolution'
+import { GROUP_JID } from './chat-jid'
 import { createEvolutionClient, credentialsForInstance } from './evolution'
 import { canReadMessages, readGroupChatNames } from './evolution-db'
 import { classifyGroupLookupFailure } from './group-lookup-failure'
@@ -157,8 +158,6 @@ const MAX_REQUESTED_PER_CALL = 50
 const GROUP_REQUEST_KICK_MS = 30_000
 /** Groups remembered per account as asked for and unnamed (`noteUnnamed`). */
 const MAX_NOTED_UNNAMED = 500
-/** What Evolution's `groupJidSchema` accepts; anything else is never looked up. */
-const GROUP_JID = /^[\d-]+@g\.us$/
 
 export interface GroupInfo {
   subject?: string

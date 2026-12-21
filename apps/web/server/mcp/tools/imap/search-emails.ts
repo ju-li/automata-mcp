@@ -116,7 +116,7 @@ export default defineKindTool({
       hasMore ? incompleteMailNote('search-emails', page, Boolean(range.since)) : undefined,
       body?.skipped.length
         ? `The body search did not cover ${body.skipped.length} folder(s) (${body.skipped.join(', ')}): too many `
-          + 'folders, out of time, or the server failed. Narrow it with `folder` to search those.'
+          + 'folders or matches, out of time, or the server failed. Narrow it with `folder` to search those.'
         : undefined,
       !hasMore && !nothingToRun ? unsyncedHistoryNote(folders) : undefined,
       staleSyncNote(sync),

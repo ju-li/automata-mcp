@@ -5,3 +5,9 @@ allowBuilds:
   core-js: false
   esbuild: true
   vue-demi: true
+
+overrides:
+  # Patched vite (GHSA-p4f5-76q4-ffq7), held on 8.2: vite 8.4 brings rolldown
+  # 1.5, and nuxt 4.5.2 fails to build with it (INVALID_EXTERNAL_ID on unctx).
+  # Lift once a nuxt release builds on newer vite.
+  vite: ~8.2.6

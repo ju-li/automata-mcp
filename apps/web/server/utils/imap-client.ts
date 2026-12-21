@@ -161,7 +161,9 @@ export async function openImap(
     ...(!isIP(target.host) && { servername: target.host }),
     tls: { rejectUnauthorized: true, ...(!isIP(target.host) && { servername: target.host }) },
     auth: { user: target.user, pass: target.password },
-    clientInfo: { name: 'Automata MCP' },
+    // `os` blank, not left out: imapflow otherwise sends this machine's
+    // platform and kernel release to a mail server a tenant chose.
+    clientInfo: { name: 'Automata MCP', os: '' },
     logger: false,
     // Nothing here waits for push; an IDLE left running would hold the
     // mailbox lock the next request needs.
@@ -256,6 +258,11 @@ export async function probeImapConnection(target: ImapTarget): Promise<{ folders
   }
 }
 
+/** What imapflow calls a reply past one of its limits, and `boundedUidSearch` one past its own. */
+const TOO_LARGE_CODES = new Set([
+  'LineTooLarge', 'LiteralTooLarge', 'ResponseTooLarge', 'TooManyTokens', 'TooManyResponses', 'BodyStructureTooLarge',
+])
+
 export interface DescribedImapError {
   /** Short and stable: what `mail_sync_state.last_error_code` stores. */
   code: string
@@ -282,7 +289,7 @@ export function describeImapError(cause: unknown): DescribedImapError {
         ? 'timeout'
         : error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN'
           ? 'dns'
-          : error.code === 'LineTooLarge' || error.code === 'LiteralTooLarge' || error.code === 'ResponseTooLarge'
+          : TOO_LARGE_CODES.has(error.code ?? '')
             ? 'too_large'
             : error.code ?? 'connection failed'
   return { code, auth: code === 'auth', message: imapErrorMessage(code) }
@@ -704,7 +711,7 @@ export interface BodySearchResult {
   /** Matching UIDs per folder, only for folders that answered. */
   matches: Array<{ path: string, uids: number[] }>
   searched: string[]
-  /** Folders not searched: over the folder cap, out of time, or failed. */
+  /** Folders not searched: over the folder or match cap, out of time, or failed. */
   skipped: string[]
   /** The server's Gmail search syntax was used rather than IMAP `BODY`. */
   gmail: boolean
@@ -738,9 +745,11 @@ export async function searchMessageBodies(
   const gmail = client.capabilities.has('X-GM-EXT-1')
   const deadline = Date.now() + SEARCH_BUDGET_MS
   const result: BodySearchResult = { matches: [], searched: [], skipped: [], gmail }
+  /** UIDs in `matches`. Each folder's answer is capped; this caps their sum. */
+  let held = 0
 
   for (const [index, folder] of folders.entries()) {
-    if (index >= SEARCH_MAX_FOLDERS || Date.now() > deadline) {
+    if (index >= SEARCH_MAX_FOLDERS || held >= SEARCH_MAX_UIDS || Date.now() > deadline) {
       result.skipped.push(folder.path)
       continue
     }
@@ -753,10 +762,13 @@ export async function searchMessageBodies(
         result.skipped.push(folder.path)
         continue
       }
+      // Throws where `client.search` answered `false`, so a folder whose
+      // search failed is named in `skipped` rather than read as "no match".
       const query = gmail ? { gmraw: text } : form === 'text' ? { text } : { body: text }
-      const uids = await client.search(query, { uid: true })
+      const uids = await boundedUidSearch(client, query)
+      held += uids.length
       result.searched.push(folder.path)
-      if (uids && uids.length) result.matches.push({ path: folder.path, uids })
+      if (uids.length) result.matches.push({ path: folder.path, uids })
     }
     catch (cause) {
       console.error(`[imap] body search in a folder failed for connection ${instance.id} (${describeImapError(cause).code})`)
@@ -791,6 +803,8 @@ const PROBE_MESSAGES = 3
 const PROBE_BUDGET_MS = 20_000
 /** What a probe downloads of one text part; it picks a word from the first few KB. */
 const PROBE_BODY_BYTES = 64 * 1024
+/** Numbers a probe's search may answer: it asks about one UID, so one is the honest answer. */
+const PROBE_SEARCH_MAX_UIDS = 16
 
 /**
  * Find out whether this server's SEARCH finds a word that is in a message's
@@ -827,14 +841,20 @@ export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCan
       .filter(c => rank.has(c.uid))
       .sort((a, b) => rank.get(a.uid)! - rank.get(b.uid)!)
 
-    // imapflow answers a refused SEARCH with `false`. On a live connection
-    // that is the server saying no to this key; on a dead one, the run is over.
+    // Asked of this one UID, through boundedUidSearch like every search (an
+    // answer of more than a few numbers closes the connection). A refused
+    // search throws: on a live connection that is the server saying no to
+    // this key; on a dead one (incl. closed for its answer), the run is over.
     const search: BodyProbeSearch = async (uid, form, word) => {
-      const query = form === 'text' ? { uid: String(uid), text: word } : { uid: String(uid), body: word }
-      const result = await client.search(query, { uid: true })
-      if (Array.isArray(result)) return result.includes(uid)
-      if (!client.usable) throw Object.assign(new Error('The connection closed during the body search probe'), { code: 'NoConnection' })
-      return undefined
+      const query = form === 'text' ? { text: word } : { body: word }
+      try {
+        const uids = await boundedUidSearch(client, query, { low: uid, high: uid }, PROBE_SEARCH_MAX_UIDS)
+        return uids.includes(uid)
+      }
+      catch (cause) {
+        if (!client.usable) throw cause
+        return undefined
+      }
     }
 
     const forms = newBodyProbeForms()
