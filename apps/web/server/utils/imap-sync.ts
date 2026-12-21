@@ -1,7 +1,10 @@
 import type { ImapFlow, FetchMessageObject, ListResponse, MessageAddressObject, SearchObject } from 'imapflow'
 import type { Sql } from 'postgres'
 import type { AppInstance } from './app-db'
-import type { ImapTarget } from './imap-client'
+import { bodySearchDue } from './imap-body-search'
+import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
+import type { BodyProbeCandidate, ImapTarget } from './imap-client'
+import type { MailAddress } from './imap-db'
 
 /**
  * Copies a mailbox's **headers** into `app.mail_*`, so listing, counting and
@@ -38,6 +41,12 @@ import type { ImapTarget } from './imap-client'
  *   holds every message again under a second UID; Junk and Trash are not what
  *   anyone means by "my mail". They still appear in `list-mail-folders` with
  *   `synced: false`, so their existence is not hidden.
+ * - **Whether the server searches text is probed here, never on a tool's path**
+ *   (`checkBodySearch`, #330): right after INBOX, which syncs first, so a new
+ *   connection's first run answers it within a minute of connecting and a long
+ *   backfill of other folders cannot starve it; then monthly, a day after an
+ *   undecided one, and on every Sync now. A probe that fails never fails the
+ *   run.
  */
 
 const LEASE_MS = 10 * 60_000
@@ -131,7 +140,10 @@ export async function runImapSync(): Promise<{ claimed: number, failed: number }
 export async function requestImapSync(instance: AppInstance): Promise<boolean> {
   const lease = await claimLease(instance, { ignoreAuthFailure: true })
   if (!lease) return false
-  void runClaimed(instance, lease).catch(cause => console.error(`[imap-sync] sync of ${instance.id} failed`, cause))
+  // Sync now also asks the body search question again: it is the button an
+  // owner presses after their provider changed something.
+  void runClaimed(instance, lease, { probeBodySearch: true })
+    .catch(cause => console.error(`[imap-sync] sync of ${instance.id} failed`, cause))
   return true
 }
 
@@ -166,7 +178,7 @@ async function claimLease(instance: AppInstance, options: { ignoreAuthFailure: b
   return row ? { runs: row.runs, target } : undefined
 }
 
-async function runClaimed(instance: AppInstance, lease: Lease): Promise<SyncOutcome> {
+async function runClaimed(instance: AppInstance, lease: Lease, options: { probeBodySearch?: boolean } = {}): Promise<SyncOutcome> {
   const sql = await appDb()
   const deadline = Date.now() + RUN_BUDGET_MS
   let client: ImapFlow | undefined
@@ -188,7 +200,7 @@ async function runClaimed(instance: AppInstance, lease: Lease): Promise<SyncOutc
     client = await openImap(lease.target, undefined, { signal: abort.signal })
     if (cutOff) throw new DeadlineExceededError(`syncing mailbox ${instance.id}`, RUN_HARD_LIMIT_MS)
     loggedIn = true
-    const folderFailed = await syncFolders(instance, client, lease, deadline)
+    const folderFailed = await syncFolders(instance, client, lease, deadline, options.probeBodySearch ?? false)
     if (folderFailed) {
       // Not a success: last_success_at is what `syncedAt`, `staleSyncNote`
       // and the dashboard read as "listings are current up to here", and a
@@ -258,12 +270,97 @@ export async function resetIfIdentityChanged(instance: Pick<AppInstance, 'id'>, 
       ON CONFLICT (instance_id) DO UPDATE
       SET identity = EXCLUDED.identity, last_error_code = NULL,
           auth_failed = false, auth_failures = 0, auth_retry_at = NULL, login_ok_at = NULL,
-          last_success_at = NULL`
+          last_success_at = NULL,
+          body_search = NULL, body_search_form = NULL, body_search_checked_at = NULL`
   })
 }
 
+/** Newest INBOX messages with a text part: what a body search probe picks from. */
+const PROBE_CANDIDATES = 10
+
+/**
+ * Ask whether the server searches message text, when it is due (#330).
+ *
+ * Probes INBOX messages the sync has stored — called right after INBOX is
+ * synced, so a new connection's first run already has some. An empty INBOX
+ * writes nothing and a later run probes; one holding only HTML mail has
+ * nothing to probe with: undecided.
+ *
+ * Never fails the run, and never makes a decided verdict undecided: a probe
+ * that cannot tell (a dropped connection, too few usable messages) leaves a
+ * `supported` or `unsupported` from before standing, and only moves the date,
+ * so a flaky run cannot switch a server's warning off. The probed words are
+ * never logged — only the outcomes.
+ */
+async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: boolean): Promise<void> {
+  const sql = await appDb()
+  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => sql`
+    UPDATE app.mail_sync_state
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                           THEN body_search ELSE ${verdict}::text END,
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                                THEN body_search_form ELSE ${form ?? null}::text END,
+        body_search_checked_at = now()
+    WHERE instance_id = ${instance.id}`
+
+  try {
+    const state = await mailSyncState(instance)
+    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) return
+
+    let candidates: BodyProbeCandidate[] = []
+    if (!client.capabilities.has('X-GM-EXT-1')) {
+      const rows = await sql<Array<{
+        folder_path: string
+        uidvalidity: string
+        uid: string
+        text_part: string
+        subject: string
+        from_addr: MailAddress[]
+        to_addr: MailAddress[]
+        cc_addr: MailAddress[]
+      }>>`
+        SELECT folder_path, uidvalidity::text AS uidvalidity, uid::text AS uid, text_part, subject,
+               from_addr, to_addr, cc_addr
+        FROM app.mail_messages
+        WHERE instance_id = ${instance.id} AND upper(folder_path) = 'INBOX' AND text_part IS NOT NULL
+        ORDER BY received_at DESC, uid DESC
+        LIMIT ${PROBE_CANDIDATES}`
+      if (!rows.length) {
+        const [any] = await sql`
+          SELECT 1 FROM app.mail_messages WHERE instance_id = ${instance.id} AND upper(folder_path) = 'INBOX' LIMIT 1`
+        if (!any) return
+      }
+      candidates = rows.map(row => ({
+        folderPath: row.folder_path,
+        uidvalidity: row.uidvalidity,
+        uid: Number(row.uid),
+        textPart: row.text_part,
+        headers: [row.subject, ...[...row.from_addr, ...row.to_addr, ...row.cc_addr].flatMap(a => [a.name ?? '', a.address ?? ''])],
+      }))
+    }
+
+    const report = await probeBodySearch(client, candidates)
+    await store(report.verdict, report.form)
+    console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
+      + `${report.form ? ` (${report.form})` : ''}, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
+  }
+  catch (cause) {
+    // Code and error class only, never the error itself: an IMAP error
+    // carries the server's reply, which may quote the word searched for.
+    const kind = cause instanceof Error ? cause.name : typeof cause
+    console.error(`[imap-sync] connection ${instance.id}: body search probe failed (${describeImapError(cause).code}, ${kind})`)
+    await store('unknown').catch(() => {})
+  }
+}
+
 /** Answers the error code of the first folder that failed, or nothing when none did. */
-async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease, deadline: number): Promise<string | undefined> {
+async function syncFolders(
+  instance: AppInstance,
+  client: ImapFlow,
+  lease: Lease,
+  deadline: number,
+  probeBodySearch: boolean,
+): Promise<string | undefined> {
   const sql = await appDb()
   const listed = uniqueFolders(await client.list())
 
@@ -312,6 +409,9 @@ async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease
       console.error(`[imap-sync] connection ${instance.id}: a folder failed (${code})`, cause)
       failed ??= code
     }
+    // Straight after INBOX, which syncs first: on a new connection that is
+    // the first run, a minute after connecting, and the probe has rows to use.
+    if (folder.path.toUpperCase() === 'INBOX') await checkBodySearch(instance, client, probeBodySearch)
   }
   return failed
 }

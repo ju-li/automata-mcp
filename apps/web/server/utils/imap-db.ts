@@ -1,4 +1,5 @@
 import type { AppInstance } from './app-db'
+import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
 import type { MailAttachment } from './imap-client'
 import type { McpScope } from './mcp-scope'
 
@@ -34,6 +35,8 @@ export interface MailSyncState {
   authFailed: boolean
   /** While `authFailed`: when the sync tries the password again by itself. Absent = it won't. */
   authRetryAt?: string
+  /** Whether the server searches message text, from the sync's probe. Absent = never probed. */
+  bodySearch?: { verdict: BodySearchVerdict, form?: BodySearchForm, checkedAt: string }
 }
 
 export interface MailFolder {
@@ -139,8 +142,12 @@ export async function mailSyncState(instance: Pick<AppInstance, 'id'>): Promise<
     last_error_at?: string
     auth_failed: boolean
     auth_retry_at?: string
+    body_search?: BodySearchVerdict
+    body_search_form?: BodySearchForm
+    body_search_checked_at?: string
   }>>`
-    SELECT identity, last_attempt_at, last_success_at, last_error_code, last_error_at, auth_failed, auth_retry_at
+    SELECT identity, last_attempt_at, last_success_at, last_error_code, last_error_at, auth_failed, auth_retry_at,
+           body_search, body_search_form, body_search_checked_at
     FROM app.mail_sync_state WHERE instance_id = ${instance.id}`
   if (!row) return undefined
   return {
@@ -151,6 +158,13 @@ export async function mailSyncState(instance: Pick<AppInstance, 'id'>): Promise<
     lastErrorAt: row.last_error_at,
     authFailed: row.auth_failed,
     ...(row.auth_failed && row.auth_retry_at && { authRetryAt: row.auth_retry_at }),
+    ...(row.body_search && row.body_search_checked_at && {
+      bodySearch: {
+        verdict: row.body_search,
+        ...(row.body_search_form && { form: row.body_search_form }),
+        checkedAt: row.body_search_checked_at,
+      },
+    }),
   }
 }
 

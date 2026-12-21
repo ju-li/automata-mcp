@@ -40,7 +40,13 @@ interface MailFolderRow {
 }
 
 interface MailboxResponse {
-  sync?: { lastAttemptAt?: string, lastSuccessAt?: string, lastError?: string, authFailed: boolean }
+  sync?: {
+    lastAttemptAt?: string
+    lastSuccessAt?: string
+    lastError?: string
+    authFailed: boolean
+    bodySearch?: { verdict: 'supported' | 'unsupported' | 'unknown', checkedAt: string }
+  }
   folders: MailFolderRow[]
   limits: { days: number, max: number }
 }
@@ -59,6 +65,8 @@ const connected = computed(() => state.value === 'open')
 const syncedFolders = computed(() => (mailbox.value?.folders ?? []).filter(f => f.synced))
 const totalSynced = computed(() => syncedFolders.value.reduce((sum, f) => sum + f.syncedMessages, 0))
 const backfilling = computed(() => syncedFolders.value.some(f => !f.history.complete && !f.history.stopped))
+/** The sync found that this server's SEARCH never finds words in message text (#330). */
+const bodySearchUnsupported = computed(() => mailbox.value?.sync?.bodySearch?.verdict === 'unsupported')
 
 // A database read on our side only, so a steadier poll than Postgres' is fine;
 // still paused behind a hidden tab.
@@ -170,6 +178,16 @@ async function syncNow() {
         </div>
       </CardContent>
     </Card>
+
+    <NoticeCard v-if="bodySearchUnsupported" title="This mail server can't search inside emails">
+      <template #description>
+        <p class="text-sm text-muted-foreground">
+          Your mail server's search does not work on the text of messages, so your AI assistant can't
+          search emails by what they say. Searching by sender, recipient, subject and date still
+          works, and it can read any email. Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
+        </p>
+      </template>
+    </NoticeCard>
 
     <!-- ── folders ─────────────────────────────────────────────────────── -->
     <section class="space-y-3">

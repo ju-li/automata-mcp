@@ -1207,4 +1207,22 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX IF NOT EXISTS oauth_tokens_expires_idx ON app.oauth_tokens (expires_at);
     `,
   },
+  {
+    name: '0038_imap_body_search',
+    sql: /* sql */ `
+      -- Whether the mail server really searches message text (#330). Lark
+      -- Suite accepts UID SEARCH BODY and answers nothing for every word, so
+      -- search-emails' text read as "no such email" there. The sync probes it
+      -- (imap-client.ts probeBodySearch): body_search NULL = never probed;
+      -- body_search_form = which search worked ('gmail' = X-GM-RAW, never
+      -- probed). Nothing from the probed messages is stored.
+      --
+      -- Tolerates its columns existing: before main took 0037_oauth this ran
+      -- as 0037_imap_body_search on the PR preview database. Nowhere else.
+      ALTER TABLE app.mail_sync_state
+        ADD COLUMN IF NOT EXISTS body_search text CHECK (body_search IN ('supported', 'unsupported', 'unknown')),
+        ADD COLUMN IF NOT EXISTS body_search_form text CHECK (body_search_form IN ('body', 'text', 'gmail')),
+        ADD COLUMN IF NOT EXISTS body_search_checked_at timestamptz;
+    `,
+  },
 ]
