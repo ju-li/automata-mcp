@@ -11,3 +11,7 @@ overrides:
   # 1.5, and nuxt 4.5.2 fails to build with it (INVALID_EXTERNAL_ID on unctx).
   # Lift once a nuxt release builds on newer vite.
   vite: ~8.2.6
+  # ip-address <= 10.7.3: misclassified ranges, unbounded parse work
+  # (Dependabot, five medium). Reaches the web image via imapflow -> socks and
+  # the MCP SDK's express-rate-limit, and the Telegram bridge. Same major.
+  ip-address: ^10.7.4
