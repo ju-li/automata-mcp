@@ -22,12 +22,13 @@ const props = withDefaults(defineProps<{
   canManage?: boolean
   /**
    * First-run setup (pages/welcome.vue): only the link screens, no header,
-   * dashboard, tokens or controls. Emits `paired` once the account is linked.
+   * dashboard, tokens or controls. Emits `paired` once the account is linked,
+   * and `gone` once the connection no longer exists (see InstanceWhatsapp).
    */
   setup?: boolean
 }>(), { canManage: false, setup: false })
 
-const emit = defineEmits<{ paired: [] }>()
+const emit = defineEmits<{ paired: [], gone: [] }>()
 
 interface StatusResponse {
   instance: PublicInstanceRow
@@ -77,9 +78,12 @@ const id = computed(() => props.id)
 const FRESH_COUNTS_AFTER_LINK_MS = 3 * 60 * 1000
 const { isPending: freshCounts, start: startFreshCounts } = useTimeoutFn(() => {}, FRESH_COUNTS_AFTER_LINK_MS, { immediate: false })
 
-const { data, refresh } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
+const { data, refresh, error: statusError } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
 })
+watch(statusError, (error) => {
+  if (props.setup && isNotFound(error)) emit('gone')
+}, { immediate: true })
 
 const state = computed<ConnectionState>(() => data.value?.state ?? 'unknown')
 const connected = computed(() => state.value === 'open')
@@ -144,8 +148,9 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
   try {
     applyPairing(await $fetch<PairingView>(`/api/instances/${id.value}/telegram/qr`))
   }
-  catch {
-    // Transient. The next tick retries.
+  catch (error) {
+    // Transient. The next tick retries — unless the connection is gone.
+    if (props.setup && isNotFound(error)) emit('gone')
   }
 }, 2000, { immediate: false })
 

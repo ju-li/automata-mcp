@@ -96,7 +96,7 @@ export default defineKindTool({
       topicId,
       includeDeleted,
       includeService,
-      ...(cursorIn && { after: { ts: cursorIn.ts, id: cursorIn.id } }),
+      after: cursorIn,
     })
 
     if (cursorIn) {

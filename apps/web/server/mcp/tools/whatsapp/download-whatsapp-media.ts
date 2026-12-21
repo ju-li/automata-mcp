@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { chatJidSchema } from '~~/server/utils/chat-jid'
+import { chatJidSchema, messageIdSchema } from '~~/server/utils/chat-jid'
 
 /**
  * Fetch the file a WhatsApp message carries. Never stored — not in the database,
@@ -53,7 +53,7 @@ export default defineKindTool({
   optIn: true,
   inputSchema: {
     jid: chatJidSchema.describe('Chat identifier from list-chats or read-messages, exactly as returned'),
-    messageId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_-]+$/, 'a WhatsApp message id').describe('The message `id` from read-messages'),
+    messageId: messageIdSchema.describe('The message `id` from read-messages'),
     delivery: z.enum(['auto', 'inline', 'url']).default('auto')
       .describe('auto: inline when small, else a signed URL. inline: never a URL. url: always a URL.'),
   },

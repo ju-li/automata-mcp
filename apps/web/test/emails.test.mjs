@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  accountDeletedNoticeEmail, alreadyRegisteredEmail, emailChangedNoticeEmail, emailChangeVerificationEmail,
+  accountDeletedNoticeEmail, alreadyRegisteredEmail, appConnectedEmail, emailChangedNoticeEmail, emailChangeVerificationEmail,
   invitationEmail, invitedSignupVerificationEmail, passwordChangedNoticeEmail,
   passwordResetEmail, signupVerificationEmail, tokenRequestEmail, toolCallsLimitReachedEmail,
   toolCallsNearLimitEmail,
@@ -61,6 +61,8 @@ const cases = {
   '10a-tool-calls-near-limit-no-app-url': toolCallsNearLimitEmail({ orgName: '', used: 8000, limit: 10000, resetsAt }, noAppUrl),
   '10b-tool-calls-limit-reached': toolCallsLimitReachedEmail({ orgName: 'Acme', used: 10000, limit: 10000, resetsAt, url: `${hosted.appUrl}/billing` }, hosted),
   '9-account-deleted-notice-self-hosted': accountDeletedNoticeEmail({ email: 'person@example.com', deletedAt: changedAt, orgDeleted: false }, selfHosted),
+  '11-app-connected': appConnectedEmail({ clientName: 'Claude', clientHost: 'claude.ai', verified: true, connectionName: 'Sales WhatsApp', orgName: 'Acme', connectedAt: changedAt, url: `${hosted.appUrl}/instances/SAMPLE-id` }, hosted),
+  '11-app-connected-unverified-no-app-url': appConnectedEmail({ clientName: 'Cursor', clientHost: 'www.cursor.com', verified: false, connectionName: 'Sales WhatsApp', orgName: '', connectedAt: changedAt }, noAppUrl),
 }
 
 function snapshotText(mail) {
@@ -158,6 +160,7 @@ test('user-typed names are escaped in the HTML and kept to one line in headers',
     tokenRequestEmail({ requesterName: inviterName, requesterEmail: 'a"b@example.com', orgName, connectionName: orgName, tokenLabel: inviterName, url: 'https://x.test/instances/1?a=1&b="2"' }, hosted),
     toolCallsNearLimitEmail({ orgName, used: 8000, limit: 10000, resetsAt, url: 'https://x.test/billing?a=1&b="2"' }, hosted),
     toolCallsLimitReachedEmail({ orgName, used: 10000, limit: 10000, resetsAt, url: 'https://x.test/billing?a=1&b="2"' }, hosted),
+    appConnectedEmail({ clientName: inviterName, clientHost: orgName, verified: false, connectionName: orgName, orgName, connectedAt: changedAt, url: 'https://x.test/instances/1?a=1&b="2"' }, hosted),
   ]
   for (const mail of mails) {
     assert.ok(!/[\r\n]/.test(mail.subject), mail.subject)

@@ -20,12 +20,14 @@ const props = withDefaults(defineProps<{
   /**
    * First-run setup (pages/welcome.vue): only the pairing and import screens,
    * no header, dashboard, tokens or controls — setup shows those steps itself.
-   * Emits `paired` once the phone is linked.
+   * Emits `paired` once the phone is linked, and `gone` once the connection no
+   * longer exists (the unpaired cleanup, or deleted elsewhere), so setup can
+   * start it again rather than poll a connection that is not there.
    */
   setup?: boolean
 }>(), { canManage: false, setup: false })
 
-const emit = defineEmits<{ paired: [] }>()
+const emit = defineEmits<{ paired: [], gone: [] }>()
 
 interface StatusResponse {
   instance: PublicInstanceRow
@@ -93,9 +95,12 @@ const id = computed(() => props.id)
  */
 const freshCounts = ref(false)
 
-const { data, refresh } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
+const { data, refresh, error: statusError } = await useFetch<StatusResponse>(() => `/api/instances/${id.value}`, {
   query: computed(() => (freshCounts.value ? { fresh: 'counts' } : {})),
 })
+watch(statusError, (error) => {
+  if (props.setup && isNotFound(error)) emit('gone')
+}, { immediate: true })
 
 /**
  * The QR poll reports state far more often than the status fetch does, so it is
@@ -221,8 +226,9 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
   if (Date.now() - pairingStartedAt.value > PAIRING_TIMEOUT_MS) {
     pairingTimedOut.value = true
     pauseQrPoll()
-    // In code mode Evolution asks WhatsApp for a new code at every QR rotation,
-    // and each one prompts the phone; with nobody here to read them, stop it.
+    // In code mode Evolution keeps asking WhatsApp for new codes (one per socket,
+    // or per QR rotation before reforged 3.6.7), and each one prompts the phone;
+    // with nobody here to read them, stop it.
     if (pairMethod.value === 'code') stopCodeRequests()
     return
   }
@@ -255,8 +261,11 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     if (result.qr?.pairingCode) codeSeen.value = true
     noteRefusal(result.qr)
   }
-  catch {
-    // Transient. The next tick retries; a hard failure surfaces on the status poll.
+  catch (error) {
+    // Transient. The next tick retries; a hard failure surfaces on the status
+    // poll — which is paused while pairing, so a connection gone meanwhile is
+    // caught here.
+    if (props.setup && isNotFound(error)) emit('gone')
   }
 }, 2000, { immediate: false })
 
@@ -406,8 +415,9 @@ function restartPairing() {
  * For phones that refuse the QR ("Check your connection and try again"), and
  * for linking without a second screen: WhatsApp → Link a device → Link with
  * phone number instead. The server rebuilds the pairing socket with the number
- * (`startPairingCode`); from then on Evolution hands a code out with each QR
- * rotation, and the ordinary QR poll carries it here.
+ * (`startPairingCode`); from then on Evolution hands a code out with the QR
+ * (a new one per socket, or per QR rotation before reforged 3.6.7), and the
+ * ordinary QR poll carries it here.
  */
 const pairMethod = ref<'qr' | 'code'>('qr')
 const codeFormOpen = ref(false)
@@ -426,8 +436,8 @@ const codeRefusal = ref<{ reason: string, code?: number, message: string } | nul
 
 /**
  * A refusal ends the code socket at once (`stopCodeRequests`): Evolution would
- * otherwise ask again at every QR rotation, and asking a rate-limited number
- * again only keeps it limited.
+ * otherwise ask again on its next socket (at every QR rotation before reforged
+ * 3.6.7), and asking a rate-limited number again only keeps it limited.
  */
 function noteRefusal(next: QrResponse['qr']) {
   if (pairMethod.value !== 'code' || codeRefusal.value || next?.pairingCode || !next?.pairingCodeError) return
@@ -775,7 +785,7 @@ const importHistory = () => backToPairing(
               {{ pairingCodeShown }}
             </p>
             <p class="text-xs text-muted-foreground">
-              The code changes about once a minute. Enter the one shown here; this page updates by itself.
+              If the code changes, enter the new one. This page updates by itself.
             </p>
           </template>
           <template v-else>

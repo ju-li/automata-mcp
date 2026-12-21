@@ -3,7 +3,7 @@
  * (#330). The IMAP half — downloading a text part, running the searches —
  * lives in imap-client.ts (`probeBodySearch`); the sync decides when
  * (imap-sync.ts). This file holds the rules, with no imports, so
- * `pnpm test:imap-search` can load it into plain Node.
+ * `pnpm test:imap-body-search` can load it into plain Node.
  *
  * Why it exists: `search-emails`' `text` is the server's own SEARCH, and some
  * servers (Lark Suite) accept `UID SEARCH BODY` and answer nothing for every

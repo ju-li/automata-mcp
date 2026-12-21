@@ -1,6 +1,6 @@
 // Whether an IMAP server searches message text (server/utils/imap-body-search.ts, #330).
 //
-//   pnpm test:imap-search
+//   pnpm test:imap-body-search
 //
 // Node loads the .ts module directly (type stripping, Node >= 22.18); it has no imports.
 

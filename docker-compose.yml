@@ -58,6 +58,10 @@ services:
       NUXT_SIGNUP_CODE: ${SIGNUP_CODE:-}
       NUXT_EMAIL_VERIFICATION: ${EMAIL_VERIFICATION:-auto}
 
+      # OAuth sign-in for MCP clients. Empty = on whenever NUXT_PUBLIC_APP_URL
+      # is https; `off` turns it off. See docs/self-hosting.md "OAuth sign-in".
+      NUXT_OAUTH: ${OAUTH:-}
+
       # Private and loopback connection targets. Off unless set; see
       # docs/self-hosting.md before turning it on.
       NUXT_ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-false}
@@ -88,6 +92,8 @@ services:
       # Where reconnect loops and stuck sessions on this deployment's
       # Evolution are reported.
       NUXT_OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
+      # Banner on every page while set (outages, maintenance). Plain text.
+      NUXT_PUBLIC_STATUS_NOTE: ${STATUS_NOTE:-}
 
       # MCP rate limits, per minute; 0 = off. See docs/self-hosting.md
       # "MCP rate limits".
@@ -122,7 +128,7 @@ services:
       retries: 10
 
   evolution:
-    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.3@sha256:21ff286a69e2445718d1d7b4111e5c1e889644d5efd8299422a1489d71f3b79a
+    image: ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.8@sha256:ec36b2678e7d0a981b872925d5ca4a996074d5ef3fb16ad49ff7286e32ca26b1
     profiles: [whatsapp]
     restart: unless-stopped
     depends_on:
