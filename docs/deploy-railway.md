@@ -177,6 +177,11 @@ NUXT_PUBLIC_STATUS_NOTE=               # optional; banner on every page while se
 # Checked on both Evolution's and the Telegram bridge's webhooks
 NUXT_WEBHOOK_SECRET=<openssl rand -hex 32>
 
+# Encrypts synced mail at rest; email connections don't sync without it.
+# Make it a shared variable (ENCRYPTION_MASTER_KEY) and reference it here — the
+# bridge and Evolution read the same key in later releases. encryption.md.
+NUXT_ENCRYPTION_MASTER_KEY=${{shared.ENCRYPTION_MASTER_KEY}}   # openssl rand -base64 32
+
 # WhatsApp only
 NUXT_EVOLUTION_URL=http://evolution.railway.internal:8080    # matches SERVER_PORT above
 NUXT_EVOLUTION_ADMIN_KEY=${{evolution.AUTHENTICATION_API_KEY}}

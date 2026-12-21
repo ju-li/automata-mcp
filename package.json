@@ -32,6 +32,7 @@
     "test:group-lookup": "node --test apps/web/test/group-lookup-failure.test.mjs",
     "test:imap-body-search": "node --test apps/web/test/imap-body-search.test.mjs",
     "test:oauth": "node --test apps/web/test/oauth-rules.test.mjs",
+    "test:crypto": "node --test apps/web/test/message-crypto.test.mjs",
     "bridge:dev": "pnpm --filter telegram-bridge dev",
     "bridge:typecheck": "pnpm --filter telegram-bridge typecheck",
     "cloud:dev": "pnpm --filter cloud dev",

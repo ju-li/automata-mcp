@@ -106,6 +106,10 @@ services:
       NUXT_MEDIA_MAX_BYTES: ${MEDIA_MAX_BYTES:-}
       NUXT_MEDIA_INLINE_MAX_BYTES: ${MEDIA_INLINE_MAX_BYTES:-}
       NUXT_MEDIA_URL_SECRET: ${MEDIA_URL_SECRET:-}
+      # Encrypts synced mail at rest. Without it email (IMAP) connections
+      # stop syncing; everything else works. See docs/encryption.md.
+      NUXT_ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY:-}
+      NUXT_ENCRYPTION_PREVIOUS_KEYS: ${ENCRYPTION_PREVIOUS_KEYS:-}
       # Optional Redis for rate-limit counts and short-lived caches shared
       # across replicas. Empty = kept in-process.
       NUXT_REDIS_URL: ${REDIS_URL:-}

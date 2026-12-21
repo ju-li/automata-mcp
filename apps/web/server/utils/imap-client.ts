@@ -339,6 +339,9 @@ export function imapErrorMessage(code: string): string {
       return 'The mail server\'s address is not one this deployment may connect to.'
     case 'too_large':
       return 'The mail server sent a reply larger than this connector accepts, and the connection was closed.'
+    case 'encryption_key_missing':
+      return 'Mail sync is off: this deployment has no encryption key (NUXT_ENCRYPTION_MASTER_KEY), and synced '
+        + 'mail is only ever stored encrypted. Ask whoever runs it to set one; syncing starts on its own once it is.'
     default:
       return `Could not reach the mail server (${code}).`
   }

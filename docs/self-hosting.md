@@ -61,10 +61,12 @@ start and says so.
 
 **Back up the whole volume.** On first boot the container generates
 `POSTGRES_PASSWORD`, `WEBHOOK_SECRET`, `EVOLUTION_API_KEY`,
-`TELEGRAM_BRIDGE_ADMIN_KEY` and `TELEGRAM_SESSION_ENCRYPTION_KEY` into
-`/data/secrets`. Losing `TELEGRAM_SESSION_ENCRYPTION_KEY` unlinks every Telegram
-account; losing the volume loses everything, and every WhatsApp number needs its
-QR scanned again.
+`TELEGRAM_BRIDGE_ADMIN_KEY`, `TELEGRAM_SESSION_ENCRYPTION_KEY` and
+`ENCRYPTION_MASTER_KEY` into `/data/secrets`. Losing
+`TELEGRAM_SESSION_ENCRYPTION_KEY` unlinks every Telegram account; losing
+`ENCRYPTION_MASTER_KEY` makes synced mail unreadable until it is fetched again
+from the mail servers ([Encryption at rest](encryption.md)); losing the volume
+loses everything, and every WhatsApp number needs its QR scanned again.
 
 An environment variable with one of those names overrides the stored file
 (which is left as it was). Set them only if you manage secrets elsewhere, keep
@@ -137,9 +139,13 @@ entirely. The single container always runs all of them.
 ```bash
 git clone https://github.com/ju-li/automata-mcp.git && cd automata-mcp
 cp .env.selfhost.example .env
-for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY; do
+for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY ENCRYPTION_MASTER_KEY; do
   echo "$k=$(openssl rand -hex 32)"; done >> .env
 ```
+
+Upgrading an install from before encrypted mail: add `ENCRYPTION_MASTER_KEY`
+(`echo "ENCRYPTION_MASTER_KEY=$(openssl rand -hex 32)" >> .env`). Without it
+email connections stop syncing; see [Encryption at rest](encryption.md).
 
 Set `NUXT_PUBLIC_APP_URL` in `.env` to the address people will open — it is
 what every connector URL is built from. Then pick what to run:
@@ -444,7 +450,7 @@ has.
 | `totp_credentials`, `webauthn_credentials`, `recovery_codes`, `mfa_challenges` | second sign-in factors — see [Two-factor authentication](two-factor.md) |
 | `email_verifications` | signups and address changes waiting to be confirmed — see [Email verification](#email-verification) |
 | `password_resets` | password resets waiting to be used — SHA-256 of the link and of the code, attempts, expiry (30 minutes); one per account — see [Password reset](#password-reset) |
-| `mail_sync_state`, `mail_folders`, `mail_messages` | synced IMAP headers, never bodies — see [Email (IMAP) connections](imap.md) |
+| `mail_sync_state`, `mail_folders`, `mail_messages` | synced IMAP headers, encrypted, never bodies — see [Email (IMAP) connections](imap.md) |
 | `hosted_events`, `entitlement_defaults` | the hosted offering only; empty on a self-hosted deployment — see [billing.md](billing.md) |
 
 An `instances` row carries, by kind:

@@ -1,7 +1,9 @@
 import { z } from 'zod'
 
 /**
- * Header criteria are SQL over synced rows. `text` is not — bodies are not
+ * Header criteria are SQL over synced rows — over their blind index, since the
+ * headers are sealed (imap-db.ts): whole words and word starts, never any
+ * substring, and the description says so. `text` is not — bodies are not
  * synced — so it goes to the mail server's own SEARCH, folder by folder, and
  * its UIDs are joined back onto the synced rows. Whatever that search could not
  * cover is named in `bodySearch`, because "no match" from a search that did
@@ -22,12 +24,14 @@ export default defineKindTool({
   expensive: args => typeof args.text === 'string' && args.text.length > 0,
   title: 'Search emails',
   description:
-    'Find emails by `from` (part of a sender\'s name or address), `to` (part of a To or Cc '
-    + 'recipient), `subject` (words or part of the subject) and `text` (words in the body), '
+    'Find emails by `from` (words of a sender\'s name or address), `to` (words of a To or Cc '
+    + 'recipient), `subject` (words in the subject) and `text` (words in the body), '
     + 'combined with AND, optionally inside one `folder` and a `since`/`until` range. At least one '
     + 'of from, to, subject or text is required. Answers one page, newest first, in the same '
     + 'shape as list-emails: page with `nextPage` while `hasMore` is true. `from`, `to` and '
-    + '`subject` match synced headers. `text` is passed to the mail server\'s own search, whose '
+    + '`subject` match synced headers by word: each word you give must be a whole word there or the '
+    + 'start of one (3+ letters: "acme" finds "acme.com", "mar" finds "Maria"), never the middle of '
+    + 'a word ("cme" finds nothing) — search for words as written, not fragments. `text` is passed to the mail server\'s own search, whose '
     + 'matching varies by provider (Gmail matches whole words, most servers substrings) and which '
     + 'only covers the folders listed in `bodySearch.searched` — finding nothing is not proof an '
     + 'email does not exist. Some mail servers cannot search inside messages at all: there '
@@ -40,9 +44,9 @@ export default defineKindTool({
     openWorldHint: false,
   },
   inputSchema: {
-    from: z.string().min(1).max(320).optional().describe('Part of a sender\'s name or address, e.g. "acme.com" or "Maria"'),
-    to: z.string().min(1).max(320).optional().describe('Part of a To or Cc recipient\'s name or address'),
-    subject: z.string().min(1).max(500).optional().describe('Words in the subject, or part of it'),
+    from: z.string().min(1).max(320).optional().describe('Words of a sender\'s name or address, e.g. "acme.com" or "Maria"; each a whole word or the start of one'),
+    to: z.string().min(1).max(320).optional().describe('Words of a To or Cc recipient\'s name or address; each a whole word or the start of one'),
+    subject: z.string().min(1).max(500).optional().describe('Words in the subject; each a whole word or the start of one'),
     text: z.string().min(2).max(500).optional().describe('Words in the email body, searched by the mail server'),
     folder: z.string().min(1).max(1000).optional().describe('Folder path from list-mail-folders. Omit to search every synced folder.'),
     since: z.string().optional().describe('Only emails received at or after this date'),
