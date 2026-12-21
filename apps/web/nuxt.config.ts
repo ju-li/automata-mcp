@@ -49,6 +49,15 @@ export default defineNuxtConfig({
   },
 
   nitro: {
+    // Required. unimport 7.2's default regex scanner (nitropack 2.14 / Nuxt 4.7)
+    // stops seeing identifiers after a TypeScript generic holding a string-literal
+    // type, e.g. `new Map<string, 'a' | 'b'>()` — every auto-import below such a
+    // line is silently left out, builds and typechecks fine, then throws
+    // `ReferenceError: X is not defined` at runtime (unjs/unimport#602; #456 took
+    // production down that way). The oxc parser reads the code as an AST instead.
+    // scripts/check-free-refs.mjs, run in the Dockerfile build, catches any
+    // auto-import that still goes missing.
+    imports: { parser: 'oxc' },
     experimental: {
       // Required. MCP tool handlers are invoked by the MCP SDK and receive its
       // `RequestHandlerExtra` — not an H3 event. `useEvent()` is the only way to

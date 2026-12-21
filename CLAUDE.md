@@ -73,7 +73,9 @@ pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
 pnpm test:crypto          # content encryption + blind-index tokenizer vs test/vectors (node --test; UPDATE_VECTORS=1 only with a version bump)
+pnpm test:free-refs       # scope walker behind check:build: unbound names reported, real bindings not (node --test)
 pnpm build            # production build -> apps/web/.output/
+pnpm check:build      # after build: refuse a server bundle calling a name nothing declares (also runs in the Dockerfile)
 pnpm listings:check   # directory listings agree with package.json version + tool names
 pnpm release:version X.Y.Z   # write version into package.json + every listing
 pnpm listings:tools <url>    # regenerate lhm.plugin.json tool list from a live server card
@@ -81,7 +83,7 @@ pnpm cloud:crm-backfill      # one-off Brevo upsert of every user (hosted)
 pnpm services:down / :logs / :ps
 ```
 
-Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small modules without app imports, nothing else).
+Nuxt deliberately **not** in compose (HMR); no `predev` hook — bring services up yourself. No lint config, **no test framework**: only automated checks = the three typechecks + every `pnpm test:*` script above (Node's built-in runner over small modules without app imports, nothing else). Plus `pnpm check:build`, run by `apps/web/Dockerfile` (and `docker/aio/`) after `nuxt build`, so Railway and every image build refuse it; `web-build-check.yml` builds that image on every PR into `main` — main deploys hosted, so this is the last gate.
 
 ## Environment
 
@@ -282,6 +284,8 @@ Four facts about discovery, verified against 0.19.0, not worth rediscovering:
 **Tools take no connection argument.** Token bound to one instance, so `useMcpAuth()`, `useEvolutionClient()` and `withPg()` already resolve to it. Instance param would reintroduce addressing wrong number — now wrong database. Never accept Evolution API key or DSN as tool argument.
 
 **`nitro.experimental.asyncContext: true` required — don't turn off.** MCP SDK invokes tool handlers with its `RequestHandlerExtra`, not H3 event, so `useEvent()` only way to reach per-request credentials; needs async context.
+
+**`nitro.imports.parser: 'oxc'` required — don't remove.** unimport 7.2's default regex scanner (nitropack 2.14 / Nuxt 4.7) stops seeing identifiers after a TS generic holding a string-literal type (`new Map<string, 'a' | 'b'>()`, `` db<Pick<U, 'email'>[]>`…` ``) or an `as const` with no semicolon: every server auto-import below such a line silently missing, build + typecheck green (`.nuxt` declarations make names look global), `ReferenceError: X is not defined` at runtime (unjs/unimport#602). #456 shipped exactly that: Telegram dashboard, signup, logout, connection delete down for 3 h. In the bundle: real declaration renamed `X$1`, call site still `X`. `check:build` (`apps/web/scripts/check-free-refs.mjs`, acorn scope walk over `.output/server`) is the backstop; Nuxt/nitropack/unimport bump = it must stay green. Browser app's auto-imports unaffected by the bug (verified file by file), left on default parser.
 
 **Three MCP URLs, one handler.** `/mcp` (bearer; legacy, kept for existing connectors), `/mcp/<connection id>` (bearer, **URL UI hands out** — Claude refuses second connector with URL it already has, so shared `/mcp` = one Automata connection per Claude account), `/mcp/wamcp_…` (token in path). `extractCredential` (`mcp-auth.ts`) tells segment apart by token prefix only; connection-id form needs header (id alone authenticates nothing) and token bound to that id, else 401 + log — never serve token's own connection under another connector's URL (wrong-number bug). Path id never looked up, so refusal says nothing about existence. Listings (`server.json`, `mcp.json`, `lhm.plugin.json`) keep bare `/mcp` — no connection known there.
 
