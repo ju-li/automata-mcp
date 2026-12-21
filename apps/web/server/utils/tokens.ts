@@ -291,9 +291,22 @@ export function unseenTokenHash(): string {
  * into a new secret that is already dead on arrival. `last_used_at` stays as
  * well: it is the row's audit trail, not the secret's.
  *
- * The plaintext is returned here and nowhere else, exactly as at creation.
+ * The plaintext is returned here and nowhere else, exactly as at creation —
+ * and only to the token's holder (`actorId` must be `assigned_to`).
  */
-export async function rotateToken(token: AppMcpToken): Promise<{ token: string, record: PublicToken }> {
+export async function rotateToken(token: AppMcpToken, actorId: string): Promise<{ token: string, record: PublicToken }> {
+  // Holder only. A new secret is the credential itself, so whoever rotates
+  // holds it: letting a manager rotate a colleague's token hands them a
+  // working secret issued to someone else — with OAuth on, the very first one,
+  // since new tokens are minted without one. A manager who wants a token to
+  // stop working revokes it.
+  if (token.assigned_to !== actorId) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Only the person this token is for can get a new secret for it. '
+        + 'To stop it working, revoke it instead.',
+    })
+  }
   if (isPendingRequest(token) && !token.revoked) {
     throw createError({
       statusCode: 422,
