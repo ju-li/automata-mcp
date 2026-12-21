@@ -4,7 +4,15 @@ import type { McpAuth } from './mcp-auth'
 import { assertChatAllowed, type McpScope } from './mcp-scope'
 import type { SendFile } from './send-file'
 import type { TelegramPollInput } from './telegram-poll'
-import { findTelegramBridge, newSessionTelegramBridge, parseTelegramBridges, type DeploymentTelegramBridge } from './telegram-bridges'
+import { parseTelegramBridges, type DeploymentTelegramBridge } from './telegram-bridges'
+import {
+  extraBackendsText,
+  findDeploymentBackend,
+  memoDeploymentBackends,
+  newSessionBackend,
+  placeOnDeployment,
+  type BackendsMemo,
+} from './deployment-backends'
 import { assertNever, type ConnectionState } from '#shared/connection'
 
 /**
@@ -43,7 +51,7 @@ export interface TelegramAdminCredentials {
   userSupplied: boolean
 }
 
-let bridgesMemo: { key: string, bridges: DeploymentTelegramBridge[] } | undefined
+let bridgesMemo: BackendsMemo | undefined
 
 /**
  * This deployment's Telegram bridges: `NUXT_TELEGRAM_URL` (named `default`),
@@ -57,22 +65,13 @@ let bridgesMemo: { key: string, bridges: DeploymentTelegramBridge[] } | undefine
  */
 export function deploymentTelegramBridges(): DeploymentTelegramBridge[] {
   const config = useRuntimeConfig()
-  // Nuxt parses a JSON-looking NUXT_* value before it lands here (destr), so a
-  // well-formed list arrives as an array and only a malformed one as a string.
-  // Back to text either way: one parser, one set of errors.
-  const value: unknown = config.telegramExtraBridges
-  const extra = typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value)
-  const key = [config.telegramUrl, config.telegramAdminKey, config.telegramDatabaseUrl, extra].join('\u0000')
-  if (bridgesMemo?.key !== key) {
-    bridgesMemo = {
-      key,
-      bridges: parseTelegramBridges(
-        { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl },
-        extra,
-      ),
-    }
-  }
-  return bridgesMemo.bridges
+  bridgesMemo = memoDeploymentBackends(
+    bridgesMemo,
+    { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl },
+    extraBackendsText(config.telegramExtraBridges),
+    parseTelegramBridges,
+  )
+  return bridgesMemo.backends
 }
 
 /**
@@ -83,10 +82,7 @@ export function deploymentTelegramBridges(): DeploymentTelegramBridge[] {
  * URL was stored point at whatever `NUXT_TELEGRAM_URL` is.
  */
 export function deploymentBridgeOf(instance: Pick<AppInstance, 'admin_key' | 'base_url'>): DeploymentTelegramBridge | undefined {
-  if (instance.admin_key) return undefined
-  const bridges = deploymentTelegramBridges()
-  if (!instance.base_url) return bridges[0]
-  return findTelegramBridge(bridges, instance.base_url)
+  return placeOnDeployment(deploymentTelegramBridges(), instance).backend
 }
 
 /**
@@ -95,16 +91,14 @@ export function deploymentBridgeOf(instance: Pick<AppInstance, 'admin_key' | 'ba
  * The single test, as `onDeploymentServer` is for Evolution: a row carrying its
  * own admin key is definitively its own bridge, and so is one pointing anywhere
  * other than `NUXT_TELEGRAM_URL` or an entry of `NUXT_TELEGRAM_EXTRA_BRIDGES`.
- * Origins are compared the way `sameEvolutionServer` compares them, so a
+ * Compared by origin (deployment-backends.ts), so a
  * trailing slash does not turn a deployment connection into a guarded one.
  *
  * With no bridge configured at all, a row without its own key still counts as
  * ours — unchanged from before there could be several.
  */
 export function onDeploymentBridge(instance: Pick<AppInstance, 'admin_key' | 'base_url'>): boolean {
-  if (instance.admin_key) return false
-  if (deploymentTelegramBridges().length === 0) return true
-  return deploymentBridgeOf(instance) !== undefined
+  return placeOnDeployment(deploymentTelegramBridges(), instance).ours
 }
 
 /**
@@ -127,7 +121,7 @@ export function telegramAdminCredentials(
     return { baseUrl: server.base_url, adminKey: server.admin_key, userSupplied: true }
   }
 
-  const bridge = server ? deploymentBridgeOf(server) : newSessionTelegramBridge(deploymentTelegramBridges())
+  const bridge = server ? deploymentBridgeOf(server) : newSessionBackend(deploymentTelegramBridges())
   if (!bridge?.url || !bridge.adminKey) return undefined
   return { baseUrl: bridge.url, adminKey: bridge.adminKey, userSupplied: false }
 }
@@ -151,7 +145,7 @@ export function telegramCredentialsForInstance(
     baseUrl,
     apiKey: instance.api_key,
     sessionId: instance.instance_id,
-    userSupplied: !findTelegramBridge(bridges, baseUrl),
+    userSupplied: !findDeploymentBackend(bridges, baseUrl),
   }
 }
 
@@ -427,7 +421,7 @@ export async function deploymentBridgeReadiness(): Promise<BridgeReadiness> {
     return health?.telegram === 'unconfigured' ? 'unconfigured' : 'ready'
   }
   catch (error) {
-    console.error(`[telegram] the deployment bridge for new connections (${newSessionTelegramBridge(deploymentTelegramBridges())?.name ?? 'unknown'}) did not answer /health: ${httpStatusOf(error) ?? (error as Error | undefined)?.message}`)
+    console.error(`[telegram] the deployment bridge for new connections (${newSessionBackend(deploymentTelegramBridges())?.name ?? 'unknown'}) did not answer /health: ${httpStatusOf(error) ?? (error as Error | undefined)?.message}`)
     return 'unreachable'
   }
 }

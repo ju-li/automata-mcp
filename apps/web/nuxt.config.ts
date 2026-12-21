@@ -33,6 +33,21 @@ export default defineNuxtConfig({
 
   modules: ['shadcn-nuxt', '@nuxtjs/mcp-toolkit'],
 
+  routeRules: {
+    // The OAuth consent screen and endpoints (#413). Never framed (a framed
+    // consent screen is a clickjacking kit for "Allow access"), never cached,
+    // and no Referer: the page URL carries the request's state and PKCE
+    // challenge, and the token endpoint's answers carry tokens.
+    '/oauth/**': {
+      headers: {
+        'x-frame-options': 'DENY',
+        'content-security-policy': "frame-ancestors 'none'",
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    },
+  },
+
   nitro: {
     experimental: {
       // Required. MCP tool handlers are invoked by the MCP SDK and receive its
@@ -60,6 +75,8 @@ export default defineNuxtConfig({
       '*/2 * * * *': ['imap:sync'],
       // Recorded tool calls past their 30 days. Idempotent, so replicas are fine.
       '23 4 * * *': ['mcp:prune-tool-calls'],
+      // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
+      '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour (leased per row), and
       // upload links an hour past expiry (idempotent). Replicas are fine.
       '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune'],
@@ -118,6 +135,11 @@ export default defineNuxtConfig({
     // role behind it must be SELECT-only — see server/utils/evolution-db.ts and
     // docs/whatsapp.md "Reading and searching messages".
     evolutionDatabaseUrl: '',
+    // More Evolution servers of this deployment, each with its own Redis and
+    // Postgres — hosted only; leave unset for a single server. JSON array of
+    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
+    // start. See server/utils/evolution-servers.ts.
+    evolutionExtraServers: '',
     // What decides whether a WhatsApp connection is looping or stuck when its
     // Evolution server reports its own `health` (the fork from 3.3.0):
     // `compare` (default) keeps the app's own signals and logs every
@@ -151,6 +173,16 @@ export default defineNuxtConfig({
     imapBackfillDays: '365',
     imapBackfillMax: '50000',
     imapAttachmentMaxBytes: String(10 * 1024 * 1024),
+
+    // Encrypts message content at rest — today the synced mail headers — and
+    // keys the blind index that searches it. 32 bytes, base64 or hex
+    // (`openssl rand -base64 32`). Never stored in the database. Unset = mail
+    // connections stop syncing; malformed = the server refuses to start.
+    // Previous keys (comma-separated) still open old values while rows are
+    // re-sealed after a rotation. See server/utils/message-crypto.ts and
+    // docs/encryption.md.
+    encryptionMasterKey: '',
+    encryptionPreviousKeys: '',
 
     // WhatsApp / Telegram media downloads (download-whatsapp-media,
     // download-telegram-media): the largest file fetched at all, and the
@@ -197,6 +229,10 @@ export default defineNuxtConfig({
     // NUXT_SMTP_HOST is set), `required` or `off`; anything else is read as
     // required. See server/utils/email-verification.ts.
     emailVerification: 'auto',
+    // OAuth sign-in for MCP connectors (#413). On whenever NUXT_PUBLIC_APP_URL
+    // is a usable issuer (https, or loopback http). Empty or `on` = on, `off` =
+    // off, anything else = off and logged. See server/utils/oauth.ts.
+    oauth: '',
 
     webhookUrl: '',
     webhookSecret: '',

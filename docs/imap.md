@@ -39,8 +39,9 @@ The connection is a hybrid:
 
 | | Where it comes from | Stored here? |
 |---|---|---|
-| Folders, sender, recipients, subject, date, read/flagged state, threading ids | Synced every two minutes | Yes, about 1 KB per email |
-| Attachment names, types and sizes | Synced, from the message structure | Yes |
+| Folders, date, read/flagged state, size | Synced every two minutes | Yes |
+| Sender, recipients, subject, threading ids | Synced every two minutes | Yes, **encrypted** — about 1 KB per email in all |
+| Attachment names, types and sizes | Synced, from the message structure | Yes, **encrypted** |
 | Email body | Fetched from the mail server when `read-email` asks | **No** |
 | Attachment content | Fetched from the mail server when `get-email-attachment` asks | **No** — not in the database, not on disk |
 | Searching inside email text | Passed to the mail server's own search | No |
@@ -52,8 +53,14 @@ read** in your mail client.
 
 The synced headers live in the app database (`app.mail_folders`,
 `app.mail_messages`, `app.mail_sync_state`) and go when the connection is
-deleted. Like every credential on a connection, the mailbox password is stored
-in clear in the app database and its backups.
+deleted. Everything a sender wrote — subject, names and addresses, Message-ID
+and References, attachment names — is **encrypted** with the deployment's
+`NUXT_ENCRYPTION_MASTER_KEY`, and searched through a keyed index that holds no
+words ([Encryption at rest](encryption.md)). **Without that key, email
+connections don't sync**: the dashboard says so, and nothing is stored in
+plaintext instead. Folder names, dates, flags and sizes stay readable. Like
+every credential on a connection, the mailbox password is stored in clear in
+the app database and its backups.
 
 ## What syncs
 
@@ -107,7 +114,7 @@ which **Sync now** reports that a sync is already running.
 
 | Tool | What it does |
 |---|---|
-| `get-mailbox-status` | Which mailbox, whether the sync works, when it last ran, which folders are still backfilling or stopped at a limit |
+| `get-mailbox-status` | Which mailbox, whether the sync works, when it last ran, which folders are still backfilling or stopped at a limit, whether the server can search message text |
 | `list-mail-folders` | Folders in scope, INBOX first, with synced and unread counts |
 | `list-emails` | One page of headers, newest first, from one folder or every synced folder in scope; filter by date, unread, flagged, attachments |
 | `search-emails` | `from`, `to`, `subject` (synced headers) and `text` (the mail server's own search), combined with AND |
@@ -119,10 +126,40 @@ The first six only read. Pages use the same envelope as the WhatsApp and Telegra
 readers: `hasMore`, `nextPage`, `totalMatching`, `covered` and a `note` when
 something was left out.
 
+**`from`, `to` and `subject` match by word.** Each word given must be a whole
+word in that header or the start of one, three letters or more: `acme` finds
+`maria@acme.com`, `mar` finds `Maria`, `meet` finds `Meeting`. The middle of a
+word does not match (`cme`, `eting`), and words shorter than three letters match
+only whole. Accents, case and full-width letters don't matter (`cafe` finds
+`Café`). Chinese, Japanese, Korean and Thai match by character pairs anywhere in
+the header. This is what searching encrypted headers allows; see
+[Encryption at rest](encryption.md).
+
 **Body search depends on your server.** Most IMAP servers match substrings;
 Gmail matches whole words using its own search syntax. The search covers at most
 20 folders within 25 seconds, and any folder it did not reach is named in
 `bodySearch.skipped`.
+
+**Some servers cannot search message text at all**, and say nothing about it:
+Lark Suite accepts the search and answers with no matches for every word. So
+the sync checks. Right after it syncs INBOX — on a new connection, within
+a minute or so of connecting — it takes up to three recent INBOX emails with a plain-text part,
+downloads that part read-only, picks one word from it (not one in the subject or
+addresses), and asks the server to find that exact email by that word — `BODY`
+first, then `TEXT`. A search for a made-up word must *not* find it, or the
+server is ignoring the search. The result:
+
+| `bodySearch` | Meaning | What `search-emails` does with `text` |
+|---|---|---|
+| `supported` | The server found the emails | Server search, as above (with `TEXT` where only that worked) |
+| `unsupported` | It found none of them, or ignored the search | **Not applied.** The other criteria still run, and the answer says `bodySearch.supported: false` and that the emails match only those; with no other criterion nothing is listed and the note says nothing was searched |
+| `unknown` | Not checked yet, or the check could not decide | Server search, as before |
+
+Nothing from the checked emails is stored or logged — only the verdict. Gmail is
+`supported` without checking. The check runs again every 30 days (a day after
+one that could not decide), whenever **Sync now** is pressed, and after the
+credentials change to another mailbox. `get-mailbox-status` reports the verdict,
+and the connection's page warns when it is `unsupported`.
 
 **Bodies are fetched up to 2 MiB** from the server; a longer one is cut there
 and `read-email` says so.
@@ -180,5 +217,6 @@ the one dialled. A cached connection's host is re-checked every minute.
 | `NUXT_IMAP_BACKFILL_DAYS` | `365` | How far back the header sync reaches, per folder |
 | `NUXT_IMAP_BACKFILL_MAX` | `50000` | Most emails synced per folder |
 | `NUXT_IMAP_ATTACHMENT_MAX_BYTES` | `10485760` | Largest attachment `get-email-attachment` fetches |
+| `NUXT_ENCRYPTION_MASTER_KEY` | — | **Required for email connections.** Encrypts synced headers; see [Encryption at rest](encryption.md) |
 
-All three are optional and set on the web service.
+The first three are optional and set on the web service.

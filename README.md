@@ -15,13 +15,13 @@
 </p>
 
 <p align="center">
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
 </p>
 
 # Automata — Open-Source MCP Access Control for WhatsApp, Telegram, PostgreSQL & Email
 
 Automata is a free, open-source MCP access control layer for AI agents. It gives
-Claude, ChatGPT, Cursor, Grok, Meta Muse and other MCP clients scoped, revocable
+Claude, ChatGPT, Cursor, Codex, Grok, Meta Muse and other MCP clients scoped, revocable
 access to your WhatsApp, Telegram, PostgreSQL and email (IMAP). Every connector token
 is limited chat by chat, table by table and folder by folder, and to the tools you
 grant, so the AI sees and does only what you allow. Use the hosted version or
@@ -68,8 +68,9 @@ of account; each connection gets its own connector token.
 
 The PostgreSQL MCP server, WhatsApp MCP server, Telegram MCP server and email
 MCP server work with Claude, ChatGPT, Cursor and any other AI client or agent
-that supports custom (remote) MCP connectors over streamable HTTP. These have
-step-by-step guides:
+that supports custom (remote) MCP connectors over streamable HTTP. Claude,
+ChatGPT, Grok, Claude Code, Codex and Cursor sign in with OAuth, so no token is
+copied; the rest use a connector token. These have step-by-step guides:
 
 - **Claude** (Claude.ai, Claude Desktop, Claude Code):
   [WhatsApp](https://www.getautomata.app/blog/how-to-connect-whatsapp-to-claude),
@@ -90,9 +91,9 @@ All clients and connection methods: <https://www.getautomata.app/docs/clients>.
 
 Use the hosted version, or self-host with Railway or Docker.
 
-- **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). The MCP endpoint is `https://mcp.getautomata.app/mcp`.
+- **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). Each connection's MCP URL is `https://mcp.getautomata.app/mcp/<connection id>`, shown in the app.
 - **Railway (one click):**
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
 - **Docker (single container):**
 
   ```bash
@@ -102,8 +103,8 @@ Use the hosted version, or self-host with Railway or Docker.
     ghcr.io/ju-li/automata-mcp-aio:1
   ```
 
-Then create a connection, mint a connector token on its dashboard, and add the
-connector URL to your AI client. Full steps:
+Then create a connection, click **Connect an AI** on its dashboard, and follow
+the steps for your AI: most sign in, others use a connector token. Full steps:
 <https://www.getautomata.app/docs/getting-started>.
 
 ## How permissions work
@@ -128,10 +129,12 @@ Every connector token is bound to exactly one connection and can do only what it
 - **What the AI cannot do.** It cannot send without the send tool, write to a
   database without `run-statement`, or send email at all (it can only save
   drafts). It cannot widen its own scope.
-- **Token handling.** Tokens are shown once and stored only as a SHA-256 hash.
-  They can expire, be rotated or be revoked. Clients send them as
-  `Authorization: Bearer <token>`, or in the URL path (`/mcp/<token>`) for
-  clients that cannot set headers.
+- **Sign-in and tokens.** AI apps that support OAuth sign in and approve
+  access on a consent page; they hold short-lived access tokens (one hour) and
+  a refresh token, never a copied secret. Other clients use a connector token,
+  shown once and stored only as a SHA-256 hash, sent as
+  `Authorization: Bearer <token>` or in the URL path (`/mcp/<token>`) for
+  clients that cannot set headers. Either kind can expire or be revoked.
 
 Details: <https://www.getautomata.app/docs/permissions>.
 
@@ -139,7 +142,7 @@ Details: <https://www.getautomata.app/docs/permissions>.
 
 Automata's PostgreSQL connector is a remote MCP server for Claude, ChatGPT,
 Cursor and other clients that support streamable HTTP, hosted at
-`https://mcp.getautomata.app/mcp` or self-hosted on your own domain.
+`https://mcp.getautomata.app` or self-hosted on your own domain.
 
 - **Table allowlists.** A token can be limited to listed tables. Every
   statement's query plan is checked against that list before a row is read,
@@ -324,7 +327,7 @@ Telegram bridge only for Telegram.
 
 ### Railway
 
-1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic).
+1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp).
 2. Open the web service's domain and sign up. The first account is the admin.
 3. Optional: set `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` on the bridge for
    Telegram, and the `NUXT_SMTP_*` variables on the web service for email.
@@ -343,7 +346,7 @@ generated into the volume on first boot. Back up the volume; see
 ```bash
 git clone https://github.com/ju-li/automata-mcp.git && cd automata-mcp
 cp .env.selfhost.example .env
-for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY; do
+for k in POSTGRES_PASSWORD WEBHOOK_SECRET EVOLUTION_API_KEY TELEGRAM_BRIDGE_ADMIN_KEY TELEGRAM_SESSION_ENCRYPTION_KEY ENCRYPTION_MASTER_KEY; do
   echo "$k=$(openssl rand -hex 32)"; done >> .env
 
 docker compose up -d                                         # database and email connections
@@ -363,41 +366,37 @@ built from it. See [Self-hosting](docs/self-hosting.md).
 ### Connecting a client
 
 1. Create a connection and pair it, link it, or enter its credentials.
-2. On its dashboard, create a **connector token** and choose what it may reach.
-3. Add the connector URL to your AI client:
-   - **Claude:** open **Settings → Customize → Connectors → Add → Add custom
-     connector**, paste the connection's URL (`/mcp/<connection id>`, shown in
-     the token dialog — one URL per connection, since Claude won't add the same
-     URL twice), choose **No sign-in**, and under
-     **Request headers** add `Authorization` with the value `Bearer <token>`.
-     Request headers is still rolling out; without it, paste the connector URL
-     (`/mcp/<token>`) instead. In a Team or Enterprise organization every member
-     uses that one token. For Claude Code:
-     `claude mcp add --transport http <name> <app-url>/mcp/<connection id> --header "Authorization: Bearer <token>"`.
-   - **ChatGPT:** open **Settings → Plugins → Browse Directory**, click
-     **Add → Add Custom MCP Server**, paste the connector URL
-     (the `/mcp/<token>` form, since ChatGPT cannot set a header) and choose no
-     authentication. Guide:
-     [ChatGPT](https://www.getautomata.app/blog/how-to-connect-chatgpt-to-whatsapp).
-   - **Cursor:** add the server to `~/.cursor/mcp.json` (or `.cursor/mcp.json`
-     in a project) and set `AUTOMATA_TOKEN` in your environment:
+2. On its dashboard, under **Connect your AI**, click **Connect an AI**, choose
+   what it may reach, then pick your AI. The app shows that AI's steps.
+3. Most AI apps **sign in**: add the connection's URL
+   (`https://<app>/mcp/<connection id>`) as a custom connector, then approve the
+   page that opens on Automata. No token is copied, and each sign-in shows up
+   as its own revocable row.
+   - **Claude:** your profile (bottom left) → **Settings → Plugins → Find and
+     add more plugins → Add → Add custom connector**, paste the URL as the
+     **Server URL**, name it on the next step, then **Allow access**.
+   - **ChatGPT** (and OpenAI Dots): your profile (bottom left) → **Settings →
+     Plugins → Browse Directory → Add → Add Custom MCP Server**, paste the URL,
+     choose **OAuth**, then **Allow access**.
+   - **Grok** (grok.com): your profile → **Connect Apps**, scroll to the bottom
+     of the list → **Add a custom connector**, paste the URL, leave **Headers**
+     empty, **Add MCP**, then **Allow access**.
+   - **Claude Code:** `claude mcp add --transport http <name> <app-url>/mcp/<connection id>`,
+     then `/mcp` → **Authenticate**.
+   - **Codex:** `codex mcp add <name> --url <app-url>/mcp/<connection id>`; the
+     browser opens to approve. The Codex app, CLI and IDE extension share it.
+   - **Cursor / Grok Build:** add `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
+     to `~/.cursor/mcp.json`, then **Settings → MCP → Connect**.
+4. Clients that can't sign in (Grok Bot, Meta Muse, Grok CLI, scripts) use a
+   **token**: in the steps, open **Not working? Try using a token instead** and
+   click **Generate token**. Send it as `Authorization: Bearer <token>` to
+   `/mcp/<connection id>`, or, for clients that take only a URL, use
+   `/mcp/<token>` and treat that URL as a password. Tokens are shown once.
 
-     ```json
-     {
-       "mcpServers": {
-         "automata": {
-           "url": "https://mcp.getautomata.app/mcp",
-           "headers": {
-             "Authorization": "Bearer ${env:AUTOMATA_TOKEN}"
-           }
-         }
-       }
-     }
-     ```
-
-     Self-hosted: replace the URL with your own `https://<your-domain>/mcp`.
-
-   Other clients: <https://www.getautomata.app/docs/clients>.
+Self-hosted: sign-in needs `NUXT_PUBLIC_APP_URL` set to the app's public
+`https://` address, and clients must use URLs on that exact host. See
+[Self-hosting](docs/self-hosting.md#oauth-sign-in). Other clients:
+<https://www.getautomata.app/docs/clients>.
 
 ## Development
 
@@ -411,7 +410,7 @@ pnpm install
 pnpm services:up            # Postgres (add :whatsapp or :telegram for those stacks)
 pnpm dev                    # web app on http://localhost:3000
 pnpm typecheck              # also: pnpm bridge:typecheck, pnpm cloud:typecheck
-pnpm test:emails            # account-email snapshot tests
+pnpm test:emails            # one of the pnpm test:* checks (see package.json)
 ```
 
 Local setup, networking and the Linux firewall rule are in
@@ -425,16 +424,17 @@ Local setup, networking and the Linux firewall rule are in
   [self-hosting](docs/self-hosting.md), [Railway](docs/deploy-railway.md),
   [using Automata](docs/using-automata.md), [WhatsApp](docs/whatsapp.md),
   [Telegram](docs/telegram.md), [email](docs/imap.md),
-  [PostgreSQL](docs/postgres.md), [alerts](docs/alerts.md),
-  [two-factor](docs/two-factor.md), [releases](docs/releases.md),
+  [PostgreSQL](docs/postgres.md), [encryption](docs/encryption.md),
+  [alerts](docs/alerts.md), [two-factor](docs/two-factor.md),
+  [billing](docs/billing.md), [releases](docs/releases.md),
   [development](docs/development.md)
 
 ## Contributing
 
 Issues and pull requests are welcome at
 <https://github.com/ju-li/automata-mcp>. Before opening a pull request, run
-`pnpm typecheck`, `pnpm bridge:typecheck`, `pnpm cloud:typecheck`,
-`pnpm test:emails` and `pnpm listings:check`; these are the repository's
+`pnpm typecheck`, `pnpm bridge:typecheck`, `pnpm cloud:typecheck`, every
+`pnpm test:*` script and `pnpm listings:check`; these are the repository's
 automated checks.
 
 ## License
@@ -444,3 +444,4 @@ automated checks.
 ## Links
 
 [![ju-li/automata-mcp MCP server](https://glama.ai/mcp/servers/ju-li/automata-mcp/badges/score.svg)](https://glama.ai/mcp/servers/ju-li/automata-mcp)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ju-li-automata-mcp-5b821535/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ju-li-automata-mcp-5b821535)

@@ -9,7 +9,7 @@ connections alone is **Postgres** and **web**.
 |---|---|---|---|
 | **Postgres** | Railway template | — | managed |
 | **Redis** *(WhatsApp only)* | Railway template | — | managed |
-| **evolution** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.6` (pin the digest: see below) | 8080 | `/evolution/instances` |
+| **evolution** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.8` (pin the digest: see below) | 8080 | `/evolution/instances` |
 | **telegram-bridge** *(Telegram only)* | image `ghcr.io/ju-li/automata-mcp-telegram-bridge:1`, or this repo, root directory `/`, Dockerfile path `/apps/telegram-bridge/Dockerfile` | 8095 | — |
 | **web** | image `ghcr.io/ju-li/automata-mcp-web:1`, or this repo, root directory `/`, Dockerfile path `apps/web/Dockerfile` | Railway's `PORT` (8080 unless you set it) | — |
 
@@ -94,7 +94,7 @@ TELEMETRY_ENABLED=false
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged)),
 not stock `evoapicloud/evolution-api`. Pin it by digest. The one this release is
 tested with is
-`ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.6@sha256:194c3c5641aff57badd5b387142960e9658e72e270dfa259a65c9183ca3c3ebc`,
+`ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.8@sha256:ec36b2678e7d0a981b872925d5ca4a996074d5ef3fb16ad49ff7286e32ca26b1`,
 the same reference as `docker-compose.yml`. The fork **refuses to start** when
 `AUTHENTICATION_API_KEY` is empty or one of the example values published in
 Evolution's docs (`429683C4C977415CAAFCCE10F7D57E11`, `BQYHJGJHJ`), and warns
@@ -177,6 +177,11 @@ NUXT_PUBLIC_STATUS_NOTE=               # optional; banner on every page while se
 # Checked on both Evolution's and the Telegram bridge's webhooks
 NUXT_WEBHOOK_SECRET=<openssl rand -hex 32>
 
+# Encrypts synced mail at rest; email connections don't sync without it.
+# Make it a shared variable (ENCRYPTION_MASTER_KEY) and reference it here — the
+# bridge and Evolution read the same key in later releases. encryption.md.
+NUXT_ENCRYPTION_MASTER_KEY=${{shared.ENCRYPTION_MASTER_KEY}}   # openssl rand -base64 32
+
 # WhatsApp only
 NUXT_EVOLUTION_URL=http://evolution.railway.internal:8080    # matches SERVER_PORT above
 NUXT_EVOLUTION_ADMIN_KEY=${{evolution.AUTHENTICATION_API_KEY}}
@@ -198,7 +203,11 @@ migrates its own `app` schema at boot, beside Evolution's tables and the bridge'
 user-supplied connection that resolves to it.
 
 `NUXT_PUBLIC_APP_URL` is what connector URLs are built from. Get it wrong and
-every token you hand out points at the wrong host.
+every token you hand out points at the wrong host. Its origin is also the OAuth
+issuer, so AI apps sign in only through URLs on that exact host: with a custom
+domain, set it to the custom domain and never hand out the
+`*.up.railway.app` one. `NUXT_OAUTH=off` turns sign-in off; see
+[OAuth sign-in](self-hosting.md#oauth-sign-in).
 
 `NUXT_EVOLUTION_ADMIN_KEY` is the most sensitive value in the deployment: it can
 create, read and delete every user's WhatsApp connection.

@@ -1,6 +1,9 @@
 import type { AppInstance } from './app-db'
+import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
 import type { MailAttachment } from './imap-client'
 import type { McpScope } from './mcp-scope'
+import type { AccountKeys, TokenField } from './message-crypto'
+import { blindQuery, blindTokens, ContentCryptoError, equalityKey, openJson, sealJson } from './message-crypto'
 
 /**
  * Reads over what the IMAP sync stored: folders, headers, sync state.
@@ -9,6 +12,15 @@ import type { McpScope } from './mcp-scope'
  * predicate in SQL — the same two rules the WhatsApp and Telegram readers keep,
  * for the same reasons. Bodies and attachments are not here; they are not in
  * the database. See imap-client.ts.
+ *
+ * **Headers are sealed** (#255): subject, addresses, Message-ID, References and
+ * attachment names live in one encrypted value per row (`headers_enc`,
+ * message-crypto.ts), opened here only after SQL has filtered and paged. SQL
+ * filters on what it can see: dates, flags, folder, `attachment_count`, and
+ * `search_tokens` — a keyed blind index of subject and address words, so
+ * `from` / `to` / `subject` match whole words and word starts, not any
+ * substring. `message_key` is a keyed hash of the Message-ID, which is all the
+ * cross-folder collapse below needs.
  *
  * **One message filed in several folders is several rows.** IMAP has no
  * account-wide message identity, and Gmail exposes each label as a folder, so
@@ -34,6 +46,8 @@ export interface MailSyncState {
   authFailed: boolean
   /** While `authFailed`: when the sync tries the password again by itself. Absent = it won't. */
   authRetryAt?: string
+  /** Whether the server searches message text, from the sync's probe. Absent = never probed. */
+  bodySearch?: { verdict: BodySearchVerdict, form?: BodySearchForm, checkedAt: string }
 }
 
 export interface MailFolder {
@@ -78,6 +92,96 @@ export interface MailRow {
   attachments: MailAttachment[]
   /** Every folder this message is filed in, when read across folders. */
   folders: string[]
+}
+
+/** What `headers_enc` holds, sealed as JSON. Everything in it is the sender's text. */
+export interface MailHeaders {
+  messageId?: string
+  inReplyTo?: string
+  refs: string[]
+  subject: string
+  from: MailAddress[]
+  to: MailAddress[]
+  cc: MailAddress[]
+  attachments: MailAttachment[]
+}
+
+/** The stored columns made from a message's headers: the sealed value and what SQL may filter on. */
+export interface SealedHeaderColumns {
+  headers_enc: Buffer
+  message_key: string | null
+  attachment_count: number
+  search_tokens: string[]
+}
+
+const addressWords = (list: MailAddress[]) => list.flatMap(a => [a.name ?? '', a.address ?? ''])
+const addressText = (list: MailAddress[]) => addressWords(list).join(' ')
+
+/** Every name and address on a message's From, To and Cc: what its `f` and `t` tokens are made from. */
+export function headerAddressWords(headers: MailHeaders): string[] {
+  return addressWords([...headers.from, ...headers.to, ...headers.cc])
+}
+
+/**
+ * Seal one message's headers under the connection's current key. Tokens are
+ * tagged by field — `s` subject, `f` From, `t` To and Cc — so a search for a
+ * sender never matches a subject word.
+ */
+export function sealMailHeaders(keys: AccountKeys, headers: MailHeaders): SealedHeaderColumns {
+  const tokens = new Set([
+    ...blindTokens(keys, 's', headers.subject),
+    ...blindTokens(keys, 'f', addressText(headers.from)),
+    ...blindTokens(keys, 't', addressText([...headers.to, ...headers.cc])),
+  ])
+  return {
+    headers_enc: sealJson(keys, headers),
+    message_key: headers.messageId ? equalityKey(keys.current, headers.messageId) : null,
+    attachment_count: Math.min(headers.attachments.length, 32_767),
+    search_tokens: [...tokens],
+  }
+}
+
+const unopenableLogged = new Map<string, number>()
+
+/**
+ * Open a row's headers. A value that won't open — sealed with a key no longer
+ * configured, or damaged — answers 503 rather than a row with no subject: the
+ * sync re-fetches such rows (`repairSealedRows` in imap-sync.ts), and until it
+ * has, a page quietly missing a sender would read as complete.
+ */
+export function openMailHeaders(keys: AccountKeys, sealed: Uint8Array): MailHeaders {
+  try {
+    return openJson<MailHeaders>(keys, sealed)
+  }
+  catch (cause) {
+    if (!(cause instanceof ContentCryptoError)) throw cause
+    // Once per connection per 5 minutes: every read of the page would say it again.
+    const last = unopenableLogged.get(keys.accountId) ?? 0
+    if (Date.now() - last > 5 * 60_000) {
+      unopenableLogged.set(keys.accountId, Date.now())
+      console.error(`[imap-db] connection ${keys.accountId}: stored headers won't open (${cause.reason}): ${cause.message}`)
+    }
+    throw createError({
+      statusCode: 503,
+      message: 'Some synced emails on this connection can\'t be decrypted (their encryption key is no longer configured). '
+        + 'A sync within about ten minutes fetches them again; try again then.',
+    })
+  }
+}
+
+/**
+ * The SQL test for one header search: every query word's token present, under
+ * the current key or (mid-rotation) a previous one. A query with no letters,
+ * digits or emoji is refused: it has nothing to match, and "no condition"
+ * would return every email.
+ */
+function tokenMatch(sql: Awaited<ReturnType<typeof appDb>>, keys: AccountKeys, field: TokenField, argument: string, text: string) {
+  const sets = blindQuery(keys, field, text)
+  if (!sets.length) {
+    throw createError({ statusCode: 400, message: `\`${argument}\` has no letters or digits to search for.` })
+  }
+  const clauses = sets.map(set => sql`m.search_tokens @> ${set}::bigint[]`)
+  return sql`(${clauses.reduce((all, clause) => sql`${all} OR ${clause}`)})`
 }
 
 /**
@@ -139,8 +243,12 @@ export async function mailSyncState(instance: Pick<AppInstance, 'id'>): Promise<
     last_error_at?: string
     auth_failed: boolean
     auth_retry_at?: string
+    body_search?: BodySearchVerdict
+    body_search_form?: BodySearchForm
+    body_search_checked_at?: string
   }>>`
-    SELECT identity, last_attempt_at, last_success_at, last_error_code, last_error_at, auth_failed, auth_retry_at
+    SELECT identity, last_attempt_at, last_success_at, last_error_code, last_error_at, auth_failed, auth_retry_at,
+           body_search, body_search_form, body_search_checked_at
     FROM app.mail_sync_state WHERE instance_id = ${instance.id}`
   if (!row) return undefined
   return {
@@ -151,6 +259,13 @@ export async function mailSyncState(instance: Pick<AppInstance, 'id'>): Promise<
     lastErrorAt: row.last_error_at,
     authFailed: row.auth_failed,
     ...(row.auth_failed && row.auth_retry_at && { authRetryAt: row.auth_retry_at }),
+    ...(row.body_search && row.body_search_checked_at && {
+      bodySearch: {
+        verdict: row.body_search,
+        ...(row.body_search_form && { form: row.body_search_form }),
+        checkedAt: row.body_search_checked_at,
+      },
+    }),
   }
 }
 
@@ -219,11 +334,11 @@ export interface MailPageOptions {
   unread?: boolean
   flagged?: boolean
   hasAttachments?: boolean
-  /** Substring of a sender's name or address. */
+  /** Words of a sender's name or address, each a whole word or the start of one. */
   from?: string
-  /** Substring of a To or Cc recipient's name or address. */
+  /** Words of a To or Cc recipient's name or address, each a whole word or the start of one. */
   to?: string
-  /** Words in the subject, or a substring of it. */
+  /** Words in the subject, each a whole word or the start of one. */
   subject?: string
   /** Restrict to these UIDs per folder — the result of a server-side body search. */
   uids?: Array<{ path: string, uids: number[] }>
@@ -233,43 +348,37 @@ interface MessageDbRow {
   folder_path: string
   uidvalidity: string
   uid: string
-  message_id?: string
-  in_reply_to?: string
-  refs: string[]
-  subject: string
-  from_addr: MailAddress[]
-  to_addr: MailAddress[]
-  cc_addr: MailAddress[]
+  headers_enc: Buffer
   sent_at?: string
   received_at: string
   flags: string[]
   size?: number
   text_part?: string
   html_part?: string
-  attachments: MailAttachment[]
   folders?: string[]
   total?: string
 }
 
-function toMailRow(row: MessageDbRow): MailRow {
+function toMailRow(keys: AccountKeys, row: MessageDbRow): MailRow {
+  const headers = openMailHeaders(keys, row.headers_enc)
   return {
     folderPath: row.folder_path,
     uidvalidity: row.uidvalidity,
     uid: row.uid,
-    ...(row.message_id && { messageId: row.message_id }),
-    ...(row.in_reply_to && { inReplyTo: row.in_reply_to }),
-    references: row.refs ?? [],
-    subject: row.subject,
-    from: row.from_addr ?? [],
-    to: row.to_addr ?? [],
-    cc: row.cc_addr ?? [],
+    ...(headers.messageId && { messageId: headers.messageId }),
+    ...(headers.inReplyTo && { inReplyTo: headers.inReplyTo }),
+    references: headers.refs ?? [],
+    subject: headers.subject ?? '',
+    from: headers.from ?? [],
+    to: headers.to ?? [],
+    cc: headers.cc ?? [],
     ...(row.sent_at && { sentAt: row.sent_at }),
     receivedAt: row.received_at,
     flags: row.flags ?? [],
     ...(row.size !== undefined && { size: row.size }),
     ...(row.text_part && { textPart: row.text_part }),
     ...(row.html_part && { htmlPart: row.html_part }),
-    attachments: row.attachments ?? [],
+    attachments: headers.attachments ?? [],
     folders: row.folders ?? [row.folder_path],
   }
 }
@@ -285,11 +394,8 @@ export async function listMailPage(
   instance: Pick<AppInstance, 'id'>,
   options: MailPageOptions,
 ): Promise<{ rows: MailRow[], hasMore: boolean, total?: number }> {
+  const keys = contentKeysFor(instance.id)
   const sql = await appDb()
-  const like = (value: string) => `%${escapeLike(value)}%`
-  const addressMatch = (column: 'from_addr' | 'to_addr' | 'cc_addr', value: string) => sql`
-    EXISTS (SELECT 1 FROM jsonb_array_elements(m.${sql(column)}) a
-            WHERE a->>'address' ILIKE ${like(value)} OR a->>'name' ILIKE ${like(value)})`
 
   let uidFilter = sql``
   if (options.uids) {
@@ -317,19 +423,16 @@ export async function listMailPage(
       ? sql`AND '\\Flagged' = ANY(m.flags)`
       : sql`AND NOT ('\\Flagged' = ANY(m.flags))`}
     ${options.hasAttachments === undefined ? sql`` : options.hasAttachments
-      ? sql`AND jsonb_array_length(m.attachments) > 0`
-      : sql`AND jsonb_array_length(m.attachments) = 0`}
-    ${options.from ? sql`AND ${addressMatch('from_addr', options.from)}` : sql``}
-    ${options.to ? sql`AND (${addressMatch('to_addr', options.to)} OR ${addressMatch('cc_addr', options.to)})` : sql``}
-    ${options.subject
-      ? sql`AND (m.subject_tsv @@ plainto_tsquery('simple', ${options.subject}) OR m.subject ILIKE ${like(options.subject)})`
-      : sql``}
+      ? sql`AND m.attachment_count > 0`
+      : sql`AND m.attachment_count = 0`}
+    ${options.from ? sql`AND ${tokenMatch(sql, keys, 'f', 'from', options.from)}` : sql``}
+    ${options.to ? sql`AND ${tokenMatch(sql, keys, 't', 'to', options.to)}` : sql``}
+    ${options.subject ? sql`AND ${tokenMatch(sql, keys, 's', 'subject', options.subject)}` : sql``}
     ${uidFilter}`
 
   const columns = sql`
-    m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.message_id, m.in_reply_to, m.refs,
-    m.subject, m.from_addr, m.to_addr, m.cc_addr, m.sent_at, m.received_at, m.flags, m.size,
-    m.text_part, m.html_part, m.attachments`
+    m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.headers_enc,
+    m.sent_at, m.received_at, m.flags, m.size, m.text_part, m.html_part`
 
   // The tiebreaker travels with the order, so a row sharing a timestamp lands
   // on exactly one page.
@@ -342,7 +445,7 @@ export async function listMailPage(
         LIMIT ${options.limit + 1} OFFSET ${(options.page - 1) * options.limit}`
     : await sql<MessageDbRow[]>`
         WITH matched AS (
-          SELECT ${columns}, m.uid AS uid_num, COALESCE(m.message_id, m.folder_path || ':' || m.uid::text) AS dedupe_key
+          SELECT ${columns}, m.uid AS uid_num, COALESCE(m.message_key::text, m.folder_path || ':' || m.uid::text) AS dedupe_key
           FROM app.mail_messages m
           WHERE ${filters}
         ), collapsed AS (
@@ -360,7 +463,7 @@ export async function listMailPage(
 
   const total = Number(rows[0]?.total)
   return {
-    rows: rows.slice(0, options.limit).map(toMailRow),
+    rows: rows.slice(0, options.limit).map(row => toMailRow(keys, row)),
     hasMore: rows.length > options.limit,
     total: Number.isFinite(total) ? total : undefined,
   }
@@ -376,20 +479,20 @@ export async function getMailRow(
   ref: { folderPath: string, uidvalidity: string, uid: string },
   allowed?: string[],
 ): Promise<MailRow | undefined> {
+  const keys = contentKeysFor(instance.id)
   const sql = await appDb()
   const [row] = await sql<MessageDbRow[]>`
-    SELECT m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.message_id, m.in_reply_to,
-           m.refs, m.subject, m.from_addr, m.to_addr, m.cc_addr, m.sent_at, m.received_at, m.flags, m.size,
-           m.text_part, m.html_part, m.attachments,
-           CASE WHEN m.message_id IS NULL THEN ARRAY[m.folder_path] ELSE (
+    SELECT m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.headers_enc,
+           m.sent_at, m.received_at, m.flags, m.size, m.text_part, m.html_part,
+           CASE WHEN m.message_key IS NULL THEN ARRAY[m.folder_path] ELSE (
              SELECT array_agg(DISTINCT o.folder_path ORDER BY o.folder_path) FROM app.mail_messages o
-             WHERE o.instance_id = m.instance_id AND o.message_id = m.message_id
+             WHERE o.instance_id = m.instance_id AND o.message_key = m.message_key
                ${allowed ? sql`AND o.folder_path = ANY(${allowed}::text[])` : sql``}
            ) END AS folders
     FROM app.mail_messages m
     WHERE m.instance_id = ${instance.id} AND m.folder_path = ${ref.folderPath}
       AND m.uid = ${ref.uid} AND m.uidvalidity = ${ref.uidvalidity}`
-  return row ? toMailRow(row) : undefined
+  return row ? toMailRow(keys, row) : undefined
 }
 
 /** Folders in the scope picker's row shape — `jid` carries the path. */

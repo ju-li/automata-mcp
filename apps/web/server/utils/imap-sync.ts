@@ -1,7 +1,12 @@
 import type { ImapFlow, FetchMessageObject, ListResponse, MessageAddressObject, SearchObject } from 'imapflow'
 import type { Sql } from 'postgres'
 import type { AppInstance } from './app-db'
-import type { ImapTarget } from './imap-client'
+import { bodySearchDue } from './imap-body-search'
+import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
+import type { BodyProbeCandidate, ImapTarget } from './imap-client'
+import type { MailHeaders, SealedHeaderColumns } from './imap-db'
+import { headerAddressWords, openMailHeaders, sealMailHeaders } from './imap-db'
+import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-crypto'
 
 /**
  * Copies a mailbox's **headers** into `app.mail_*`, so listing, counting and
@@ -38,6 +43,12 @@ import type { ImapTarget } from './imap-client'
  *   holds every message again under a second UID; Junk and Trash are not what
  *   anyone means by "my mail". They still appear in `list-mail-folders` with
  *   `synced: false`, so their existence is not hidden.
+ * - **Whether the server searches text is probed here, never on a tool's path**
+ *   (`checkBodySearch`, #330): right after INBOX, which syncs first, so a new
+ *   connection's first run answers it within a minute of connecting and a long
+ *   backfill of other folders cannot starve it; then monthly, a day after an
+ *   undecided one, and on every Sync now. A probe that fails never fails the
+ *   run.
  */
 
 const LEASE_MS = 10 * 60_000
@@ -131,7 +142,10 @@ export async function runImapSync(): Promise<{ claimed: number, failed: number }
 export async function requestImapSync(instance: AppInstance): Promise<boolean> {
   const lease = await claimLease(instance, { ignoreAuthFailure: true })
   if (!lease) return false
-  void runClaimed(instance, lease).catch(cause => console.error(`[imap-sync] sync of ${instance.id} failed`, cause))
+  // Sync now also asks the body search question again: it is the button an
+  // owner presses after their provider changed something.
+  void runClaimed(instance, lease, { probeBodySearch: true })
+    .catch(cause => console.error(`[imap-sync] sync of ${instance.id} failed`, cause))
   return true
 }
 
@@ -166,7 +180,7 @@ async function claimLease(instance: AppInstance, options: { ignoreAuthFailure: b
   return row ? { runs: row.runs, target } : undefined
 }
 
-async function runClaimed(instance: AppInstance, lease: Lease): Promise<SyncOutcome> {
+async function runClaimed(instance: AppInstance, lease: Lease, options: { probeBodySearch?: boolean } = {}): Promise<SyncOutcome> {
   const sql = await appDb()
   const deadline = Date.now() + RUN_BUDGET_MS
   let client: ImapFlow | undefined
@@ -184,11 +198,15 @@ async function runClaimed(instance: AppInstance, lease: Lease): Promise<SyncOutc
     client?.close()
   }, RUN_HARD_LIMIT_MS)
   try {
+    // No key, no sync: everything a row holds from the sender is sealed, and
+    // there is no plaintext fallback (encryption-key-check.ts says so at boot).
+    const keys = contentKeysFor(instance.id)
     await resetIfIdentityChanged(instance, lease.target)
     client = await openImap(lease.target, undefined, { signal: abort.signal })
     if (cutOff) throw new DeadlineExceededError(`syncing mailbox ${instance.id}`, RUN_HARD_LIMIT_MS)
     loggedIn = true
-    const folderFailed = await syncFolders(instance, client, lease, deadline)
+    const folderFailed = await syncFolders(instance, client, lease, deadline, options.probeBodySearch ?? false)
+    await repairSealedRows(instance, keys, lease)
     if (folderFailed) {
       // Not a success: last_success_at is what `syncedAt`, `staleSyncNote`
       // and the dashboard read as "listings are current up to here", and a
@@ -207,12 +225,16 @@ async function runClaimed(instance: AppInstance, lease: Lease): Promise<SyncOutc
     return 'synced'
   }
   catch (cause) {
-    const described = (cause as { statusCode?: number })?.statusCode
-      ? { code: 'host_refused', auth: false }
-      : describeImapError(cause)
+    const keyMissing = (cause as { data?: { code?: string } })?.data?.code === 'encryption_key_missing'
+    const described = keyMissing
+      ? { code: 'encryption_key_missing', auth: false }
+      : (cause as { statusCode?: number })?.statusCode
+          ? { code: 'host_refused', auth: false }
+          : describeImapError(cause)
     // Logged with the cause: a handled failure is otherwise invisible, and the
-    // stored code is all the dashboard shows.
-    console.error(`[imap-sync] connection ${instance.id} failed (${described.code})`, cause)
+    // stored code is all the dashboard shows. A missing key was announced at
+    // boot; once per run per mailbox would only bury it.
+    if (!keyMissing) console.error(`[imap-sync] connection ${instance.id} failed (${described.code})`, cause)
     // SET reads the row as it was, so `auth_failures + 1` indexes the delay
     // for this refusal; past the array's end the index answers NULL, and so
     // does the sum: no retry. NULL `login_ok_at` = never logged in = none.
@@ -258,12 +280,200 @@ export async function resetIfIdentityChanged(instance: Pick<AppInstance, 'id'>, 
       ON CONFLICT (instance_id) DO UPDATE
       SET identity = EXCLUDED.identity, last_error_code = NULL,
           auth_failed = false, auth_failures = 0, auth_retry_at = NULL, login_ok_at = NULL,
-          last_success_at = NULL`
+          last_success_at = NULL,
+          body_search = NULL, body_search_form = NULL, body_search_checked_at = NULL`
   })
 }
 
+/** Newest INBOX messages with a text part: what a body search probe picks from. */
+const PROBE_CANDIDATES = 10
+
+/**
+ * Ask whether the server searches message text, when it is due (#330).
+ *
+ * Probes INBOX messages the sync has stored — called right after INBOX is
+ * synced, so a new connection's first run already has some. An empty INBOX
+ * writes nothing and a later run probes; one holding only HTML mail has
+ * nothing to probe with: undecided.
+ *
+ * Never fails the run, and never makes a decided verdict undecided: a probe
+ * that cannot tell (a dropped connection, too few usable messages) leaves a
+ * `supported` or `unsupported` from before standing, and only moves the date,
+ * so a flaky run cannot switch a server's warning off. The probed words are
+ * never logged — only the outcomes.
+ */
+async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: boolean): Promise<void> {
+  const sql = await appDb()
+  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => sql`
+    UPDATE app.mail_sync_state
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                           THEN body_search ELSE ${verdict}::text END,
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                                THEN body_search_form ELSE ${form ?? null}::text END,
+        body_search_checked_at = now()
+    WHERE instance_id = ${instance.id}`
+
+  try {
+    const state = await mailSyncState(instance)
+    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) return
+
+    let candidates: BodyProbeCandidate[] = []
+    if (!client.capabilities.has('X-GM-EXT-1')) {
+      const keys = contentKeysFor(instance.id)
+      const rows = await sql<Array<{
+        folder_path: string
+        uidvalidity: string
+        uid: string
+        text_part: string
+        headers_enc: Buffer
+      }>>`
+        SELECT folder_path, uidvalidity::text AS uidvalidity, uid::text AS uid, text_part, headers_enc
+        FROM app.mail_messages
+        WHERE instance_id = ${instance.id} AND upper(folder_path) = 'INBOX' AND text_part IS NOT NULL
+        ORDER BY received_at DESC, uid DESC
+        LIMIT ${PROBE_CANDIDATES}`
+      if (!rows.length) {
+        const [any] = await sql`
+          SELECT 1 FROM app.mail_messages WHERE instance_id = ${instance.id} AND upper(folder_path) = 'INBOX' LIMIT 1`
+        if (!any) return
+      }
+      // A row that won't open (its key removed; repairSealedRows refetches
+      // it) can't say which words to avoid, so it isn't probed.
+      candidates = rows.flatMap((row) => {
+        let headers: MailHeaders
+        try {
+          headers = openMailHeaders(keys, row.headers_enc)
+        }
+        catch {
+          return []
+        }
+        return [{
+          folderPath: row.folder_path,
+          uidvalidity: row.uidvalidity,
+          uid: Number(row.uid),
+          textPart: row.text_part,
+          headers: [headers.subject, ...headerAddressWords(headers)],
+        }]
+      })
+    }
+
+    const report = await probeBodySearch(client, candidates)
+    await store(report.verdict, report.form)
+    console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
+      + `${report.form ? ` (${report.form})` : ''}, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
+  }
+  catch (cause) {
+    // Code and error class only, never the error itself: an IMAP error
+    // carries the server's reply, which may quote the word searched for.
+    const kind = cause instanceof Error ? cause.name : typeof cause
+    console.error(`[imap-sync] connection ${instance.id}: body search probe failed (${describeImapError(cause).code}, ${kind})`)
+    await store('unknown').catch(() => {})
+  }
+}
+
+/** Rows re-sealed per run while a rotation is under way. */
+const RESEAL_BATCH = 500
+
+/**
+ * How long a mailbox found fully sealed with the current key goes unscanned
+ * while no rotation is configured. The scan reads every row of the mailbox (no
+ * index serves the key-id test), and with no previous key configured a stale
+ * row can only come from a key removed from config — a restart, which empties
+ * this — or another replica still running a different keyring during a deploy,
+ * which this bounds rather than misses.
+ */
+const SEALED_CLEAN_RECHECK_MS = 60 * 60_000
+
+/** Mailboxes the scan last found clean, and when — in-process; a restart rescans. */
+const sealedCleanAt = new Map<string, number>()
+
+/**
+ * Keep every row openable with the current key.
+ *
+ * After a rotation (new `NUXT_ENCRYPTION_MASTER_KEY`, the old one moved to
+ * `NUXT_ENCRYPTION_PREVIOUS_KEYS`), rows sealed with the old key are opened
+ * and sealed again, tokens and Message-ID key included — they are a function
+ * of the headers alone, so no IMAP fetch. `RESEAL_BATCH` a run; one line when
+ * none are left, which is when the old key can go.
+ *
+ * A row that won't open — its key already removed — can't be re-sealed: its
+ * folder's rows that won't open are deleted and the folder's cursor reset, so
+ * the next run fetches its headers again (an upsert, so the rows that did
+ * open are rewritten in place). Readers answer 503 for such rows until then.
+ *
+ * Runs every `EXPUNGE_EVERY`th run when no previous key is configured (only
+ * a removed key leaves stale rows then), every run while one is.
+ */
+async function repairSealedRows(instance: AppInstance, keys: AccountKeys, lease: Lease): Promise<void> {
+  const rotating = contentKeyRotating()
+  if (!rotating && lease.runs % EXPUNGE_EVERY !== 0) return
+  const cleanAt = sealedCleanAt.get(instance.id)
+  if (!rotating && cleanAt !== undefined && Date.now() - cleanAt < SEALED_CLEAN_RECHECK_MS) return
+  const sql = await appDb()
+  const current = keys.current.id
+  const stale = await sql<Array<{ folder_path: string, uid: string, headers_enc: Buffer }>>`
+    SELECT folder_path, uid::text AS uid, headers_enc FROM app.mail_messages
+    WHERE instance_id = ${instance.id}
+      AND substring(headers_enc FROM ${KEY_ID_SQL_START}::int FOR ${KEY_ID_BYTES}::int) <> ${current}
+    LIMIT ${RESEAL_BATCH}`
+  if (!stale.length) {
+    sealedCleanAt.set(instance.id, Date.now())
+    return
+  }
+  sealedCleanAt.delete(instance.id)
+
+  const resealed: Array<{ folder_path: string, uid: string } & SealedHeaderColumns> = []
+  const unopenable = new Map<string, string[]>()
+  for (const row of stale) {
+    let headers: MailHeaders
+    try {
+      headers = openMailHeaders(keys, row.headers_enc)
+    }
+    catch {
+      unopenable.set(row.folder_path, [...(unopenable.get(row.folder_path) ?? []), row.uid])
+      continue
+    }
+    resealed.push({ folder_path: row.folder_path, uid: row.uid, ...sealMailHeaders(keys, headers) })
+  }
+
+  if (resealed.length) {
+    // One statement per row: four columns of different types, few rows, once.
+    await sql.begin(async (tx) => {
+      for (const row of resealed) {
+        await tx`
+          UPDATE app.mail_messages
+          SET headers_enc = ${row.headers_enc}, message_key = ${row.message_key},
+              attachment_count = ${row.attachment_count}, search_tokens = ${row.search_tokens}::bigint[]
+          WHERE instance_id = ${instance.id} AND folder_path = ${row.folder_path} AND uid = ${row.uid}`
+      }
+    })
+  }
+  for (const [path, uids] of unopenable) {
+    await sql`
+      DELETE FROM app.mail_messages
+      WHERE instance_id = ${instance.id} AND folder_path = ${path} AND uid = ANY(${uids}::bigint[])`
+    await sql`
+      UPDATE app.mail_folders
+      SET last_uid = 0, oldest_uid = NULL, highest_modseq = NULL, backfill_complete = false, backfill_stopped = NULL
+      WHERE instance_id = ${instance.id} AND path = ${path}`
+  }
+  const dropped = [...unopenable.values()].reduce((n, uids) => n + uids.length, 0)
+  if (dropped) {
+    console.warn(`[imap-sync] connection ${instance.id}: ${dropped} row(s) sealed with a key that isn't configured; fetching their headers again`)
+  }
+  if (stale.length < RESEAL_BATCH && !dropped) {
+    console.info(`[imap-sync] connection ${instance.id}: every row is sealed with the current key${resealed.length ? ` (re-sealed ${resealed.length} this run)` : ''}`)
+  }
+}
+
 /** Answers the error code of the first folder that failed, or nothing when none did. */
-async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease, deadline: number): Promise<string | undefined> {
+async function syncFolders(
+  instance: AppInstance,
+  client: ImapFlow,
+  lease: Lease,
+  deadline: number,
+  probeBodySearch: boolean,
+): Promise<string | undefined> {
   const sql = await appDb()
   const listed = uniqueFolders(await client.list())
 
@@ -312,6 +522,9 @@ async function syncFolders(instance: AppInstance, client: ImapFlow, lease: Lease
       console.error(`[imap-sync] connection ${instance.id}: a folder failed (${code})`, cause)
       failed ??= code
     }
+    // Straight after INBOX, which syncs first: on a new connection that is
+    // the first run, a minute after connecting, and the probe has rows to use.
+    if (folder.path.toUpperCase() === 'INBOX') await checkBodySearch(instance, client, probeBodySearch)
   }
   return failed
 }
@@ -638,7 +851,7 @@ async function storeMessages(
   uids: number[],
 ): Promise<void> {
   if (!uids.length) return
-  const sql = await appDb()
+  const keys = contentKeysFor(instance.id)
 
   for (let i = 0; i < uids.length; i += 100) {
     const batch = uids.slice(i, i + 100)
@@ -646,7 +859,7 @@ async function storeMessages(
     // batch with 21000, as a duplicated folder does above; the later answer wins.
     // Only UIDs asked for, so it holds a batch at most whatever the server sends.
     const asked = new Set(batch)
-    const byUid = new Map<number, ReturnType<typeof toRow>>()
+    const byUid = new Map<number, MailRowInsert>()
     for await (const message of client.fetch(batch, {
       uid: true,
       envelope: true,
@@ -657,7 +870,7 @@ async function storeMessages(
       headers: ['references'],
     }, { uid: true })) {
       if (!asked.has(message.uid)) continue
-      const row = toRow(instance.id, path, uidvalidity, message)
+      const row = toRow(keys, path, uidvalidity, message)
       byUid.set(row.uid, row)
     }
     if (!byUid.size) continue
@@ -680,7 +893,7 @@ async function storeMessages(
         }
         catch (rowCause) {
           if (!isDataError(rowCause)) throw rowCause
-          await upsertMessages([degradedRow(row)])
+          await upsertMessages([degradedRow(keys, row)])
           degraded++
         }
       }
@@ -691,17 +904,16 @@ async function storeMessages(
   }
 }
 
-async function upsertMessages(rows: Array<ReturnType<typeof toRow>>): Promise<void> {
+async function upsertMessages(rows: MailRowInsert[]): Promise<void> {
   const sql = await appDb()
   await sql`
     INSERT INTO app.mail_messages ${sql(rows)}
     ON CONFLICT (instance_id, folder_path, uid) DO UPDATE
-    SET uidvalidity = EXCLUDED.uidvalidity, message_id = EXCLUDED.message_id,
-        in_reply_to = EXCLUDED.in_reply_to, refs = EXCLUDED.refs, subject = EXCLUDED.subject,
-        from_addr = EXCLUDED.from_addr, to_addr = EXCLUDED.to_addr, cc_addr = EXCLUDED.cc_addr,
+    SET uidvalidity = EXCLUDED.uidvalidity, headers_enc = EXCLUDED.headers_enc,
+        message_key = EXCLUDED.message_key, attachment_count = EXCLUDED.attachment_count,
+        search_tokens = EXCLUDED.search_tokens,
         sent_at = EXCLUDED.sent_at, received_at = EXCLUDED.received_at, flags = EXCLUDED.flags,
-        size = EXCLUDED.size, text_part = EXCLUDED.text_part, html_part = EXCLUDED.html_part,
-        attachments = EXCLUDED.attachments`
+        size = EXCLUDED.size, text_part = EXCLUDED.text_part, html_part = EXCLUDED.html_part`
 }
 
 /**
@@ -714,50 +926,67 @@ function isDataError(cause: unknown): boolean {
   return typeof code === 'string' && code.startsWith('22')
 }
 
+/** Headers with nothing in them, for a row the database refused with its own. */
+const NO_HEADERS: MailHeaders = { refs: [], subject: '', from: [], to: [], cc: [], attachments: [] }
+
 /**
  * A message kept with only what the server, not the sender, decided: its UID,
  * dates, flags, size and body part numbers. Listed with no subject or sender
  * rather than left out, and its body still readable through `read-email`.
  */
-function degradedRow(row: ReturnType<typeof toRow>): ReturnType<typeof toRow> {
+function degradedRow(keys: AccountKeys, row: MailRowInsert): MailRowInsert {
   return {
     ...row,
-    message_id: undefined,
-    in_reply_to: undefined,
-    refs: [],
-    subject: '',
-    from_addr: [],
-    to_addr: [],
-    cc_addr: [],
+    ...sealMailHeaders(keys, NO_HEADERS),
     flags: row.flags.filter(flag => /^[\x21-\x7e]+$/.test(flag)),
-    attachments: [],
   }
 }
 
-function toRow(instanceId: string, path: string, uidvalidity: string, message: FetchMessageObject) {
+type MailRowInsert = SealedHeaderColumns & {
+  instance_id: string
+  folder_path: string
+  uidvalidity: string
+  uid: number
+  sent_at?: Date
+  received_at: Date
+  flags: string[]
+  size?: number
+  text_part?: string
+  html_part?: string
+}
+
+/**
+ * One message's row. Everything the sender wrote — subject, addresses,
+ * Message-ID and References, attachment names — is sealed into
+ * `headers_enc` here, before anything is written; only the server's
+ * bookkeeping goes in plain columns.
+ */
+function toRow(keys: AccountKeys, path: string, uidvalidity: string, message: FetchMessageObject): MailRowInsert {
   const envelope = message.envelope ?? {}
   const parts = messagePartsOf(message.bodyStructure)
   const received = validDate(message.internalDate) ?? validDate(envelope.date) ?? new Date()
 
   return {
-    instance_id: instanceId,
+    instance_id: keys.accountId,
     folder_path: path,
     uidvalidity,
     uid: message.uid,
-    message_id: cleanText(envelope.messageId, 998),
-    in_reply_to: cleanText(envelope.inReplyTo, 998),
-    refs: parseReferences(message.headers),
-    subject: cleanText(envelope.subject, 2000) ?? '',
-    from_addr: addresses(envelope.from),
-    to_addr: addresses(envelope.to),
-    cc_addr: addresses(envelope.cc),
+    ...sealMailHeaders(keys, {
+      messageId: cleanText(envelope.messageId, 998),
+      inReplyTo: cleanText(envelope.inReplyTo, 998),
+      refs: parseReferences(message.headers),
+      subject: cleanText(envelope.subject, 2000) ?? '',
+      from: addresses(envelope.from),
+      to: addresses(envelope.to),
+      cc: addresses(envelope.cc),
+      attachments: parts.attachments,
+    }),
     sent_at: validDate(envelope.date),
     received_at: received,
     flags: flagList(message.flags),
     size: message.size,
     text_part: parts.textPart,
     html_part: parts.htmlPart,
-    attachments: parts.attachments,
   }
 }
 

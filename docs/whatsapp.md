@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.6**,
+The deployment's own Evolution server runs **`evolution-api-reforged` 3.6.8**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged),
 formerly `ju-li/evolution-api-v2`). Every file that names it pins its digest:
@@ -13,8 +13,8 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.2.3 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
-  7.2.0 in 3.6.0–3.6.3). On rc.9, one
+- **Baileys 7.2.4 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -225,6 +225,34 @@ What the fork changes, and why we run it:
   - **A message that is already stored no longer logs an `ERROR` in Postgres**
     (3.6.6). Each one used to log the full insert statement and the message's
     key.
+- **Fixes ported from upstream 2.4.0-rc3** (3.6.7, no database migration,
+  Baileys unchanged). Stored sessions keep working, no QR scan.
+  - **Group renames reach the app** (3.6.7,
+    [#133](https://github.com/Operational-Intelligence-Inc/evolution-api-reforged/issues/133)).
+    A per-instance webhook can subscribe to `GROUPS_UPDATE`. The app
+    re-registers each connection hourly, so this needs no step from you.
+  - **A pairing code stays the same while it is typed.** Evolution asks
+    WhatsApp for one code per connection attempt. Before, it asked again at
+    every QR refresh (45 s), which cancelled the code on screen and could get
+    the number refused with `rate-overlimit`.
+  - **Messages that arrive in a disappearing-message envelope are stored like
+    any other**, so their text can be read and searched, and an edit updates
+    the original message. Messages stored before the update keep their old
+    form: their text stays missing from reads and searches.
+  - **Media can be sent from an instance that uses a proxy.** Every upload
+    used to fail there while text worked.
+- **Baileys 7.2.4** (3.6.8, no database migration). Stored sessions keep
+  working, no QR scan.
+  - **Learning a username no longer creates a contact.** Baileys 7.2.4
+    reports a username for every user it sees one for, including every member
+    of every group. Without the fork's filter, each would have become a
+    nameless contact and inflated the Contacts count.
+  - **Lists sent with `POST /message/sendList` show only on WhatsApp Web**
+    again, not on the phone apps, and recipients no longer see a "secure
+    service from Meta" notice. The app never sends lists.
+  - **Scheduled messages someone sends you are revealed when posted**, but
+    only to webhooks and chatbots: the stored message keeps its placeholder,
+    so reads and searches still can't show its text.
 
 ### Moving from stock Evolution 2.3.7
 
@@ -639,8 +667,24 @@ SELECT pg_size_pretty(pg_total_relation_size('"Message"')) AS message_table;
 
 The first reads every row. Run it at a quiet hour.
 
-Two more changes, both for Evolution's own queries rather than this app's. Make
-them as a superuser too.
+The rest are for Evolution's own queries rather than this app's. Make them as a
+superuser too.
+
+**Index the lookups Evolution makes on every message and receipt.** Evolution
+finds a message by its id, counts a chat's unread messages, and marks them read.
+With only its own indexes, each of those reads more of the account than it
+needs, and they run for nearly every event:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "Message_instanceId_keyId_idx"
+  ON "Message" ("instanceId", (key->>'id'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS message_unread_ts_idx
+  ON "Message" ("instanceId", (key->>'remoteJid'), status, "messageTimestamp")
+  WHERE (key->>'fromMe')::boolean = false;
+```
+
+Worth it on a large server; a small one won't notice.
 
 **Index `"IsOnWhatsapp"."jidOptions"` (stock 2.3.7 only).** With
 `DATABASE_SAVE_IS_ON_WHATSAPP` on, stock 2.3.7 looks numbers up with
@@ -756,8 +800,8 @@ Worth knowing before you go looking for a bug:
   only a hint: the name shown is the one WhatsApp gives that lookup. The
   webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a
   per-instance webhook: stock 2.3.7 and `evolution-api-reforged` up to 3.6.6
-  list only `GROUP_UPDATE`, which never fires, and refuse the real name. The
-  app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
+  list only `GROUP_UPDATE`, which never fires, and refuse the real name (3.6.7
+  accepts it). The app tries both and falls back to `CONNECTION_UPDATE` alone, so on those
   servers renames wait for Refresh name or the weekly lookup.
 
   Groups the account has left keep a chat row, so they get looked up too, and
@@ -1151,8 +1195,10 @@ How it works, and what to know about it:
   on screen, the app signs that socket out first, then connects with the number.
   A connection that is linked but dropped is refused (Reconnect it instead), so
   the switch never signs out a working account.
-- **The code changes at every QR rotation** (about once a minute): Evolution asks
-  WhatsApp for a new one each time, and the page shows the current one.
+- **The code can change while the page is open.** The fork asks WhatsApp for one
+  code per pairing socket (3.6.7), so it changes only when that socket times out
+  and Evolution opens another. Older fork versions and stock ask again at every
+  QR rotation, about once a minute. The page shows the current code either way.
 - **Each code prompts the phone that owns the number.** So requests are capped
   per connection (3 per 10 minutes) and per organization (10 per hour), and when
   the page stops waiting (5 minutes) it signs the socket out so Evolution stops
@@ -1310,6 +1356,55 @@ upgraded but has not re-imported still reads as partial. `read-messages` adds a
 on every response. Self-hosted accounts paired before full-history sync existed
 report it too, accurately. Read through `recentHistoryOnly()` in
 `server/utils/instances.ts`, cached five minutes per connection.
+
+## More than one Evolution server
+
+For a deployment that has outgrown one Evolution process or its database. The
+hosted service does this; a self-hosted install with one server never needs to.
+
+Run a second Evolution exactly like the first, on the same image, with **its own
+Postgres, its own Redis** and its own `AUTHENTICATION_API_KEY`. Two servers on
+one database would both open every account's WhatsApp session and replace each
+other forever. Then list it on the app in `NUXT_EVOLUTION_EXTRA_SERVERS`:
+
+```
+NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","adminKey":"…","databaseUrl":"postgresql://…","newSessions":true}]
+```
+
+- `name`: short id (`a-z`, `0-9`, `-`) for logs and operator mail; `default` is
+  `NUXT_EVOLUTION_URL`.
+- `url`, `adminKey`, `databaseUrl`: as `NUXT_EVOLUTION_URL`,
+  `NUXT_EVOLUTION_ADMIN_KEY` and `NUXT_EVOLUTION_DATABASE_URL` are for the first.
+  `databaseUrl` is required.
+- `newSessions: true` on at most one entry sends **new** connections there;
+  without it they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the
+  server it was created on: its WhatsApp session lives in that server's
+  database, so moving it would cost a new QR scan.
+
+**Prepare the new database before it takes connections.** Evolution's migrations
+create its tables, and nothing creates this app's additions. While the tables are
+empty, each takes a moment; run them as a superuser once Evolution has started:
+
+- every index in [Indexes on Evolution's tables](#indexes-on-evolutions-tables)
+  that applies to the fork: `message_instance_ts_idx`,
+  `message_instance_chat_ts_idx`, `message_lid_alt_idx`, `message_body_trgm`,
+  `Message_instanceId_keyId_idx` and `message_unread_ts_idx`. If the first
+  server has others, match it: compare `pg_indexes` on both.
+  There's no Telegram schema here, so run
+  `CREATE EXTENSION pg_trgm SCHEMA public;` first and use `public.gin_trgm_ops`;
+- the `ALTER TABLE "Message" SET (autovacuum_…)` statement from the same section.
+  The app's migration only reaches its own database.
+
+The app logs a missing index once per database, naming it
+(`message database evo:server:evo2`).
+
+The app logs `[evolution] deployment servers: …` at boot (hosts only), and the
+operator's mail about a stuck session names the server to restart. A malformed
+value refuses to start rather than dropping an entry: connections on a server
+the app no longer knows would be treated as someone else's and stop working. For
+the same reason, **never remove an entry that connections still point at**, and
+don't change a server's address — each connection stores the URL it was created
+on. To stop using a server for new connections, drop its `newSessions`.
 
 ## Bring your own Evolution server
 

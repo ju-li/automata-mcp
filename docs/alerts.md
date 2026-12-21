@@ -168,7 +168,10 @@ without an invitation), "you already have an account", the code for an address
 change, the notice to the old address once it changes, invitations, password
 resets (asked for by the account's owner or sent by an admin), the notice
 that a password was changed, a member's token request to whoever approves it,
-and the notice that an account was deleted. Unlike
+the notice to a token's holder each time an AI app signs in with it
+([OAuth sign-in](self-hosting.md#oauth-sign-in)), the hosted offering's
+warnings that an organization is near or at its weekly tool-call limit, and
+the notice that an account was deleted. Unlike
 the alerts, which are plain text, these are HTML with a plain-text alternative,
 written by the templates in `apps/web/server/emails/`.
 

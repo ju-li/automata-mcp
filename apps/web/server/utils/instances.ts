@@ -201,13 +201,16 @@ export function generateInstanceName(): string {
  * after they are read — the same rule chat scope and the Postgres table
  * allowlist follow, and it is what keeps this from becoming an enumeration
  * surface: a member must not learn the size or the labels of the estate.
+ *
+ * `only` narrows it to one connection, inside the same predicate (the consent
+ * screen, when the connector URL names one).
  */
-export async function listInstancesForActor(actor: Actor): Promise<AppInstance[]> {
+export async function listInstancesForActor(actor: Actor, only?: string): Promise<AppInstance[]> {
   const sql = await appDb()
 
   if (actor.role === 'admin') {
     return await sql<AppInstance[]>`
-      SELECT * FROM app.instances WHERE org = ${actor.org.id} ORDER BY created
+      SELECT * FROM app.instances WHERE org = ${actor.org.id} ${only ? sql`AND id = ${only}` : sql``} ORDER BY created
     `
   }
 
@@ -217,7 +220,7 @@ export async function listInstancesForActor(actor: Actor): Promise<AppInstance[]
   return await sql<AppInstance[]>`
     SELECT i.* FROM app.instances i
     JOIN app.instance_assignments a ON a.instance = i.id AND a.user_id = ${actor.user.id}
-    WHERE i.org = ${actor.org.id}
+    WHERE i.org = ${actor.org.id} ${only ? sql`AND i.id = ${only}` : sql``}
     ORDER BY i.created
   `
 }
@@ -352,8 +355,9 @@ export async function provisionWhatsappInstance(
       // Stored only for a server the user supplied. A connection on the
       // deployment default keeps following that default, including if it moves.
       admin_key: server ? server.adminKey : '',
-      // Same: only ever set for a user's own server. A default-server connection
-      // reads through NUXT_EVOLUTION_DATABASE_URL and must not carry an override.
+      // Same: only ever set for a user's own server. A connection on one of our
+      // servers reads that server's configured database and must not carry an
+      // override.
       evolution_db_url: server?.dbUrl ?? '',
       label: label?.trim() || 'WhatsApp account',
     })
@@ -395,7 +399,7 @@ let webhookUrlWarned = false
  * renamed) under that name, but its `/webhook/set` validator lists only
  * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.6
  * answer 400 to `GROUPS_UPDATE`, so no per-instance webhook can receive renames
- * there. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
+ * there; the fork accepts it from 3.6.7. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
  * keeps its disconnect alerts and group names fall back to the paced
  * refresh. The retry costs one request an hour per such connection.
  *
@@ -1963,7 +1967,9 @@ function noteHealthCapability(
   if (healthCapabilityLogged.get(key) === outcome) return
   rememberBounded(healthCapabilityLogged, key, outcome, MAX_COUNTS_ENTRIES)
 
-  const server = onDeploymentServer(instance) ? 'the deployment\'s Evolution' : `the Evolution server of connection ${instance.id}`
+  const server = onDeploymentServer(instance)
+    ? evolutionServiceLabel(deploymentEvolutionServers(), deploymentServerOf(instance))
+    : `the Evolution server of connection ${instance.id}`
   if (health) {
     console.info(`[evolution-health] reading ${server}'s health report (version ${health.version}); `
       + `${evolutionHealthMode() === 'use' ? 'it decides' : 'comparing only, the app\'s signals decide'}`)
@@ -2211,9 +2217,10 @@ const PAIRING_CODE_LOGOUT_WAIT_MS = 15_000
  *
  * **Evolution takes the number only when it builds a socket.** `GET
  * /instance/connect?number=` in `close` builds one in pairing-code mode, and
- * from then on Evolution asks WhatsApp for a code at every QR rotation (the
- * code changes with it) and hands it out with the QR object, so the ordinary
- * poll (`getInstanceQr`) carries it from here. In `connecting` the same call
+ * from then on Evolution asks WhatsApp for a code — once per socket on the fork
+ * from 3.6.7, at every QR rotation (the code changes with it) before that and on
+ * stock — and hands it out with the QR object, so the ordinary poll
+ * (`getInstanceQr`) carries it from here. In `connecting` the same call
  * returns the cached QR and ignores the number — so a socket already pairing by
  * QR is logged out first. That logout is safe only on a socket that is not
  * linked: a session that dropped (`sessionLost`) and is retrying sits in

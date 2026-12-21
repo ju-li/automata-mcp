@@ -3,17 +3,18 @@
 //
 //   pnpm test:telegram-bridges
 //
-// Node loads the .ts module directly (type stripping, Node >= 22.18); it
-// imports nothing, for this reason.
+// Node loads the .ts modules directly (type stripping, Node >= 22.18); they
+// import nothing from Nuxt, for this reason.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { parseTelegramBridges } from '../server/utils/telegram-bridges.ts'
 import {
-  describeTelegramBridges,
-  findTelegramBridge,
-  newSessionTelegramBridge,
-  parseTelegramBridges,
-} from '../server/utils/telegram-bridges.ts'
+  describeDeploymentBackends,
+  findDeploymentBackend,
+  newSessionBackend,
+  placeOnDeployment,
+} from '../server/utils/deployment-backends.ts'
 
 const ADMIN = 'a'.repeat(48)
 const primary = {
@@ -34,7 +35,7 @@ test('unset: the primary alone, taking new sessions (self-hosted)', () => {
   assert.equal(bridges.length, 1)
   assert.equal(bridges[0].name, 'default')
   assert.equal(bridges[0].newSessions, true)
-  assert.equal(newSessionTelegramBridge(bridges)?.name, 'default')
+  assert.equal(newSessionBackend(bridges)?.name, 'default')
 })
 
 test('whitespace only counts as unset', () => {
@@ -48,33 +49,33 @@ test('no primary and no extras: no bridges (bring-your-own only)', () => {
 test('an extra without newSessions: primary keeps new sessions', () => {
   const bridges = parseTelegramBridges(primary, extra(tg2))
   assert.deepEqual(bridges.map(b => b.name), ['default', 'tg2'])
-  assert.equal(newSessionTelegramBridge(bridges)?.name, 'default')
+  assert.equal(newSessionBackend(bridges)?.name, 'default')
   assert.equal(bridges[1].newSessions, false)
 })
 
 test('an extra with newSessions takes them from the primary', () => {
   const bridges = parseTelegramBridges(primary, extra({ ...tg2, newSessions: true }))
-  assert.equal(newSessionTelegramBridge(bridges)?.name, 'tg2')
+  assert.equal(newSessionBackend(bridges)?.name, 'tg2')
   assert.equal(bridges[0].newSessions, false)
   assert.equal(bridges.filter(b => b.newSessions).length, 1)
 })
 
 test('newSessions: false is accepted and means not taking them', () => {
   const bridges = parseTelegramBridges(primary, extra({ ...tg2, newSessions: false }))
-  assert.equal(newSessionTelegramBridge(bridges)?.name, 'default')
+  assert.equal(newSessionBackend(bridges)?.name, 'default')
 })
 
 test('matching a row to its bridge by origin', () => {
   const bridges = parseTelegramBridges(primary, extra(tg2))
-  assert.equal(findTelegramBridge(bridges, 'http://telegram-2.internal:8095')?.name, 'tg2')
-  assert.equal(findTelegramBridge(bridges, 'http://TELEGRAM-2.internal:8095/')?.name, 'tg2')
-  assert.equal(findTelegramBridge(bridges, 'http://telegram.internal:8095/x')?.name, 'default')
+  assert.equal(findDeploymentBackend(bridges, 'http://telegram-2.internal:8095')?.name, 'tg2')
+  assert.equal(findDeploymentBackend(bridges, 'http://TELEGRAM-2.internal:8095/')?.name, 'tg2')
+  assert.equal(findDeploymentBackend(bridges, 'http://telegram.internal:8095/x')?.name, 'default')
   // A different port or host is a different bridge: bring-your-own.
-  assert.equal(findTelegramBridge(bridges, 'http://telegram-2.internal:8096'), undefined)
-  assert.equal(findTelegramBridge(bridges, 'https://telegram-2.internal:8095'), undefined)
-  assert.equal(findTelegramBridge(bridges, 'http://bridge.example.com'), undefined)
-  assert.equal(findTelegramBridge(bridges, ''), undefined)
-  assert.equal(findTelegramBridge(bridges, undefined), undefined)
+  assert.equal(findDeploymentBackend(bridges, 'http://telegram-2.internal:8096'), undefined)
+  assert.equal(findDeploymentBackend(bridges, 'https://telegram-2.internal:8095'), undefined)
+  assert.equal(findDeploymentBackend(bridges, 'http://bridge.example.com'), undefined)
+  assert.equal(findDeploymentBackend(bridges, ''), undefined)
+  assert.equal(findDeploymentBackend(bridges, undefined), undefined)
 })
 
 const refuses = (raw, pattern, p = primary) =>
@@ -128,11 +129,24 @@ test('two extras may not both take new sessions', () => {
   const tg3 = { ...tg2, name: 'tg3', url: 'http://telegram-3.internal:8095', databaseUrl: 'postgresql://p:x@db3/telegram' }
   refuses(extra({ ...tg2, newSessions: true }, { ...tg3, newSessions: true }), /only one bridge may set "newSessions"/)
   const bridges = parseTelegramBridges(primary, extra(tg2, { ...tg3, newSessions: true }))
-  assert.equal(newSessionTelegramBridge(bridges)?.name, 'tg3')
+  assert.equal(newSessionBackend(bridges)?.name, 'tg3')
 })
 
 test('the boot line names hosts, never keys or database URLs', () => {
-  const line = describeTelegramBridges(parseTelegramBridges(primary, extra({ ...tg2, newSessions: true })))
+  const line = describeDeploymentBackends(parseTelegramBridges(primary, extra({ ...tg2, newSessions: true })))
   assert.equal(line, 'default=telegram.internal:8095, tg2=telegram-2.internal:8095 [new connections]')
   for (const secret of [ADMIN, primary.adminKey, 'secret1', 'secret2', 'postgres']) assert.ok(!line.includes(secret))
+})
+
+test('a row is placed by its admin key, then its base_url, by origin', () => {
+  const bridges = parseTelegramBridges(primary, '')
+  // Its own admin key: bring-your-own whatever the URL says.
+  assert.deepEqual(placeOnDeployment(bridges, { admin_key: 'k', base_url: primary.url }), { ours: false, backend: undefined })
+  // No base_url: the primary, as it always was.
+  assert.equal(placeOnDeployment(bridges, {}).backend?.name, 'default')
+  assert.equal(placeOnDeployment(bridges, { base_url: `${primary.url}/` }).ours, true)
+  assert.deepEqual(placeOnDeployment(bridges, { base_url: 'http://bridge.example.com' }), { ours: false, backend: undefined })
+  // Nothing configured: a row without its own key still counts as ours.
+  assert.deepEqual(placeOnDeployment([], { base_url: 'http://bridge.example.com' }), { ours: true, backend: undefined })
+  assert.equal(placeOnDeployment([], { admin_key: 'k' }).ours, false)
 })

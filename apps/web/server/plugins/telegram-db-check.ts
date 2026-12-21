@@ -26,11 +26,11 @@ export default defineNitroPlugin(() => {
   }
   if (bridges.length === 0) return
 
-  if (bridges.length > 1) console.log(`[telegram] deployment bridges: ${describeTelegramBridges(bridges)}`)
+  if (bridges.length > 1) console.log(`[telegram] deployment bridges: ${describeDeploymentBackends(bridges)}`)
 
   for (const name of telegramBridgesWithoutDatabase()) {
     console.error(
-      name === PRIMARY_TELEGRAM_BRIDGE
+      name === PRIMARY_BACKEND
         ? '[startup] NUXT_TELEGRAM_URL is set but NUXT_TELEGRAM_DATABASE_URL is not. Listing, reading and '
         + 'searching chats will fail for Telegram connections on this deployment\'s bridge; status and '
         + 'sending still work. Point it at the bridge database as the telegram_reader role.'

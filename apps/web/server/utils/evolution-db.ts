@@ -4,6 +4,7 @@ import type { AppInstance } from './app-db'
 import type { SharedPool } from './pg-pool'
 import { staleWhileFailing } from './lookup-cache'
 import { meaningfulName, mentionedJidsOf } from './mentions'
+import { evolutionServerDatabaseSetting, evolutionServerPoolKey } from './evolution-servers'
 
 /**
  * Read-only access to Evolution's own Postgres — every message this app reads.
@@ -53,7 +54,9 @@ import { meaningfulName, mentionedJidsOf } from './mentions'
  */
 
 /**
- * Whether the *deployment's own* Evolution database is configured.
+ * The deployment's own Evolution servers that have no message-database URL, by
+ * name. With no server configured it still names the primary when
+ * `NUXT_EVOLUTION_DATABASE_URL` is unset, as the boot message always has.
  *
  * Checked at startup rather than gating a tool: hiding `read-messages` from a
  * client that has already been told the connector reads WhatsApp is a worse
@@ -62,25 +65,25 @@ import { meaningfulName, mentionedJidsOf } from './mentions'
  * It says nothing about a connection that brought its own Evolution server —
  * that one carries its own URL and can read whether or not this is set.
  */
-export function messageDatabaseConfigured(): boolean {
-  return Boolean(useRuntimeConfig().evolutionDatabaseUrl)
+export function evolutionServersWithoutDatabase(): string[] {
+  const servers = deploymentEvolutionServers()
+  if (!servers.length) return useRuntimeConfig().evolutionDatabaseUrl ? [] : ['default']
+  return servers.filter(server => !server.databaseUrl).map(server => server.name)
 }
 
 /**
- * Whether this connection lives on the Evolution server this deployment
- * configured, as opposed to one the user supplied.
+ * Whether this connection lives on an Evolution server this deployment
+ * configured (`deploymentEvolutionServers`), as opposed to one the user supplied.
  *
  * The single test, because three things depend on it and the merge that
  * introduced bring-your-own servers already produced one bug from computing it
  * slightly differently in two places. A row carrying its own global key is
  * definitively its own server; so is one pointing somewhere other than our
- * configured URL.
+ * configured URLs. With no server configured at all, a row without its own key
+ * still counts as ours.
  */
 export function onDeploymentServer(instance: Pick<AppInstance, 'admin_key' | 'base_url'>): boolean {
-  if (instance.admin_key) return false
-  const configUrl = useRuntimeConfig().evolutionUrl
-  if (!instance.base_url || !configUrl) return true
-  return sameEvolutionServer(instance.base_url, configUrl)
+  return evolutionPlacement(instance).ours
 }
 
 /**
@@ -88,22 +91,30 @@ export function onDeploymentServer(instance: Pick<AppInstance, 'admin_key' | 'ba
  * a user (and so must be host-guarded and address-pinned).
  *
  * The only place the precedence rule exists. A connection's own
- * `evolution_db_url` wins; otherwise a connection on our server falls back to
- * the deployment's variable; otherwise there is no answer, and the caller
- * refuses rather than querying a database that cannot contain the rows.
+ * `evolution_db_url` wins; otherwise a connection on one of our servers falls
+ * back to **that server's** database; otherwise there is no answer, and the
+ * caller refuses rather than querying a database that cannot contain the rows.
+ *
+ * `pool` keys the pools over it: the row's own, or one set per server of ours
+ * (`evolutionServerPoolKey`).
  */
 export function canReadMessages(instance: AppInstance): boolean {
   return messageDbUrlFor(instance) !== undefined
 }
 
-function messageDbUrlFor(instance: AppInstance): { url: string, guard: boolean } | undefined {
-  if (instance.evolution_db_url) return { url: instance.evolution_db_url, guard: true }
-  if (!onDeploymentServer(instance)) return undefined
+interface MessageDb { url: string, guard: boolean, pool: string }
 
-  const url = useRuntimeConfig().evolutionDatabaseUrl
+function messageDbUrlFor(instance: AppInstance): MessageDb | undefined {
+  if (instance.evolution_db_url) return { url: instance.evolution_db_url, guard: true, pool: `evo:${instance.id}` }
+  // `onDeploymentServer` and `deploymentServerOf` in one lookup.
+  const { ours, backend: server } = evolutionPlacement(instance)
+  if (!ours) return undefined
+
+  // No server only when none is configured at all: the variable alone, as before.
+  const url = server ? server.databaseUrl : useRuntimeConfig().evolutionDatabaseUrl
   // Ours, on our own network: `net-guard` would (correctly) refuse it as this
   // deployment's own infrastructure, so it is deliberately not guarded.
-  return url ? { url, guard: false } : undefined
+  return url ? { url, guard: false, pool: evolutionServerPoolKey(server) } : undefined
 }
 
 /**
@@ -134,16 +145,16 @@ async function onBackgroundPool<R>(
   statement: (sql: Sql) => Promise<R>,
 ): Promise<R> {
   const resolved = resolveMessageDb(instance)
-  return await withKeyedPool(`${poolKeyFor(instance, resolved)}:${pool}`, resolved.url, {
+  return await withKeyedPool(`${resolved.pool}:${pool}`, resolved.url, {
     guard: resolved.guard, max: 1, statementTimeoutMs: BACKGROUND_COUNT_TIMEOUT_MS, readOnly: true, jit: false,
   }, statement)
 }
 
 async function evolutionDbFor(instance: AppInstance): Promise<SharedPool> {
   const resolved = resolveMessageDb(instance)
-  const sql = await messagePool(instance, resolved)
-  // Shared by every account on our own server: one statement in flight per
-  // account, so no account's slow reads or searches can hold all three slots.
+  const sql = await messagePool(resolved)
+  // Shared by every account on the same one of our servers: one statement in
+  // flight per account, so no account's slow reads or searches can hold all three slots.
   return sharedPoolFor(sql, !resolved.guard, `evo:${instance.id}`)
 }
 
@@ -160,9 +171,9 @@ function readFailure(tag: string, statusMessage: string, error: unknown): unknow
   return createError({ statusCode: 503, statusMessage, cause: error })
 }
 
-function messagePool(instance: AppInstance, resolved: { url: string, guard: boolean }): Promise<Sql> {
+function messagePool(resolved: MessageDb): Promise<Sql> {
   return keyedPool(
-    poolKeyFor(instance, resolved),
+    resolved.pool,
     resolved.url,
     { guard: resolved.guard, max: 3, statementTimeoutMs: STATEMENT_TIMEOUT_MS, readOnly: true, jit: false },
   )
@@ -181,25 +192,20 @@ function messagePool(instance: AppInstance, resolved: { url: string, guard: bool
  */
 async function evolutionStatusDbFor(instance: AppInstance): Promise<Sql> {
   const resolved = resolveMessageDb(instance)
-  if (resolved.guard) return await messagePool(instance, resolved)
-  return keyedPool('evo:default:status', resolved.url, {
+  if (resolved.guard) return await messagePool(resolved)
+  return keyedPool(`${resolved.pool}:status`, resolved.url, {
     guard: false, max: 2, statementTimeoutMs: STATUS_STATEMENT_TIMEOUT_MS, readOnly: true, jit: false,
   })
 }
 
 const STATUS_STATEMENT_TIMEOUT_MS = 5_000
 
-/** One pool per user-supplied URL; every connection on our own server shares one. */
-function poolKeyFor(instance: AppInstance, resolved: { guard: boolean }): string {
-  return resolved.guard ? `evo:${instance.id}` : 'evo:default'
-}
-
 /** Which message database this connection reads — the key per-database facts are cached under. */
 function messagePoolKey(instance: AppInstance): string {
-  return poolKeyFor(instance, resolveMessageDb(instance))
+  return resolveMessageDb(instance).pool
 }
 
-function resolveMessageDb(instance: AppInstance): { url: string, guard: boolean } {
+function resolveMessageDb(instance: AppInstance): MessageDb {
   const resolved = messageDbUrlFor(instance)
 
   if (!resolved) {
@@ -208,14 +214,15 @@ function resolveMessageDb(instance: AppInstance): { url: string, guard: boolean 
       // saying "temporarily" about a deployment that can never answer sends the
       // operator looking for an outage. Logged because a handled createError is
       // not, and this one is the whole diagnosis.
+      const setting = evolutionServerDatabaseSetting(deploymentServerOf(instance))
       console.error(
-        '[evolution-db] NUXT_EVOLUTION_DATABASE_URL is not set — read-messages and '
+        `[evolution-db] ${setting} is not set — read-messages and `
         + 'search-messages cannot answer for accounts on this deployment\'s Evolution '
         + 'server. See docs/whatsapp.md "Reading and searching messages".',
       )
       throw createError({
         statusCode: 500,
-        statusMessage: 'NUXT_EVOLUTION_DATABASE_URL is not set',
+        statusMessage: `${setting} is not set`,
       })
     }
 
@@ -1339,7 +1346,7 @@ const indexMissingReported = new Set<string>()
 /**
  * Whether this message database has an index of `spec`'s shape: valid, ready,
  * matched on `pg_get_indexdef` so an operator's own name for it counts. Per
- * database (`evo:default` or the connection's own), cached ten minutes — an
+ * database (one per server of ours, or the connection's own), cached ten minutes — an
  * index built while running is picked up without a restart — and a failed
  * check reads as "absent" for a minute, which falls back to the read that works
  * everywhere rather than gambling on one that needs the index. Absence is
@@ -1375,7 +1382,8 @@ async function messageIndexPresent(
 
     if (!present && !indexMissingReported.has(key)) {
       indexMissingReported.add(key)
-      console.warn(`${spec.label} ${spec.missing}`)
+      // Names the database: each of our servers has its own, and needs its own indexes.
+      console.warn(`${spec.label} (message database ${messagePoolKey(instance)}) ${spec.missing}`)
     }
     if (present) indexMissingReported.delete(key)
     return present
