@@ -79,10 +79,11 @@ import { rememberBounded } from './lookup-cache'
  * `{ response: { message: ['Error fetching group', String(error)] } }`, so the
  * second entry is the only thing that tells them apart: Baileys turns
  * WhatsApp's `<error text=…>` into `Error: <text>`, and its own socket failures
- * read `Error: Connection Closed` / `Error: Timed Out`. reforged ≥ 3.6.2
- * answers `forbidden` as 403 and `item-not-found` as 404 in its own words, and
- * everything else as a 500 with no cause — there a rate limit and a dead socket
- * read as "anything else" below. reforged ≥ 3.6.3 names the cause again in
+ * read `Error: Connection Closed` / `Error: Timed Out`.
+ * automata-whatsapp-server ≥ 3.6.2 answers `forbidden` as 403 and
+ * `item-not-found` as 404 in its own words, and everything else as a 500 with
+ * no cause — there a rate limit and a dead socket read as "anything else"
+ * below. automata-whatsapp-server ≥ 3.6.3 names the cause again in
  * `response.reason` (`rate-overlimit`, `connection-closed`, …; fork #121).
  *
  *   - `forbidden`, `item-not-found`, `not-authorized` — the account is not in
@@ -485,8 +486,9 @@ interface LookupFailure {
 
 /**
  * Sort a failed `findGroupInfos` by what failed — `classifyGroupLookupFailure`
- * reads every answer shape (stock / reforged ≤ 3.6.1, 3.6.2, and 3.6.3's
- * `response.reason`) and marks a group gone only on an exact match. A dead
+ * reads every answer shape (stock / automata-whatsapp-server ≤ 3.6.1, 3.6.2,
+ * and 3.6.3's `response.reason`) and marks a group gone only on an exact
+ * match. A dead
  * socket is read from Baileys' own text (older shape) or Evolution's
  * `connection-closed` reason (3.6.3).
  */

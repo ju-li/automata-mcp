@@ -101,7 +101,7 @@ export interface InstanceQr {
   base64?: string
   code?: string
   pairingCode?: string
-  /** WhatsApp refused the code request (evolution-api-reforged ≥ 3.6.1); see `pairingRefusalOf`. */
+  /** WhatsApp refused the code request (automata-whatsapp-server ≥ 3.6.1); see `pairingRefusalOf`. */
   pairingCodeError?: PairingRefusal
   count?: number
 }
@@ -767,7 +767,7 @@ export async function getImapHealth(instance: AppInstance): Promise<ConnectionHe
  * dropped session from an account with no session at all. A fresh instance and
  * a logout both leave the column `close`, and a QR on screen leaves it
  * `connecting`; on stock 2.3.7 only a retried close leaves it `open` with
- * nothing live behind it. The fork (evolution-api-reforged) writes `connecting`
+ * nothing live behind it. The fork (automata-whatsapp-server) writes `connecting`
  * for a retried close instead, and records why — `isSessionLost` reads both.
  *
  * **Where the row and the counts come from — and why not `fetchInstances`.**
@@ -1209,8 +1209,9 @@ const DISCONNECTION_RECORD_SKEW_MS = 5_000
  *
  * **Why the column is not enough on the fork.** Stock 2.3.7 leaves the column
  * `open` while it retries a close, and `sessionLost` was built on exactly that
- * disagreement. The fork (evolution-api-reforged, formerly ju-li/evolution-api-v2 #6, #10, #51) writes
- * `connecting` with `disconnectionAt` and `disconnectionReasonCode` on every
+ * disagreement. The fork (automata-whatsapp-server, formerly
+ * evolution-api-reforged, before that ju-li/evolution-api-v2 #6, #10, #51)
+ * writes `connecting` with `disconnectionAt` and `disconnectionReasonCode` on every
  * close it retries, backs off to every 5 min and never gives up — so a dropped
  * session reads column `connecting`, live `connecting`, the same as a QR
  * waiting to be scanned. Only the recorded reason tells them apart.
@@ -2026,7 +2027,7 @@ function noteHealthCapability(
     console.warn(`[evolution-health] ${server} answered a health report this build cannot read; the app's own signals decide`)
   }
   else {
-    console.info(`[evolution-health] ${server} reports no health (older than evolution-api-reforged 3.3.0); the app's own signals decide`)
+    console.info(`[evolution-health] ${server} reports no health (older than automata-whatsapp-server 3.3.0); the app's own signals decide`)
   }
 }
 
