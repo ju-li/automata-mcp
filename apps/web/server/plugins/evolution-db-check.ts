@@ -7,7 +7,8 @@
  *    reported to its users as down (see deployment-backends.ts). Self-hosted
  *    installs never set it, so this cannot reach them.
  * 2. With extra servers, one line names them (hosts only, never keys or URLs
- *    with passwords) and says which takes new connections.
+ *    with passwords) and the weight of any not taking the default share of new
+ *    connections. A deprecated field (`newSessions`) is named, not refused.
  * 3. A server without a message-database URL is announced. `read-messages` and
  *    `search-messages` both read Evolution's database directly — its API cannot
  *    deduplicate the rows a re-pair leaves behind, and cannot search message
@@ -28,6 +29,8 @@ export default defineNitroPlugin(() => {
     console.error(`[startup] refusing to start: ${(error as Error).message}`)
     throw error
   }
+  const deprecated = evolutionServersDeprecation(extraBackendsText(useRuntimeConfig().evolutionExtraServers))
+  if (deprecated) console.warn(`[startup] ${deprecated}`)
 
   if (servers.length > 1) console.log(`[evolution] deployment servers: ${describeDeploymentBackends(servers)}`)
 

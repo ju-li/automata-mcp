@@ -282,10 +282,21 @@ export async function provisionWhatsappInstance(
   // catches the case that matters: a URL that connects to the wrong database.
   if (server?.dbUrl) await probePgConnection(server.dbUrl, { requireTable: '"Message"' })
 
-  const creds = evolutionAdminCredentials(
-    server ? { base_url: server.baseUrl, admin_key: server.adminKey } : undefined,
-  )
-  if (!creds) {
+  // A user's own server is the only candidate. Otherwise every deployment
+  // server taking new connections (weight above 0), best first (`planNewConnection`).
+  const plan = server ? undefined : await planNewConnection('whatsapp', deploymentEvolutionServers())
+  const candidates: { creds: EvolutionCredentials, where: string }[] = []
+  if (server) {
+    const creds = evolutionAdminCredentials({ base_url: server.baseUrl, admin_key: server.adminKey })
+    if (creds) candidates.push({ creds, where: 'a user-supplied server' })
+  }
+  else {
+    for (const own of plan!.ranked) {
+      const creds = deploymentServerAdminCredentials(own)
+      if (creds) candidates.push({ creds, where: `the deployment server "${own.name}"` })
+    }
+  }
+  if (!candidates.length) {
     throw createError({
       statusCode: 422,
       statusMessage: 'No Evolution server is available. Set NUXT_EVOLUTION_URL and '
@@ -294,9 +305,85 @@ export async function provisionWhatsappInstance(
     })
   }
 
-  const admin = createEvolutionClient(creds)
   const name = generateInstanceName()
 
+  // The first server that creates the instance gets the connection. One of ours
+  // that cannot is logged and the next is tried, never one of weight 0. When none can, the first one's error is the answer: it is the
+  // server the plan wanted, and the only one there was before several. A create
+  // whose answer was lost (a timeout after Evolution made the instance) leaves
+  // that instance there, as a failed create always could.
+  let created: { creds: EvolutionCredentials, where: string, admin: EvolutionClient, apiKey: string, instanceId: string } | undefined
+  let firstError: unknown
+  for (const [index, { creds, where }] of candidates.entries()) {
+    const admin = createEvolutionClient(creds)
+    try {
+      created = { creds, where, admin, ...await createEvolutionInstance(admin, name, fullHistory) }
+      break
+    }
+    catch (error) {
+      if (index === 0) firstError = error
+      const next = candidates[index + 1]
+      if (next) console.error(`[instances] could not create an instance on ${where}: ${httpStatusOf(error) ?? (error as Error | undefined)?.message}; trying ${next.where}`)
+    }
+  }
+  if (!created) throw firstError
+
+  const { creds, admin, apiKey } = created
+
+  let record: AppInstance
+
+  try {
+    record = await insertRow<AppInstance>('instances', {
+      // The organization owns it; `created_by` grants management only alongside
+      // reach (`managesInstance`), never reach itself.
+      org: actor.org.id,
+      created_by: actor.user.id,
+      kind: 'whatsapp',
+      name,
+      instance_id: created.instanceId,
+      api_key: apiKey,
+      // The URL actually used, never runtimeConfig — otherwise a BYO instance
+      // would be recorded as living on our server and every later call would go
+      // to the wrong one.
+      base_url: creds.baseUrl,
+      // Stored only for a server the user supplied. A connection on the
+      // deployment default keeps following that default, including if it moves.
+      admin_key: server ? server.adminKey : '',
+      // Same: only ever set for a user's own server. A connection on one of our
+      // servers reads that server's configured database and must not carry an
+      // override.
+      evolution_db_url: server?.dbUrl ?? '',
+      label: label?.trim() || 'WhatsApp account',
+    })
+  } catch (error) {
+    await admin(`/instance/delete/${encodeURIComponent(name)}`, { method: 'DELETE' }).catch(() => {})
+    throw error
+  }
+
+  // Deliberately non-fatal, and deliberately outside the compensating-delete
+  // block rather than inside it. A connection that exists in both systems is a
+  // working connection; tearing down a real Evolution instance over a missing
+  // alert subscription would be the wrong trade. The hourly sweep re-asserts it.
+  if (plan?.why) console.log(`[instances] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
+
+  await registerConnectionWebhook(record).catch((error) => {
+    console.error(`[instances] could not register the webhook for ${record.id} (${record.name}):`, error)
+  })
+
+  return record
+}
+
+/**
+ * Create an instance named `name` on one Evolution server and return its token.
+ *
+ * An instance created without a token is deleted again before throwing, so a
+ * failed attempt leaves nothing on that server for the next server to be tried.
+ */
+async function createEvolutionInstance(
+  admin: EvolutionClient,
+  name: string,
+  fullHistory: boolean,
+): Promise<{ apiKey: string, instanceId: string }> {
   const created = await admin<{ instance?: { instanceId?: string }, hash?: string | { apikey?: string } }>(
     '/instance/create',
     {
@@ -335,46 +422,7 @@ export async function provisionWhatsappInstance(
       statusMessage: 'Evolution API did not return an instance token',
     })
   }
-
-  let record: AppInstance
-
-  try {
-    record = await insertRow<AppInstance>('instances', {
-      // The organization owns it; `created_by` grants management only alongside
-      // reach (`managesInstance`), never reach itself.
-      org: actor.org.id,
-      created_by: actor.user.id,
-      kind: 'whatsapp',
-      name,
-      instance_id: created?.instance?.instanceId ?? '',
-      api_key: apiKey,
-      // The URL actually used, never runtimeConfig — otherwise a BYO instance
-      // would be recorded as living on our server and every later call would go
-      // to the wrong one.
-      base_url: creds.baseUrl,
-      // Stored only for a server the user supplied. A connection on the
-      // deployment default keeps following that default, including if it moves.
-      admin_key: server ? server.adminKey : '',
-      // Same: only ever set for a user's own server. A connection on one of our
-      // servers reads that server's configured database and must not carry an
-      // override.
-      evolution_db_url: server?.dbUrl ?? '',
-      label: label?.trim() || 'WhatsApp account',
-    })
-  } catch (error) {
-    await admin(`/instance/delete/${encodeURIComponent(name)}`, { method: 'DELETE' }).catch(() => {})
-    throw error
-  }
-
-  // Deliberately non-fatal, and deliberately outside the compensating-delete
-  // block rather than inside it. A connection that exists in both systems is a
-  // working connection; tearing down a real Evolution instance over a missing
-  // alert subscription would be the wrong trade. The hourly sweep re-asserts it.
-  await registerConnectionWebhook(record).catch((error) => {
-    console.error(`[instances] could not register the webhook for ${record.id} (${record.name}):`, error)
-  })
-
-  return record
+  return { apiKey, instanceId: created?.instance?.instanceId ?? '' }
 }
 
 let webhookUrlWarned = false

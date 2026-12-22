@@ -1368,7 +1368,7 @@ one database would both open every account's WhatsApp session and replace each
 other forever. Then list it on the app in `NUXT_EVOLUTION_EXTRA_SERVERS`:
 
 ```
-NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","adminKey":"…","databaseUrl":"postgresql://…","newSessions":true}]
+NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","adminKey":"…","databaseUrl":"postgresql://…"}]
 ```
 
 - `name`: short id (`a-z`, `0-9`, `-`) for logs and operator mail; `default` is
@@ -1376,10 +1376,20 @@ NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","ad
 - `url`, `adminKey`, `databaseUrl`: as `NUXT_EVOLUTION_URL`,
   `NUXT_EVOLUTION_ADMIN_KEY` and `NUXT_EVOLUTION_DATABASE_URL` are for the first.
   `databaseUrl` is required.
-- `newSessions: true` on at most one entry sends **new** connections there;
-  without it they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the
-  server it was created on: its WhatsApp session lives in that server's
-  database, so moving it would cost a new QR scan.
+- `weight` (optional, 0 to 100, default 1): the server's share of new
+  connections. `NUXT_EVOLUTION_WEIGHT` is the same for `NUXT_EVOLUTION_URL`.
+
+Every server takes new connections, `NUXT_EVOLUTION_URL` included. Each one goes
+to the server holding the fewest connections ÷ weight, counted from the app's
+own database; a server that fails to create one is skipped for the next. A newly
+added server therefore takes every new connection until it has caught up with
+the others, and a server that loses connections over time wins them back.
+Weight 0 takes none (at least one server must take them). A connection stays on
+the server it was created on: its WhatsApp session lives in that server's
+database, so moving it would cost a new QR scan.
+
+`newSessions`, which once picked the servers taking new connections, is ignored:
+a value that still sets it starts with a warning naming the entry.
 
 **Prepare the new database before it takes connections.** Evolution's migrations
 create its tables, and nothing creates this app's additions. While the tables are
@@ -1404,7 +1414,11 @@ value refuses to start rather than dropping an entry: connections on a server
 the app no longer knows would be treated as someone else's and stop working. For
 the same reason, **never remove an entry that connections still point at**, and
 don't change a server's address — each connection stores the URL it was created
-on. To stop using a server for new connections, drop its `newSessions`.
+on. To stop using a server for new connections, give it `"weight":0`
+(`NUXT_EVOLUTION_WEIGHT=0` for the first). The boot line marks such a server
+`[no new connections]` and any other weight than 1 `[weight N]`; each new
+connection logs which server it went to and the counts it was picked on, when
+there was a choice.
 
 ## Bring your own Evolution server
 

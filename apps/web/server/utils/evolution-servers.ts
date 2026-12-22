@@ -1,8 +1,11 @@
 import {
   backendHost,
+  deprecatedBackendFields,
   parseDeploymentBackends,
   PRIMARY_BACKEND,
+  type BackendWording,
   type DeploymentBackend,
+  type PrimaryBackendConfig,
 } from './deployment-backends.ts'
 
 /**
@@ -19,15 +22,23 @@ import {
 
 export type DeploymentEvolutionServer = DeploymentBackend
 
+const WORDING: BackendWording = {
+  extraSetting: 'NUXT_EVOLUTION_EXTRA_SERVERS',
+  primarySetting: 'NUXT_EVOLUTION_URL',
+  primaryWeightSetting: 'NUXT_EVOLUTION_WEIGHT',
+  noun: 'server',
+}
+
 export function parseEvolutionServers(
-  primary: { url: string, adminKey: string, databaseUrl: string },
+  primary: PrimaryBackendConfig,
   extraRaw: string,
 ): DeploymentEvolutionServer[] {
-  return parseDeploymentBackends(primary, extraRaw, {
-    extraSetting: 'NUXT_EVOLUTION_EXTRA_SERVERS',
-    primarySetting: 'NUXT_EVOLUTION_URL',
-    noun: 'server',
-  })
+  return parseDeploymentBackends(primary, extraRaw, WORDING)
+}
+
+/** The boot warning for a deprecated field in NUXT_EVOLUTION_EXTRA_SERVERS, or undefined. */
+export function evolutionServersDeprecation(extraRaw: string): string | undefined {
+  return deprecatedBackendFields(extraRaw, WORDING)
 }
 
 /**

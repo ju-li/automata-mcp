@@ -1,7 +1,10 @@
 import {
+  deprecatedBackendFields,
   parseDeploymentBackends,
   PRIMARY_BACKEND,
+  type BackendWording,
   type DeploymentBackend,
+  type PrimaryBackendConfig,
 } from './deployment-backends.ts'
 
 /**
@@ -14,15 +17,23 @@ import {
 
 export type DeploymentTelegramBridge = DeploymentBackend
 
+const WORDING: BackendWording = {
+  extraSetting: 'NUXT_TELEGRAM_EXTRA_BRIDGES',
+  primarySetting: 'NUXT_TELEGRAM_URL',
+  primaryWeightSetting: 'NUXT_TELEGRAM_WEIGHT',
+  noun: 'bridge',
+}
+
 export function parseTelegramBridges(
-  primary: { url: string, adminKey: string, databaseUrl: string },
+  primary: PrimaryBackendConfig,
   extraRaw: string,
 ): DeploymentTelegramBridge[] {
-  return parseDeploymentBackends(primary, extraRaw, {
-    extraSetting: 'NUXT_TELEGRAM_EXTRA_BRIDGES',
-    primarySetting: 'NUXT_TELEGRAM_URL',
-    noun: 'bridge',
-  })
+  return parseDeploymentBackends(primary, extraRaw, WORDING)
+}
+
+/** The boot warning for a deprecated field in NUXT_TELEGRAM_EXTRA_BRIDGES, or undefined. */
+export function telegramBridgesDeprecation(extraRaw: string): string | undefined {
+  return deprecatedBackendFields(extraRaw, WORDING)
 }
 
 /**
