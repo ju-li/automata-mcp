@@ -248,42 +248,45 @@ const storage = computed(() => {
             </div>
           </dl>
 
-          <div v-if="weekly" class="rounded-md border p-4">
-            <p class="text-xs text-muted-foreground">
-              Tool calls this week
-            </p>
-            <p class="mt-1 text-lg font-medium" :class="weekly.reached ? 'text-destructive' : ''">
-              {{ weekly.used }}<span class="text-sm text-muted-foreground"> / {{ weekly.limit }}</span>
-            </p>
-            <p class="mt-1 text-xs text-muted-foreground">
-              <template v-if="weekly.reached">
-                Limit reached: connectors answer tool calls with an error until the count starts again on {{ weekly.resets }}.
-              </template>
-              <template v-else>
-                Starts again on {{ weekly.resets }} (Monday 00:00 UTC).
-              </template>
-            </p>
-          </div>
-
-          <div v-if="storage" class="rounded-md border p-4">
-            <p class="text-xs text-muted-foreground">
-              Storage
-            </p>
-            <p class="mt-1 text-lg font-medium tabular-nums">
-              {{ storage.used }}<span class="text-sm text-muted-foreground"> / {{ storage.limit }}</span>
-            </p>
-            <div class="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-              <div class="h-full rounded-full bg-primary" :style="{ width: `${storage.share}%` }" />
+          <!-- One row: side by side when both apply; Pro has no weekly limit, so storage alone. -->
+          <div v-if="weekly || storage" class="grid gap-4" :class="weekly && storage ? 'sm:grid-cols-2' : ''">
+            <div v-if="weekly" class="rounded-md border p-4">
+              <p class="text-xs text-muted-foreground">
+                Tool calls this week
+              </p>
+              <p class="mt-1 text-lg font-medium tabular-nums" :class="weekly.reached ? 'text-destructive' : ''">
+                {{ weekly.used }}<span class="text-sm text-muted-foreground"> / {{ weekly.limit }}</span>
+              </p>
+              <p class="mt-1 text-xs text-muted-foreground">
+                <template v-if="weekly.reached">
+                  Limit reached: connectors answer tool calls with an error until the count starts again on {{ weekly.resets }}.
+                </template>
+                <template v-else>
+                  Starts again on {{ weekly.resets }} (Monday 00:00 UTC).
+                </template>
+              </p>
             </div>
-            <p class="mt-2 text-xs text-muted-foreground">
-              Used by the email text of mailboxes with Store email text on server turned on.
-              <template v-if="storage.fullSince">
-                Full: text of emails older than {{ storage.fullSince }} isn't kept, to make room for new ones.
-              </template>
-              <template v-else>
-                When it is full, the oldest emails' text is dropped to make room for new ones.
-              </template>
-            </p>
+
+            <div v-if="storage" class="rounded-md border p-4">
+              <p class="text-xs text-muted-foreground">
+                Storage
+              </p>
+              <p class="mt-1 text-lg font-medium tabular-nums">
+                {{ storage.used }}<span class="text-sm text-muted-foreground"> / {{ storage.limit }}</span>
+              </p>
+              <div class="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+                <div class="h-full rounded-full bg-primary" :style="{ width: `${storage.share}%` }" />
+              </div>
+              <p class="mt-2 text-xs text-muted-foreground">
+                Used by the email text of mailboxes with Store email text on server turned on.
+                <template v-if="storage.fullSince">
+                  Full: text of emails older than {{ storage.fullSince }} isn't kept, to make room for new ones.
+                </template>
+                <template v-else>
+                  When it is full, the oldest emails' text is dropped to make room for new ones.
+                </template>
+              </p>
+            </div>
           </div>
 
           <p class="text-sm text-muted-foreground">
