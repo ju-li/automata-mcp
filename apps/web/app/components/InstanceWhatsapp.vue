@@ -225,8 +225,8 @@ const { pause: pauseQrPoll, resume: resumeQrPoll } = useIntervalFn(async () => {
     pairingTimedOut.value = true
     pauseQrPoll()
     // In code mode Evolution keeps asking WhatsApp for new codes (one per socket,
-    // or per QR rotation before reforged 3.6.7), and each one prompts the phone;
-    // with nobody here to read them, stop it.
+    // or per QR rotation before automata-whatsapp-server 3.6.7), and each one
+    // prompts the phone; with nobody here to read them, stop it.
     if (pairMethod.value === 'code') stopCodeRequests()
     return
   }
@@ -414,8 +414,8 @@ function restartPairing() {
  * for linking without a second screen: WhatsApp → Link a device → Link with
  * phone number instead. The server rebuilds the pairing socket with the number
  * (`startPairingCode`); from then on Evolution hands a code out with the QR
- * (a new one per socket, or per QR rotation before reforged 3.6.7), and the
- * ordinary QR poll carries it here.
+ * (a new one per socket, or per QR rotation before automata-whatsapp-server
+ * 3.6.7), and the ordinary QR poll carries it here.
  */
 const pairMethod = ref<'qr' | 'code'>('qr')
 const codeFormOpen = ref(false)
@@ -434,8 +434,9 @@ const codeRefusal = ref<{ reason: string, code?: number, message: string } | nul
 
 /**
  * A refusal ends the code socket at once (`stopCodeRequests`): Evolution would
- * otherwise ask again on its next socket (at every QR rotation before reforged
- * 3.6.7), and asking a rate-limited number again only keeps it limited.
+ * otherwise ask again on its next socket (at every QR rotation before
+ * automata-whatsapp-server 3.6.7), and asking a rate-limited number again only
+ * keeps it limited.
  */
 function noteRefusal(next: QrResponse['qr']) {
   if (pairMethod.value !== 'code' || codeRefusal.value || next?.pairingCode || !next?.pairingCodeError) return
@@ -454,9 +455,9 @@ const codeExpired = computed(() => pairMethod.value === 'code' && !codeRefusal.v
 
 /**
  * No code after a while: the number has no WhatsApp account, or WhatsApp refused
- * to issue a code for it and the server is older than reforged 3.6.1, which
- * sends the QR code with no pairing code and no reason (3.6.1+ names the
- * refusal, `codeRefusal`).
+ * to issue a code for it and the server is older than automata-whatsapp-server
+ * 3.6.1, which sends the QR code with no pairing code and no reason (3.6.1+
+ * names the refusal, `codeRefusal`).
  */
 const codeSlow = computed(() => pairMethod.value === 'code' && !codeSeen.value && !codeExpired.value && !codeRefusal.value
   && codeRequestedAt.value > 0 && now.value.getTime() - codeRequestedAt.value > 45_000)

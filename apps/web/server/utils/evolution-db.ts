@@ -342,7 +342,7 @@ export async function readInstanceRowWrittenAt(instance: AppInstance): Promise<s
  * no row or the column is NULL.
  *
  * Stock 2.3.7 writes it only on a close it will not retry (401, 403, 402, 406);
- * the fork (evolution-api-reforged) also writes it, with `connecting`, on every
+ * the fork (automata-whatsapp-server) also writes it, with `connecting`, on every
  * close it retries — the one record of a dropped session there, since its
  * column no longer stays `open` over a dead socket. `sessionLost` in
  * instances.ts reads it (`recordedRetryableClose`).
@@ -1581,7 +1581,7 @@ export interface StoredMessage {
  * Copies of one message (see `listMessagesPage`) carry the same payload; the
  * newest is taken, deterministically. Its full key (`remoteJid`, `id`,
  * `fromMe`) is what goes to Evolution: stock 2.3.7 downloads from the payload
- * sent with it, and evolution-api-reforged from 3.3.2 reloads by that key.
+ * sent with it, and automata-whatsapp-server from 3.3.2 reloads by that key.
  */
 export async function findMessageInChats(
   instance: AppInstance,
@@ -1967,7 +1967,7 @@ export interface MessageSender {
  *
  * **Never for a group.** History-imported group rows often arrive with no
  * `participant` at all (measured on prod: most accounts' imports, before and
- * after the evolution-api-reforged switch). Falling back to `remoteJid` there
+ * after the switch to our fork). Falling back to `remoteJid` there
  * named the *group* as the sender of every such message. What those rows do
  * carry is a numeric `pushName`: the sender's LID local part (matched against
  * live rows' participants in tens of thousands of rows, against a phone local

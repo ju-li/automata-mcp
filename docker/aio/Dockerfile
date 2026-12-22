@@ -55,7 +55,7 @@ RUN pnpm install --frozen-lockfile --prod --filter telegram-bridge...
 FROM node:22.23.2-alpine AS node22
 FROM redis:8.2.9-alpine AS redis
 
-FROM ghcr.io/operational-intelligence-inc/evolution-api-reforged:3.6.8@sha256:ec36b2678e7d0a981b872925d5ca4a996074d5ef3fb16ad49ff7286e32ca26b1 AS runtime
+FROM ghcr.io/operational-intelligence-inc/automata-whatsapp-server:3.6.8@sha256:ec36b2678e7d0a981b872925d5ca4a996074d5ef3fb16ad49ff7286e32ca26b1 AS runtime
 
 ARG S6_OVERLAY_VERSION=3.2.3.2
 ARG S6_OVERLAY_NOARCH_SHA256=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12
@@ -64,7 +64,7 @@ ARG S6_OVERLAY_X86_64_SHA256=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae92
 
 # Postgres stays on 16: /data/postgres of every existing install is a 16
 # cluster, and a newer major refuses to open it (needs pg_upgrade). The base
-# moved to Alpine 3.25 (reforged 3.5.0), which ships only postgresql17+, so the
+# moved to Alpine 3.25 (automata-whatsapp-server 3.5.0), which ships only postgresql17+, so the
 # three packages come from 3.24 under a repository tag; their dependencies still
 # resolve from 3.25.
 RUN echo "@pg16 https://cdn.alpinelinux.org/v3.24/main" >> /etc/apk/repositories \
