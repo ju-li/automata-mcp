@@ -347,9 +347,18 @@ NUXT_TELEGRAM_EXTRA_BRIDGES=[{"name":"tg2","url":"http://telegram-2:8095","admin
 - `name`: short id (`a-z`, `0-9`, `-`) for logs; `default` is `NUXT_TELEGRAM_URL`.
 - `url`, `adminKey`, `databaseUrl`: as `NUXT_TELEGRAM_URL`,
   `NUXT_TELEGRAM_ADMIN_KEY` and `NUXT_TELEGRAM_DATABASE_URL` are for the first.
-- `newSessions: true` on at most one entry sends **new** connections there;
-  without it they keep going to `NUXT_TELEGRAM_URL`. A connection stays on the
-  bridge it was created on.
+- `newSessions: true` sends **new** connections there; without it on any entry
+  they keep going to `NUXT_TELEGRAM_URL`. A connection stays on the bridge it
+  was created on.
+- Several entries may set `newSessions`. Each new connection then goes to the one
+  holding the fewest connections, counted from the app's own database, and a
+  bridge that fails to create the session (down, refusing its key, or without
+  Telegram credentials) is skipped for the next. `weight` (above 0, at most 100,
+  default 1) gives a bridge a larger share: the pick is the fewest connections ÷
+  weight. A newly added bridge therefore takes every new connection until it has
+  caught up with the others. The primary takes new connections only while no
+  entry sets `newSessions`. The create page reports Telegram ready while any of
+  them answers.
 
 The app logs `[telegram] deployment bridges: …` at boot (hosts only). A
 malformed value refuses to start rather than dropping an entry: connections on
@@ -357,7 +366,8 @@ a bridge the app no longer knows would be treated as someone else's bridge and
 stop working. For the same reason, **never remove an entry that connections
 still point at**, and don't change a bridge's address — each connection stores
 the URL it was created on. To stop using a bridge for new connections, drop its
-`newSessions`.
+`newSessions`. Each new connection logs which bridge it went to and the counts it
+was picked on, when there was a choice.
 
 ## Bring your own bridge
 

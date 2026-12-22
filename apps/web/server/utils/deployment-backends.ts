@@ -30,8 +30,17 @@ export interface DeploymentBackend {
   adminKey: string
   /** Read-only reader URL for this backend's database; '' when not configured. */
   databaseUrl: string
-  /** Whether new connections are created on this backend. Exactly one is. */
+  /**
+   * Whether new connections may be created on this backend. At least one is:
+   * the primary, unless one or more extras set `newSessions`.
+   */
   newSessions: boolean
+  /**
+   * This backend's share of new connections relative to the others taking
+   * them: the one with the fewest connections per unit of weight is picked.
+   * 1 unless set; only an extra taking new connections may set it.
+   */
+  weight: number
 }
 
 /** What a kind of backend is called in errors, and the settings that name it. */
@@ -47,7 +56,9 @@ export interface BackendWording {
 export const PRIMARY_BACKEND = 'default'
 
 const NAME = /^[a-z0-9-]{1,20}$/
-const FIELDS = new Set(['name', 'url', 'adminKey', 'databaseUrl', 'newSessions'])
+const FIELDS = new Set(['name', 'url', 'adminKey', 'databaseUrl', 'newSessions', 'weight'])
+/** Generous; a larger ratio is more likely a typo than a plan. */
+const MAX_WEIGHT = 100
 /** The Telegram bridge refuses a shorter admin key; the Evolution fork warns below 32. */
 const MIN_ADMIN_KEY = 24
 
@@ -123,7 +134,7 @@ export function parseDeploymentBackends(
   const raw = extraRaw.trim()
   if (!raw) {
     return primary.url
-      ? [{ name: PRIMARY_BACKEND, url: primary.url, adminKey: primary.adminKey, databaseUrl: primary.databaseUrl, newSessions: true }]
+      ? [{ name: PRIMARY_BACKEND, url: primary.url, adminKey: primary.adminKey, databaseUrl: primary.databaseUrl, newSessions: true, weight: 1 }]
       : []
   }
 
@@ -138,7 +149,7 @@ export function parseDeploymentBackends(
     parsed = JSON.parse(raw)
   }
   catch {
-    fail('not valid JSON (expected an array of {name, url, adminKey, databaseUrl, newSessions?})')
+    fail('not valid JSON (expected an array of {name, url, adminKey, databaseUrl, newSessions?, weight?})')
   }
   if (!Array.isArray(parsed)) fail('expected a JSON array')
   const entries = parsed as unknown[]
@@ -152,7 +163,7 @@ export function parseDeploymentBackends(
       // A typo such as "newSession" would otherwise do nothing, silently.
       if (!FIELDS.has(key)) fail(`${at} has an unknown field "${key.slice(0, 40)}"`)
     }
-    const { name, url, adminKey, databaseUrl, newSessions } = record
+    const { name, url, adminKey, databaseUrl, newSessions, weight } = record
 
     if (typeof name !== 'string' || !NAME.test(name)) fail(`${at}: "name" must be 1–20 of a-z, 0-9, -`)
     if (name === PRIMARY_BACKEND) fail(`${at}: "name" may not be "${PRIMARY_BACKEND}" (that is ${wording.primarySetting})`)
@@ -161,6 +172,14 @@ export function parseDeploymentBackends(
     if (typeof adminKey !== 'string' || adminKey.length < MIN_ADMIN_KEY) fail(`${label}: "adminKey" must be at least ${MIN_ADMIN_KEY} characters`)
     if (typeof databaseUrl !== 'string' || !isUrlWith(databaseUrl, ['postgres:', 'postgresql:'])) fail(`${label}: "databaseUrl" must be a postgres:// URL`)
     if (newSessions !== undefined && typeof newSessions !== 'boolean') fail(`${label}: "newSessions" must be true or false`)
+    if (weight !== undefined) {
+      if (typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0 || weight > MAX_WEIGHT) {
+        fail(`${label}: "weight" must be a number above 0 and at most ${MAX_WEIGHT}`)
+      }
+      // Weight shares out new connections, so on a backend not taking any it
+      // would do nothing — most likely "newSessions" was meant too.
+      if (newSessions !== true) fail(`${label}: "weight" only applies with "newSessions": true`)
+    }
 
     return {
       name: name as string,
@@ -168,11 +187,12 @@ export function parseDeploymentBackends(
       adminKey: adminKey as string,
       databaseUrl: databaseUrl as string,
       newSessions: newSessions === true,
+      weight: typeof weight === 'number' ? weight : 1,
     }
   })
 
   const all: DeploymentBackend[] = [
-    { name: PRIMARY_BACKEND, url: primary.url, adminKey: primary.adminKey, databaseUrl: primary.databaseUrl, newSessions: false },
+    { name: PRIMARY_BACKEND, url: primary.url, adminKey: primary.adminKey, databaseUrl: primary.databaseUrl, newSessions: false, weight: 1 },
     ...extras,
   ]
 
@@ -187,9 +207,9 @@ export function parseDeploymentBackends(
     }
   }
 
-  const takingNew = extras.filter(backend => backend.newSessions)
-  if (takingNew.length > 1) fail(`only one ${noun} may set "newSessions" (${takingNew.map(b => `"${b.name}"`).join(', ')} do)`)
-  if (takingNew.length === 0) all[0]!.newSessions = true
+  // Several may take new connections and share them (`rankNewSessionBackends`).
+  // None listed keeps the primary taking them, as before there could be extras.
+  if (!extras.some(backend => backend.newSessions)) all[0]!.newSessions = true
 
   return all
 }
@@ -256,9 +276,67 @@ export function memoDeploymentBackends(
   return memo?.key === key ? memo : { key, backends: parse(primary, extraRaw) }
 }
 
-/** Where new connections are created. Undefined only when there is no backend at all. */
-export function newSessionBackend(backends: readonly DeploymentBackend[]): DeploymentBackend | undefined {
-  return backends.find(backend => backend.newSessions)
+/**
+ * The backends new connections may be created on, in list order. Empty only
+ * when there is no backend at all.
+ */
+export function newSessionBackends(backends: readonly DeploymentBackend[]): DeploymentBackend[] {
+  return backends.filter(backend => backend.newSessions)
+}
+
+/** One `GROUP BY base_url` row: how many connections name that URL. */
+export interface BackendCountRow {
+  base_url?: string
+  connections: number
+}
+
+/**
+ * Connections per backend name, from counts grouped by `base_url` over rows
+ * without their own admin key (bring-your-own rows are someone else's server).
+ * Matched by `placeOnDeployment`'s rule, so an empty `base_url` counts for the
+ * primary and a cosmetic URL difference still counts for the right backend.
+ */
+export function countConnectionsByBackend(
+  backends: readonly DeploymentBackend[],
+  rows: readonly BackendCountRow[],
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const { backend } = placeOnDeployment(backends, { base_url: row.base_url })
+    if (backend) counts.set(backend.name, (counts.get(backend.name) ?? 0) + row.connections)
+  }
+  return counts
+}
+
+/**
+ * The backends taking new connections, best first: the fewest connections per
+ * unit of weight, ties to the earlier in the list. The caller tries them in this
+ * order and moves on only when one cannot create — never to a backend not
+ * taking new connections.
+ *
+ * Connection count is a proxy for load, and a cheap one: one busy account can
+ * cost a backend more than dozens of quiet ones. It is what can be read from
+ * the app database without asking any backend anything at create time.
+ */
+export function rankNewSessionBackends(
+  backends: readonly DeploymentBackend[],
+  counts: ReadonlyMap<string, number>,
+): DeploymentBackend[] {
+  return backends
+    .map((backend, index) => ({ backend, index, load: (counts.get(backend.name) ?? 0) / backend.weight }))
+    .filter(({ backend }) => backend.newSessions)
+    .sort((a, b) => a.load - b.load || a.index - b.index)
+    .map(({ backend }) => backend)
+}
+
+/** For the log line saying why a backend was picked: `tg3=12, tg4=15 (weight 2)`. */
+export function describeBackendLoad(
+  ranked: readonly DeploymentBackend[],
+  counts: ReadonlyMap<string, number>,
+): string {
+  return ranked
+    .map(backend => `${backend.name}=${counts.get(backend.name) ?? 0}${backend.weight === 1 ? '' : ` (weight ${backend.weight})`}`)
+    .join(', ')
 }
 
 /** The host of a backend's URL, for logs and operator mail. */
@@ -271,9 +349,14 @@ export function backendHost(backend: DeploymentBackend): string {
   }
 }
 
+function newSessionsTag(backend: DeploymentBackend): string {
+  if (!backend.newSessions) return ''
+  return backend.weight === 1 ? ' [new connections]' : ` [new connections, weight ${backend.weight}]`
+}
+
 /** One line for the boot log: names and hosts, never keys or database URLs. */
 export function describeDeploymentBackends(backends: readonly DeploymentBackend[]): string {
   return backends
-    .map(backend => `${backend.name}=${backendHost(backend)}${backend.databaseUrl ? '' : ' (no database URL)'}${backend.newSessions ? ' [new connections]' : ''}`)
+    .map(backend => `${backend.name}=${backendHost(backend)}${backend.databaseUrl ? '' : ' (no database URL)'}${newSessionsTag(backend)}`)
     .join(', ')
 }

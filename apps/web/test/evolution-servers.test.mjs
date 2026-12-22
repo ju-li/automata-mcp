@@ -20,8 +20,11 @@ import {
   describeDeploymentBackends,
   extraBackendsText,
   findDeploymentBackend,
-  newSessionBackend,
+  rankNewSessionBackends,
 } from '../server/utils/deployment-backends.ts'
+
+// The first server new connections would go to, before any are counted.
+const newSessionBackend = servers => rankNewSessionBackends(servers, new Map())[0]
 
 const primary = {
   url: 'http://evolution.internal:8080',

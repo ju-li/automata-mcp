@@ -1376,10 +1376,17 @@ NUXT_EVOLUTION_EXTRA_SERVERS=[{"name":"evo2","url":"http://evolution-2:8080","ad
 - `url`, `adminKey`, `databaseUrl`: as `NUXT_EVOLUTION_URL`,
   `NUXT_EVOLUTION_ADMIN_KEY` and `NUXT_EVOLUTION_DATABASE_URL` are for the first.
   `databaseUrl` is required.
-- `newSessions: true` on at most one entry sends **new** connections there;
-  without it they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the
-  server it was created on: its WhatsApp session lives in that server's
-  database, so moving it would cost a new QR scan.
+- `newSessions: true` sends **new** connections there; without it on any entry
+  they keep going to `NUXT_EVOLUTION_URL`. A connection stays on the server it
+  was created on: its WhatsApp session lives in that server's database, so
+  moving it would cost a new QR scan.
+- Several entries may set `newSessions`. Each new connection then goes to the one
+  holding the fewest connections, counted from the app's own database, and a
+  server that fails to create one is skipped for the next. `weight` (above 0,
+  at most 100, default 1) gives a server a larger share: the pick is the fewest
+  connections ÷ weight. A newly added server therefore takes every new
+  connection until it has caught up with the others. The primary takes new
+  connections only while no entry sets `newSessions`.
 
 **Prepare the new database before it takes connections.** Evolution's migrations
 create its tables, and nothing creates this app's additions. While the tables are
@@ -1404,7 +1411,10 @@ value refuses to start rather than dropping an entry: connections on a server
 the app no longer knows would be treated as someone else's and stop working. For
 the same reason, **never remove an entry that connections still point at**, and
 don't change a server's address — each connection stores the URL it was created
-on. To stop using a server for new connections, drop its `newSessions`.
+on. To stop using a server for new connections, drop its `newSessions`. The
+boot line marks each server taking them `[new connections]`, and each new
+connection logs which server it went to and the counts it was picked on, when
+there was a choice.
 
 ## Bring your own Evolution server
 
