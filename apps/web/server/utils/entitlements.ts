@@ -53,7 +53,7 @@ export async function newOrganizationLimits(db: Db): Promise<OrgLimits & { plan_
   // only obeys them (tool-calls.ts, historyLimited in instances.ts).
   const [defaults] = await db<(OrgLimits & { plan_label?: string, tool_calls_required?: boolean })[]>`
     SELECT max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only,
-           max_tool_calls_per_week, free_tier, max_mail_body_bytes
+           max_tool_calls_per_week, free_tier, max_storage_bytes
     FROM app.entitlement_defaults WHERE id = 'new_organization'
   `
   if (!defaults) {
@@ -70,7 +70,7 @@ export async function newOrganizationLimits(db: Db): Promise<OrgLimits & { plan_
 
 /**
  * Whether any limit applies at all. False for every self-hosted organization.
- * `max_mail_body_bytes` is left out on purpose: Pro has one too (stored email
+ * `max_storage_bytes` is left out on purpose: Pro has one too (stored email
  * text is disk), so counting it would read every Pro organization as limited.
  * Reaching it drops old text rather than refusing anything (imap-body-store.ts).
  */

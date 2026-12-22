@@ -164,7 +164,7 @@ async function setTextStorage(enabled: boolean) {
       success: enabled
         ? 'Storing email text. The newest emails become searchable within minutes.'
         : 'Stopped storing email text. The stored text was deleted.',
-      failure: enabled ? 'Could not turn on email text storage' : 'Could not turn off email text storage',
+      failure: enabled ? 'Could not start storing email text' : 'Could not stop storing email text',
     },
   )
 }
@@ -270,8 +270,8 @@ async function syncNow() {
             />
           </template>
           <p v-else class="text-sm text-muted-foreground">
-            A manager of this connection can turn on email text storage, so your assistant can
-            search inside emails.
+            A manager of this connection can turn on Store email text on server, so your assistant
+            can search inside emails.
           </p>
           <p class="text-xs text-muted-foreground">
             Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
@@ -390,10 +390,10 @@ async function syncNow() {
           <DeleteConnectionDialog :id="id" :label="data?.instance.label" kind="imap" />
         </div>
 
-        <!-- Email text storage (#331): only while it is on. -->
+        <!-- Storage this mailbox's email text uses (#331): only while it is on. -->
         <div v-if="storingText && bodies" class="max-w-md space-y-1.5">
           <p class="text-sm font-medium">
-            Email text storage
+            Storage
           </p>
           <p class="text-sm text-muted-foreground tabular-nums">
             {{ storedLine }}
@@ -408,7 +408,7 @@ async function syncNow() {
                 Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} isn't kept.
               </template>
               <NuxtLink v-if="billing && isAdmin" to="/billing" class="underline underline-offset-2">
-                Upgrade or buy more storage
+                Get more storage
               </NuxtLink>
             </p>
           </template>

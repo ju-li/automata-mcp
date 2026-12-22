@@ -7,7 +7,7 @@
 withDefaults(defineProps<{
   /** The sync found this server's own search ignores message text. */
   unsupported?: boolean
-  /** The organization's email text storage limit; absent = none (self-hosted). */
+  /** The organization's storage limit; absent = none (self-hosted). */
   limitBytes?: number
   /** What the organization already stores. */
   orgBytes?: number
@@ -35,7 +35,7 @@ withDefaults(defineProps<{
       <li>The newest emails become searchable within minutes. A large mailbox takes longer to finish.</li>
       <li>Only the text is stored, never attachments. Your emails stay unread on the mail server.</li>
       <li v-if="limitBytes">
-        It counts against your organization's email text storage: {{ formatSize(orgBytes ?? 0) }} of
+        It counts against your organization's storage: {{ formatSize(orgBytes ?? 0) }} of
         {{ formatSize(limitBytes) }} used. When that is full, the oldest emails' text is dropped to make
         room for new ones.
       </li>

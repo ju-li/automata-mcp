@@ -290,7 +290,7 @@ export interface OrgLimits {
    * the organization's mail connections. Postgres `bigint`, so a string.
    * Reaching it drops the oldest text; nothing is refused.
    */
-  max_mail_body_bytes?: string
+  max_storage_bytes?: string
 }
 
 /**

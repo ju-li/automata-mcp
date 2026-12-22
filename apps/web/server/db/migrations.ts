@@ -1325,11 +1325,12 @@ export const APP_MIGRATIONS: AppMigration[] = [
       -- The owner's switch, per connection. Off: nothing is fetched or kept.
       ALTER TABLE app.mail_sync_state ADD COLUMN store_bodies boolean NOT NULL DEFAULT false;
 
-      -- How much stored email text an organization may hold, in bytes
-      -- (body_bytes summed over its connections); NULL = unlimited. Written by
-      -- the cloud service only, like the other max_ columns.
-      ALTER TABLE app.organizations ADD COLUMN max_mail_body_bytes bigint;
-      ALTER TABLE app.entitlement_defaults ADD COLUMN max_mail_body_bytes bigint;
+      -- How much an organization may store, in bytes; NULL = unlimited. Named
+      -- for what it is, not its first use: stored email text (body_bytes
+      -- summed over its connections) is all that counts against it today.
+      -- Written by the cloud service only, like the other max_ columns.
+      ALTER TABLE app.organizations ADD COLUMN max_storage_bytes bigint;
+      ALTER TABLE app.entitlement_defaults ADD COLUMN max_storage_bytes bigint;
     `,
   },
 ]

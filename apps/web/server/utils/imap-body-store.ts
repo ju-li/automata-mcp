@@ -18,7 +18,7 @@
  *   text; never HTML, never attachments, never plaintext in a column.
  * - **Bounded per message** by characters and by tokens, both sender-chosen:
  *   a body of random words would otherwise index into megabytes.
- * - **Bounded per organization** by `organizations.max_mail_body_bytes` (the
+ * - **Bounded per organization** by `organizations.max_storage_bytes` (the
  *   cloud service writes it; NULL = unlimited). Full means the oldest stored
  *   text is dropped (`evicted`) so the newest stays searchable — and the
  *   backfill then stops at a horizon instead of fetching old mail only to

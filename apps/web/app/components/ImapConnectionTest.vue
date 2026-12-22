@@ -64,7 +64,7 @@ async function storeText() {
     () => $fetch(`/api/instances/${props.id}/imap/bodies`, { method: 'PATCH', body: { enabled: true } }),
     {
       success: 'Storing email text. The newest emails become searchable within minutes.',
-      failure: 'Could not turn on email text storage',
+      failure: 'Could not start storing email text',
     },
   )
   if (ok) emit('done')

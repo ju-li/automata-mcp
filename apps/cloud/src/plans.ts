@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
  *
  * The web app enforces limits but knows no plan: it reads three numbers per
  * organization (`max_connections`, `max_tokens`, `max_members`,
- * `max_tool_calls_per_week`, `max_mail_body_bytes`, NULL = unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
+ * `max_tool_calls_per_week`, `max_storage_bytes`, NULL = unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
  * connections may not import full history; false = they may) and
  * `tool_calls_required` (Free records every MCP tool call and its reason, with
  * no way to turn that off). Plus the defaults a new organization is born with.
@@ -41,8 +41,8 @@ export type PlanName = 'free' | 'pro'
  * history already imported is never deleted by it, in either direction.
  */
 export const FREE_TIERS = {
-  1: { connections: 1, tokens: 1, members: 1, toolCallsPerWeek: null, recentHistoryOnly: true, mailBodyBytes: 100 * 1024 ** 2 },
-  2: { connections: 5, tokens: 5, members: 1, toolCallsPerWeek: 10_000, recentHistoryOnly: true, mailBodyBytes: 100 * 1024 ** 2 },
+  1: { connections: 1, tokens: 1, members: 1, toolCallsPerWeek: null, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2 },
+  2: { connections: 5, tokens: 5, members: 1, toolCallsPerWeek: 10_000, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2 },
 } as const
 
 /**
@@ -51,7 +51,7 @@ export const FREE_TIERS = {
  * the oldest text, never refuses (imap-body-store.ts in the web app). More is
  * to be sold separately.
  */
-export const PRO_MAIL_BODY_BYTES = 1024 ** 3
+export const PRO_STORAGE_BYTES = 1024 ** 3
 
 export type FreeTier = keyof typeof FREE_TIERS
 
@@ -99,10 +99,10 @@ export async function writeEntitlementDefaults(db: Db): Promise<void> {
   await db`
     INSERT INTO app.entitlement_defaults
       (id, max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only,
-       free_tier, max_tool_calls_per_week, max_mail_body_bytes)
+       free_tier, max_tool_calls_per_week, max_storage_bytes)
     VALUES
       ('new_organization', ${free.connections}, ${free.tokens}, ${free.members}, 'Free', true, ${free.recentHistoryOnly},
-       ${CURRENT_FREE_TIER}, ${free.toolCallsPerWeek}, ${free.mailBodyBytes})
+       ${CURRENT_FREE_TIER}, ${free.toolCallsPerWeek}, ${free.storageBytes})
     ON CONFLICT (id) DO UPDATE SET
       max_connections     = EXCLUDED.max_connections,
       max_tokens          = EXCLUDED.max_tokens,
@@ -112,7 +112,7 @@ export async function writeEntitlementDefaults(db: Db): Promise<void> {
       recent_history_only = EXCLUDED.recent_history_only,
       free_tier           = EXCLUDED.free_tier,
       max_tool_calls_per_week = EXCLUDED.max_tool_calls_per_week,
-      max_mail_body_bytes = EXCLUDED.max_mail_body_bytes,
+      max_storage_bytes = EXCLUDED.max_storage_bytes,
       updated             = now()
   `
 }
@@ -141,7 +141,7 @@ export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<Pla
     WITH tier AS (
       SELECT * FROM jsonb_to_recordset(${db.json(tiers)}::jsonb) AS t(
         tier int, connections int, tokens int, members int, "toolCallsPerWeek" int, "recentHistoryOnly" boolean,
-        "mailBodyBytes" bigint)
+        "storageBytes" bigint)
     ),
     next AS (
       SELECT o.id, o.plan_label AS previous, f.*,
@@ -165,7 +165,7 @@ export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<Pla
       max_tokens          = CASE WHEN next.is_pro THEN NULL ELSE next.tokens END,
       max_members         = CASE WHEN next.is_pro THEN NULL ELSE next.members END,
       max_tool_calls_per_week = CASE WHEN next.is_pro THEN NULL ELSE next."toolCallsPerWeek" END,
-      max_mail_body_bytes = CASE WHEN next.is_pro THEN ${PRO_MAIL_BODY_BYTES}::bigint ELSE next."mailBodyBytes" END,
+      max_storage_bytes = CASE WHEN next.is_pro THEN ${PRO_STORAGE_BYTES}::bigint ELSE next."storageBytes" END,
       tool_calls_required = NOT next.is_pro,
       recent_history_only = NOT next.is_pro AND next."recentHistoryOnly",
       plan_label          = next.label

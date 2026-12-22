@@ -42,9 +42,9 @@ The connection is a hybrid:
 | Folders, date, read/flagged state, size | Synced every two minutes | Yes |
 | Sender, recipients, subject, threading ids | Synced every two minutes | Yes, **encrypted** — about 1 KB per email in all |
 | Attachment names, types and sizes | Synced, from the message structure | Yes, **encrypted** |
-| Email body | Fetched from the mail server when `read-email` asks | **No** — unless you turn on [email text storage](#searching-inside-emails-storing-email-text), then its text, **encrypted** |
+| Email body | Fetched from the mail server when `read-email` asks | **No** — unless you turn on [Store email text on server](#searching-inside-emails-storing-email-text), then its text, **encrypted** |
 | Attachment content | Fetched from the mail server when `get-email-attachment` asks | **No** — not in the database, not on disk |
-| Searching inside email text | Passed to the mail server's own search, or the stored text when storage is on | Only with email text storage |
+| Searching inside email text | Passed to the mail server's own search, or the stored text when storage is on | Only with Store email text on server |
 
 Storage therefore stays small whatever your mail weighs, and the bodies and
 files stay on your mail server unless you choose otherwise. Reading through this connection opens folders
@@ -178,8 +178,10 @@ Where the server's own search is not good enough — it can't search at all
 same way — a manager of the connection can turn on **Store email text on
 server** under **Manage** on its page (or in the Test connection step when the
 mailbox is added). The page's warning for an `unsupported` server carries the
-same switch, so a manager can turn it on from the warning itself. While it is on, the storage used shows under Manage, with a link to Billing on
-the hosted service. Then:
+same switch, so a manager can turn it on from the warning itself. While it is
+on, the storage used shows under Manage, with a link to Billing on the hosted
+service; the Billing page shows the organization's total against its plan's
+limit. Then:
 
 - **The sync stores each synced email's text, once, newest first** — up to
   1,000 emails per run, fetched in batches of 50 (a few IMAP commands per
@@ -203,9 +205,10 @@ the hosted service. Then:
   10,000 index entries (words and word beginnings). A longer email is
   searchable by its beginning. `read-email` is unchanged: it always fetches the
   whole body from the server.
-- **It is limited per organization** on the hosted service: 100 MB on Free,
-  1 GB on Pro, across all its email connections (the encrypted text plus its
-  index). When that is full, **the oldest emails' text is dropped first**, so
+- **It counts against the organization's storage** on the hosted service:
+  100 MB on Free, 1 GB on Pro, shared by all its email connections (the
+  encrypted text plus its index); Billing shows how much is used. When that is
+  full, **the oldest emails' text is dropped first**, so
   new mail stays searchable; the page and `get-mailbox-status` say how far back
   the stored text reaches. Self-hosted deployments have no limit.
 - **Turning it off deletes the stored text** of that connection at once. So do

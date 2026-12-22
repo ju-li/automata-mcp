@@ -2,7 +2,7 @@
 import { CreditCardIcon, SparklesIcon } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
-import { FREE_MAIL_TEXT_STORAGE, PRO_MAIL_TEXT_STORAGE, PRO_PRICE_USD } from '#shared/plan-copy'
+import { FREE_STORAGE, PRO_PRICE_USD, PRO_STORAGE } from '#shared/plan-copy'
 
 /**
  * The organization's plan: what it is on, what it holds against the limits,
@@ -41,6 +41,8 @@ interface BillingResponse {
   }
   limits: { connections?: number, tokens?: number, members?: number, toolCallsPerWeek?: number } | null
   overLimit: boolean
+  /** The organization's storage (imap-db.ts `OrgStorage`; email text is its only use today). */
+  storage: { usedBytes: number, limitBytes?: number, storedSince?: string }
   /** The cloud service could not be reached; usage and limits are still shown. */
   billingUnavailable?: boolean
   includedSeats: number
@@ -166,6 +168,19 @@ const weekly = computed(() => {
     resets,
   }
 })
+
+// The organization's storage, shown wherever a limit applies — on the hosted
+// service, every plan. Only stored email text (#331) uses it today.
+const storage = computed(() => {
+  const s = data.value?.storage
+  if (!s || s.limitBytes === undefined) return undefined
+  return {
+    used: formatSize(s.usedBytes),
+    limit: formatSize(s.limitBytes),
+    share: s.limitBytes > 0 ? Math.min(100, Math.round((s.usedBytes / s.limitBytes) * 100)) : 100,
+    fullSince: s.storedSince ? new Date(s.storedSince).toLocaleDateString() : undefined,
+  }
+})
 </script>
 
 <template>
@@ -250,6 +265,27 @@ const weekly = computed(() => {
             </p>
           </div>
 
+          <div v-if="storage" class="rounded-md border p-4">
+            <p class="text-xs text-muted-foreground">
+              Storage
+            </p>
+            <p class="mt-1 text-lg font-medium tabular-nums">
+              {{ storage.used }}<span class="text-sm text-muted-foreground"> / {{ storage.limit }}</span>
+            </p>
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+              <div class="h-full rounded-full bg-primary" :style="{ width: `${storage.share}%` }" />
+            </div>
+            <p class="mt-2 text-xs text-muted-foreground">
+              Used by the email text of mailboxes with Store email text on server turned on.
+              <template v-if="storage.fullSince">
+                Full: text of emails older than {{ storage.fullSince }} isn't kept, to make room for new ones.
+              </template>
+              <template v-else>
+                When it is full, the oldest emails' text is dropped to make room for new ones.
+              </template>
+            </p>
+          </div>
+
           <p class="text-sm text-muted-foreground">
             <template v-if="isPro">
               Telegram accounts linked now sync the last {{ TELEGRAM_FULL_HISTORY_DAYS }} days of history,
@@ -305,7 +341,7 @@ const weekly = computed(() => {
               (Free: up to {{ perChat }} messages per chat)
             </li>
             <li>Unlimited requests*<template v-if="weekly"> (Free: {{ weekly.limit }} tool calls a week)</template></li>
-            <li>{{ PRO_MAIL_TEXT_STORAGE }} of email text stored for search inside emails (Free: {{ FREE_MAIL_TEXT_STORAGE }})</li>
+            <li>{{ PRO_STORAGE }} storage (Free: {{ FREE_STORAGE }})</li>
             <li>Telemetry optional, off by default</li>
           </ul>
           <p class="mt-3 text-xs text-muted-foreground">

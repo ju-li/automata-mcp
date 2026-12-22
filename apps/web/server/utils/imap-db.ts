@@ -419,28 +419,13 @@ export async function mailBodyUsage(
              count(*) FILTER (WHERE NOT stored AND NOT no_text AND dropped) AS dropped,
              (SELECT COALESCE(sum(body_bytes), 0) FROM copies WHERE in_scope) AS bytes
       FROM emails`,
-    sql<Array<{ org_bytes: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
-      SELECT COALESCE(sum(b.body_bytes), 0) AS org_bytes,
-             (SELECT max_mail_body_bytes FROM app.organizations WHERE id = ${instance.org}) AS limit_bytes,
-             min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
-             COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
-      FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id
-      WHERE i.org = ${instance.org}`,
+    orgStorage(instance.org),
   ])
   const row = counts[0]!
-  const totals = org[0]!
   const emails = Number(row.emails)
   const stored = Number(row.stored)
   const noText = Number(row.no_text)
   const dropped = Number(row.dropped)
-  const orgBytes = Number(totals.org_bytes)
-  const limitBytes = totals.limit_bytes != null ? Number(totals.limit_bytes) : undefined
-  const { horizon } = bodyStoreHorizon({
-    used: orgBytes,
-    ...(limitBytes !== undefined && { limit: limitBytes }),
-    ...(totals.oldest && { oldestStored: totals.oldest }),
-    evicted: totals.evicted,
-  }) as { horizon?: string }
   return {
     enabled,
     emails,
@@ -449,7 +434,47 @@ export async function mailBodyUsage(
     dropped,
     pending: Math.max(0, emails - stored - noText - dropped),
     bytes: Number(row.bytes),
-    orgBytes,
+    orgBytes: org.usedBytes,
+    ...(org.limitBytes !== undefined && { limitBytes: org.limitBytes }),
+    ...(org.storedSince && { storedSince: org.storedSince }),
+  }
+}
+
+/** An organization's stored email text against its limit (#331). */
+export interface OrgStorage {
+  /** Bytes stored across every connection of the organization: what the limit is measured against. */
+  usedBytes: number
+  /** The organization's limit in bytes; absent = unlimited. */
+  limitBytes?: number
+  /** As `MailBodyUsage.storedSince`: set only while storage is full. */
+  storedSince?: string
+}
+
+/**
+ * The organization's half of `mailBodyUsage`, also the Billing page's storage
+ * meter — one query, so the mailbox page and Billing can't disagree about
+ * how full it is. "Full" is `bodyStoreHorizon`'s rule, the one the sync
+ * stores by.
+ */
+export async function orgStorage(orgId: string): Promise<OrgStorage> {
+  const sql = await appDb()
+  const [totals] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
+    SELECT COALESCE(sum(b.body_bytes), 0) AS used,
+           (SELECT max_storage_bytes FROM app.organizations WHERE id = ${orgId}) AS limit_bytes,
+           min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
+           COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
+    FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id
+    WHERE i.org = ${orgId}`
+  const usedBytes = Number(totals?.used ?? 0)
+  const limitBytes = totals?.limit_bytes != null ? Number(totals.limit_bytes) : undefined
+  const { horizon } = bodyStoreHorizon({
+    used: usedBytes,
+    ...(limitBytes !== undefined && { limit: limitBytes }),
+    ...(totals?.oldest && { oldestStored: totals.oldest }),
+    evicted: totals?.evicted ?? false,
+  }) as { horizon?: string }
+  return {
+    usedBytes,
     ...(limitBytes !== undefined && { limitBytes }),
     ...(horizon && { storedSince: horizon }),
   }

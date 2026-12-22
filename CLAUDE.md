@@ -181,7 +181,7 @@ Full rules: `docs/internals/billing.md` (web side, plan limits, history limits, 
 - Web knows numbers (`max_*`, NULL = unlimited), never plan names or Stripe; cloud writes limits. Changes reach cloud only via `app.hosted_events` outbox, written in same tx as the change. Never call cloud inside a transaction.
 - Limit checks at choke points under org row `FOR UPDATE` (`assertCanAdd`). Refusal = 402 `plan_limit`; over-limit MCP token = 403 (`mcpLimitRefusal`), weekly cap = 429 — **never 401**; read failure 503.
 - History limits = one rule, `historyLimited()`: `recent_history_only` **and** deployment's own backend; BYO never limited. Telegram cap enforced by bridge, fails closed on old bridge.
-- Stored email text cap `max_mail_body_bytes` (Free 100 MB, Pro 1 GB) = only `max_*` set on Pro, so `hasLimits()` ignores it; full drops oldest text, never 402.
+- Stored email text cap `max_storage_bytes` (Free 100 MB, Pro 1 GB) = only `max_*` set on Pro, so `hasLimits()` ignores it; full drops oldest text, never 402.
 - Outbox payloads never carry credentials, DSNs, hosts, chat ids, content, tool args; `reason` never leaves app DB.
 
 ## First-run setup

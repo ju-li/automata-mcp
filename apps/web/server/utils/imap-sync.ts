@@ -774,7 +774,7 @@ async function orgBodyUsage(instance: AppInstance): Promise<BodyStoreUsage> {
   const sql = await appDb()
   const [row] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
     SELECT COALESCE(sum(b.body_bytes), 0) AS used,
-           (SELECT max_mail_body_bytes FROM app.organizations WHERE id = ${instance.org}) AS limit_bytes,
+           (SELECT max_storage_bytes FROM app.organizations WHERE id = ${instance.org}) AS limit_bytes,
            min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
            COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
     FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id

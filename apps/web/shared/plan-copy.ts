@@ -14,9 +14,10 @@ export const FREE_TOOL_CALLS_PER_WEEK = 10_000
 export const PRO_PRICE_USD = 19
 
 /**
- * Stored email text (#331), as the UI words it: what search inside emails may
- * keep per organization. Wording only — the cloud service writes the bytes
- * (`FREE_TIERS[*].mailBodyBytes`, `PRO_MAIL_BODY_BYTES`).
+ * Each plan's storage, as the UI words it. Plain "storage", never "email text
+ * storage": stored email text (#331) is its only use today, not the only one
+ * it may have. Wording only — the cloud service writes the bytes
+ * (`FREE_TIERS[*].storageBytes`, `PRO_STORAGE_BYTES`).
  */
-export const FREE_MAIL_TEXT_STORAGE = '100 MB'
-export const PRO_MAIL_TEXT_STORAGE = '1 GB'
+export const FREE_STORAGE = '100 MB'
+export const PRO_STORAGE = '1 GB'
