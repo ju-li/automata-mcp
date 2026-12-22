@@ -8,8 +8,9 @@ import { toast } from 'vue-sonner'
  *
  * Built like the database panel, not the messaging ones: there is no pairing
  * and no profile. What it has is the sync's state, the folders with how much of
- * each is synced, and the owner's controls — change the credentials, sync now,
- * remove the connection.
+ * each is synced, and the owner's controls — change the credentials, sync
+ * now, store email text for search (#331, with its usage beneath), remove the
+ * connection.
  *
  * The health shown is the sync's last outcome, not a login made for this page
  * (see `getImapHealth`), so polling it costs the mail server nothing.
@@ -50,6 +51,21 @@ interface MailboxResponse {
   }
   folders: MailFolderRow[]
   limits: { days: number, max: number }
+  bodies?: MailBodyUsage
+}
+
+/** imap-db.ts `MailBodyUsage`. */
+interface MailBodyUsage {
+  enabled: boolean
+  emails: number
+  stored: number
+  noText: number
+  dropped: number
+  pending: number
+  bytes: number
+  orgBytes: number
+  limitBytes?: number
+  storedSince?: string
 }
 
 const id = computed(() => props.id)
@@ -68,6 +84,28 @@ const totalSynced = computed(() => syncedFolders.value.reduce((sum, f) => sum + 
 const backfilling = computed(() => syncedFolders.value.some(f => !f.history.complete && !f.history.stopped))
 /** The sync found that this server's SEARCH never finds words in message text (#330). */
 const bodySearchUnsupported = computed(() => mailbox.value?.sync?.bodySearch?.verdict === 'unsupported')
+/** Email text storage (#331): on, `text` searches what is stored here and the server's search no longer matters. */
+const bodies = computed(() => mailbox.value?.bodies)
+const storingText = computed(() => bodies.value?.enabled ?? false)
+const storageShare = computed(() => {
+  const limit = bodies.value?.limitBytes
+  return limit ? Math.min(100, Math.round((bodies.value!.orgBytes / limit) * 100)) : 0
+})
+/** How far storing has got, one line. */
+const storedLine = computed(() => {
+  const usage = bodies.value
+  if (!usage) return ''
+  const parts = [
+    `${usage.stored.toLocaleString()} of ${usage.emails.toLocaleString()} emails stored`,
+    usage.pending ? `${usage.pending.toLocaleString()} not stored yet` : '',
+    usage.noText ? `${usage.noText.toLocaleString()} without text` : '',
+    usage.dropped ? `${usage.dropped.toLocaleString()} dropped for room` : '',
+  ]
+  return `${parts.filter(Boolean).join(' · ')}.`
+})
+// Billing is an admin's page (UpgradeLink's rule); nothing to buy without one.
+const { billing } = usePlan()
+const { isAdmin } = useSession()
 
 // A database read on our side only, so a steadier poll than Postgres' is fine;
 // still paused behind a hidden tab.
@@ -112,6 +150,21 @@ async function saveCredentials() {
       success: 'Credentials updated. Existing tokens keep working.',
       // The server's message says what the mail server refused.
       failure: 'Could not update the credentials',
+    },
+  )
+}
+
+async function setTextStorage(enabled: boolean) {
+  await run(
+    async () => {
+      await $fetch(`/api/instances/${id.value}/imap/bodies`, { method: 'PATCH', body: { enabled } })
+      await refreshMailbox()
+    },
+    {
+      success: enabled
+        ? 'Storing email text. The newest emails become searchable within minutes.'
+        : 'Stopped storing email text. The stored text was deleted.',
+      failure: enabled ? 'Could not start storing email text' : 'Could not stop storing email text',
     },
   )
 }
@@ -174,14 +227,20 @@ async function syncNow() {
           </p>
           <p class="text-xs text-muted-foreground">
             Headers sync every two minutes, going back up to {{ mailbox?.limits.days ?? 365 }} days.
-            Message bodies and attachments stay on your mail server and are fetched only when
-            your AI assistant asks for them.
+            <template v-if="storingText">
+              Email text is also stored here, encrypted, for search. Attachments stay on your mail
+              server and are fetched only when your AI assistant asks for them.
+            </template>
+            <template v-else>
+              Message bodies and attachments stay on your mail server and are fetched only when
+              your AI assistant asks for them.
+            </template>
           </p>
         </div>
       </CardContent>
     </Card>
 
-    <NoticeCard v-if="bodySearchUnsupported" title="This mail server can't search inside emails">
+    <NoticeCard v-if="bodySearchUnsupported && !storingText" title="This mail server can't search inside emails">
       <template #description>
         <div class="mt-1 space-y-2">
           <p class="text-sm text-muted-foreground">
@@ -194,8 +253,25 @@ async function syncNow() {
             its content, add who sent it, a word from its subject or roughly when it arrived. Your
             assistant narrows the list with those, then reads the candidates to find the one you mean.
           </p>
-          <p class="text-sm text-muted-foreground">
-            An option to store your email text, encrypted, so it can be searched here is on its way.
+          <template v-if="canManage">
+            <p class="text-sm text-muted-foreground">
+              <span class="font-medium text-foreground">Or store your email text here,</span> encrypted,
+              and your assistant can search inside your emails.
+            </p>
+            <!-- The same switch as under Manage, here where the problem is read. -->
+            <MailTextStorageToggle
+              v-if="bodies"
+              :enabled="storingText"
+              unsupported
+              :limit-bytes="bodies.limitBytes"
+              :org-bytes="bodies.orgBytes"
+              :disabled="busy"
+              @change="setTextStorage"
+            />
+          </template>
+          <p v-else class="text-sm text-muted-foreground">
+            A manager of this connection can turn on Store email text on server, so your assistant
+            can search inside emails.
           </p>
           <p class="text-xs text-muted-foreground">
             Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
@@ -299,9 +375,46 @@ async function syncNow() {
             Sync now
           </Button>
 
+          <MailTextStorageToggle
+            v-if="bodies"
+            :enabled="storingText"
+            :unsupported="bodySearchUnsupported"
+            :limit-bytes="bodies.limitBytes"
+            :org-bytes="bodies.orgBytes"
+            :disabled="busy"
+            @change="setTextStorage"
+          />
+
           <AssignConnectionDialog :id="id" kind="imap" />
 
           <DeleteConnectionDialog :id="id" :label="data?.instance.label" kind="imap" />
+        </div>
+
+        <!-- Storage this mailbox's email text uses (#331): only while it is on. -->
+        <div v-if="storingText && bodies" class="max-w-md space-y-1.5">
+          <p class="text-sm font-medium">
+            Storage
+          </p>
+          <p class="text-sm text-muted-foreground tabular-nums">
+            {{ storedLine }}
+          </p>
+          <template v-if="bodies.limitBytes">
+            <div class="h-2 overflow-hidden rounded-full bg-muted">
+              <div class="h-full rounded-full bg-primary" :style="{ width: `${storageShare}%` }" />
+            </div>
+            <p class="text-xs text-muted-foreground tabular-nums">
+              {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
+              <template v-if="bodies.storedSince">
+                Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} isn't kept.
+              </template>
+              <NuxtLink v-if="billing && isAdmin" to="/billing" class="underline underline-offset-2">
+                Get more storage
+              </NuxtLink>
+            </p>
+          </template>
+          <p v-else class="text-xs text-muted-foreground tabular-nums">
+            {{ formatSize(bodies.bytes) }} stored for this mailbox.
+          </p>
         </div>
       </section>
     </template>

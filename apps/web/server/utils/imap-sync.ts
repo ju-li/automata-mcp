@@ -3,16 +3,19 @@ import type { Sql } from 'postgres'
 import type { AppInstance } from './app-db'
 import { bodySearchDue } from './imap-body-search'
 import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
+import { bodyStoreHorizon, clipBodyText, type BodyStoreUsage } from './imap-body-store'
 import type { BodyProbeCandidate, ImapTarget } from './imap-client'
-import type { MailHeaders, SealedHeaderColumns } from './imap-db'
-import { headerAddressWords, openMailHeaders, sealMailHeaders } from './imap-db'
+import type { MailBody, MailHeaders, SealedBodyColumns, SealedHeaderColumns } from './imap-db'
+import { headerAddressWords, openMailBody, openMailHeaders, sameMessageSql, sealMailBody, sealMailHeaders } from './imap-db'
 import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-crypto'
 
 /**
  * Copies a mailbox's **headers** into `app.mail_*`, so listing, counting and
- * searching by sender, subject and date are SQL. Bodies and attachments are
- * never synced — they are fetched live when a tool asks (imap-client.ts) — so a
- * row is about a kilobyte whatever the message weighs.
+ * searching by sender, subject and date are SQL. Attachments are never synced
+ * and bodies are fetched live when a tool asks (imap-client.ts), so a row is
+ * about a kilobyte whatever the message weighs. The one exception is opt-in:
+ * a connection whose owner turned on email text storage also gets each
+ * message's text, sealed and indexed for search (`storeBodies`, #331).
  *
  * Runs in-process from the `imap:sync` task every two minutes, and on demand
  * from the dashboard's "Sync now". Rules easy to undo:
@@ -49,6 +52,10 @@ import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-cryp
  *   backfill of other folders cannot starve it; then monthly, a day after an
  *   undecided one, and on every Sync now. A probe that fails never fails the
  *   run.
+ * - **Email text is stored only when the owner turned it on**, after the
+ *   headers, in time the header sync leaves it (`BODY_RESERVE_MS`). Storing
+ *   text that fails never fails the run either. imap-body-store.ts has the
+ *   rules.
  */
 
 const LEASE_MS = 10 * 60_000
@@ -138,15 +145,44 @@ export async function runImapSync(): Promise<{ claimed: number, failed: number }
 /**
  * Start a sync now, without waiting for it. Answers whether one was started —
  * `false` when another run holds the lease, which is already doing the work.
+ *
+ * `store-bodies` is the start that turning on email text storage gives: an
+ * ordinary run, sooner. Only Sync now (and new credentials, which call it)
+ * retries a refused password or asks the body search question again.
  */
-export async function requestImapSync(instance: AppInstance): Promise<boolean> {
-  const lease = await claimLease(instance, { ignoreAuthFailure: true })
+export async function requestImapSync(instance: AppInstance, from: 'sync-now' | 'store-bodies' = 'sync-now'): Promise<boolean> {
+  const syncNow = from === 'sync-now'
+  const lease = await claimLease(instance, { ignoreAuthFailure: syncNow })
   if (!lease) return false
   // Sync now also asks the body search question again: it is the button an
   // owner presses after their provider changed something.
-  void runClaimed(instance, lease, { probeBodySearch: true })
+  void runClaimed(instance, lease, { probeBodySearch: syncNow })
     .catch(cause => console.error(`[imap-sync] sync of ${instance.id} failed`, cause))
   return true
+}
+
+/**
+ * The owner's email text storage switch (#331). On: the next run starts
+ * storing, and one is started now. Off: every stored body of the connection
+ * is deleted in the same transaction — the update locks the sync state row,
+ * which the text phase reads under a share lock before each write
+ * (`insertBodies`), so a batch in flight is either refused or deleted here.
+ */
+export async function setMailTextStorage(instance: AppInstance, enabled: boolean): Promise<void> {
+  // No key, nothing to seal with: refused now, rather than a switch that
+  // reads on and stores nothing.
+  if (enabled) contentKeysFor(instance.id)
+  const sql = await appDb()
+  await sql.begin(async (tx) => {
+    await tx`
+      INSERT INTO app.mail_sync_state (instance_id, store_bodies) VALUES (${instance.id}, ${enabled})
+      ON CONFLICT (instance_id) DO UPDATE SET store_bodies = EXCLUDED.store_bodies`
+    if (!enabled) await tx`DELETE FROM app.mail_bodies WHERE instance_id = ${instance.id}`
+  })
+  if (enabled) {
+    await requestImapSync(instance, 'store-bodies')
+      .catch(cause => console.error(`[imap-sync] sync of ${instance.id} did not start`, cause))
+  }
 }
 
 type SyncOutcome = 'synced' | 'failed' | 'busy' | 'skipped'
@@ -202,11 +238,17 @@ async function runClaimed(instance: AppInstance, lease: Lease, options: { probeB
     // there is no plaintext fallback (encryption-key-check.ts says so at boot).
     const keys = contentKeysFor(instance.id)
     await resetIfIdentityChanged(instance, lease.target)
+    const storing = (await mailSyncState(instance))?.storeBodies ?? false
     client = await openImap(lease.target, undefined, { signal: abort.signal })
     if (cutOff) throw new DeadlineExceededError(`syncing mailbox ${instance.id}`, RUN_HARD_LIMIT_MS)
     loggedIn = true
-    const folderFailed = await syncFolders(instance, client, lease, deadline, options.probeBodySearch ?? false)
+    const headerDeadline = storing ? deadline - BODY_RESERVE_MS : deadline
+    const folderFailed = await syncFolders(instance, client, lease, headerDeadline, options.probeBodySearch ?? false)
     await repairSealedRows(instance, keys, lease)
+    // Read again: switched on while this run synced headers — the setup
+    // screen offers it right after the mailbox is added, during the first
+    // run — it starts now, in what is left of the budget, not a run later.
+    if (storing || (await mailSyncState(instance))?.storeBodies) await storeBodies(instance, client, keys, deadline)
     if (folderFailed) {
       // Not a success: last_success_at is what `syncedAt`, `staleSyncNote`
       // and the dashboard read as "listings are current up to here", and a
@@ -281,7 +323,10 @@ export async function resetIfIdentityChanged(instance: Pick<AppInstance, 'id'>, 
       SET identity = EXCLUDED.identity, last_error_code = NULL,
           auth_failed = false, auth_failures = 0, auth_retry_at = NULL, login_ok_at = NULL,
           last_success_at = NULL,
-          body_search = NULL, body_search_form = NULL, body_search_checked_at = NULL`
+          body_search = NULL, body_search_form = NULL, body_search_checked_at = NULL,
+          -- The owner chose to store this mailbox's text, not the next one's;
+          -- a row with no identity yet has not synced any mailbox.
+          store_bodies = app.mail_sync_state.store_bodies AND app.mail_sync_state.identity = ''`
   })
 }
 
@@ -304,14 +349,7 @@ const PROBE_CANDIDATES = 10
  */
 async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: boolean): Promise<void> {
   const sql = await appDb()
-  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => sql`
-    UPDATE app.mail_sync_state
-    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
-                           THEN body_search ELSE ${verdict}::text END,
-        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
-                                THEN body_search_form ELSE ${form ?? null}::text END,
-        body_search_checked_at = now()
-    WHERE instance_id = ${instance.id}`
+  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => recordBodySearch(instance.id, verdict, form)
 
   try {
     const state = await mailSyncState(instance)
@@ -371,6 +409,57 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
   }
 }
 
+/**
+ * Store a probe's verdict. Undecided never overwrites decided — only moves the
+ * date — so a flaky probe cannot switch a server's warning off.
+ */
+async function recordBodySearch(instanceId: string, verdict: BodySearchVerdict, form?: BodySearchForm): Promise<void> {
+  const sql = await appDb()
+  await sql`
+    UPDATE app.mail_sync_state
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                           THEN body_search ELSE ${verdict}::text END,
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                                THEN body_search_form ELSE ${form ?? null}::text END,
+        body_search_checked_at = now()
+    WHERE instance_id = ${instanceId}`
+}
+
+/**
+ * The "Test connection" step right after a mailbox is added (setup and the
+ * new-connection page): does this server search inside emails? Asked live,
+ * on a connection of its own (`probeBodySearchNow`), so the owner can turn on
+ * email text storage before connecting an AI instead of finding a notice on
+ * the dashboard later.
+ *
+ * A decided verdict is recorded as the sync's own probe records one, so the
+ * dashboard and `search-emails` agree with what the step showed. An undecided
+ * one (empty INBOX, nothing but HTML mail) is not: the sync probes after INBOX
+ * as before. The sync state row is made for this mailbox first, so the first
+ * sync's identity check does not wipe the verdict as another mailbox's.
+ */
+export async function testMailBodySearch(instance: AppInstance): Promise<BodySearchVerdict> {
+  const target = imapTargetOf(instance)
+  if (!target) throw createError({ statusCode: 409, message: 'No mailbox credentials are stored for this connection.' })
+  await resetIfIdentityChanged(instance, target)
+  let report: Awaited<ReturnType<typeof probeBodySearchNow>>
+  try {
+    report = await probeBodySearchNow(target)
+  }
+  catch (cause) {
+    if ((cause as { statusCode?: number })?.statusCode) throw cause
+    const described = describeImapError(cause)
+    // Code and error class only: an IMAP error carries the server's reply.
+    const kind = cause instanceof Error ? cause.name : typeof cause
+    console.error(`[imap-sync] connection ${instance.id}: body search test failed (${described.code}, ${kind})`)
+    throw createError({ statusCode: 502, message: imapErrorMessage(described.code), data: { code: described.code } })
+  }
+  if (report.verdict !== 'unknown') await recordBodySearch(instance.id, report.verdict, report.form)
+  console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
+    + `${report.form ? ` (${report.form})` : ''}, tested on setup, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
+  return report.verdict
+}
+
 /** Rows re-sealed per run while a rotation is under way. */
 const RESEAL_BATCH = 500
 
@@ -409,6 +498,14 @@ async function repairSealedRows(instance: AppInstance, keys: AccountKeys, lease:
   if (!rotating && lease.runs % EXPUNGE_EVERY !== 0) return
   const cleanAt = sealedCleanAt.get(instance.id)
   if (!rotating && cleanAt !== undefined && Date.now() - cleanAt < SEALED_CLEAN_RECHECK_MS) return
+  const headersClean = await resealHeaders(instance, keys)
+  const bodiesClean = await resealBodies(instance, keys)
+  if (headersClean && bodiesClean) sealedCleanAt.set(instance.id, Date.now())
+  else sealedCleanAt.delete(instance.id)
+}
+
+/** One batch of header rows sealed with another key; answers whether there were none. */
+async function resealHeaders(instance: AppInstance, keys: AccountKeys): Promise<boolean> {
   const sql = await appDb()
   const current = keys.current.id
   const stale = await sql<Array<{ folder_path: string, uid: string, headers_enc: Buffer }>>`
@@ -416,11 +513,7 @@ async function repairSealedRows(instance: AppInstance, keys: AccountKeys, lease:
     WHERE instance_id = ${instance.id}
       AND substring(headers_enc FROM ${KEY_ID_SQL_START}::int FOR ${KEY_ID_BYTES}::int) <> ${current}
     LIMIT ${RESEAL_BATCH}`
-  if (!stale.length) {
-    sealedCleanAt.set(instance.id, Date.now())
-    return
-  }
-  sealedCleanAt.delete(instance.id)
+  if (!stale.length) return true
 
   const resealed: Array<{ folder_path: string, uid: string } & SealedHeaderColumns> = []
   const unopenable = new Map<string, string[]>()
@@ -464,6 +557,63 @@ async function repairSealedRows(instance: AppInstance, keys: AccountKeys, lease:
   if (stale.length < RESEAL_BATCH && !dropped) {
     console.info(`[imap-sync] connection ${instance.id}: every row is sealed with the current key${resealed.length ? ` (re-sealed ${resealed.length} this run)` : ''}`)
   }
+  return false
+}
+
+/**
+ * The same for stored email text: opened and sealed again with its tokens
+ * (made from the subject too, so the headers are opened alongside). Text that
+ * won't open has its row deleted, which makes the message pending again: the
+ * text phase downloads it anew.
+ */
+async function resealBodies(instance: AppInstance, keys: AccountKeys): Promise<boolean> {
+  const sql = await appDb()
+  const current = keys.current.id
+  const stale = await sql<Array<{ folder_path: string, uid: string, body_enc: Buffer, headers_enc: Buffer }>>`
+    SELECT b.folder_path, b.uid::text AS uid, b.body_enc, m.headers_enc
+    FROM app.mail_bodies b
+    JOIN app.mail_messages m ON m.instance_id = b.instance_id AND m.folder_path = b.folder_path AND m.uid = b.uid
+    WHERE b.instance_id = ${instance.id} AND b.state = 'stored'
+      AND substring(b.body_enc FROM ${KEY_ID_SQL_START}::int FOR ${KEY_ID_BYTES}::int) <> ${current}
+    LIMIT ${RESEAL_BATCH}`
+  if (!stale.length) return true
+
+  const resealed: Array<{ folder_path: string, uid: string } & SealedBodyColumns> = []
+  const unopenable: Array<{ folder_path: string, uid: string }> = []
+  for (const row of stale) {
+    let body: MailBody
+    let subject: string
+    try {
+      body = openMailBody(keys, row.body_enc)
+      subject = openMailHeaders(keys, row.headers_enc).subject
+    }
+    catch {
+      unopenable.push(row)
+      continue
+    }
+    resealed.push({ folder_path: row.folder_path, uid: row.uid, ...sealMailBody(keys, subject, body) })
+  }
+
+  await sql.begin(async (tx) => {
+    for (const row of resealed) {
+      await tx`
+        UPDATE app.mail_bodies
+        SET body_enc = ${row.body_enc}, body_tokens = ${row.body_tokens}::bigint[], body_bytes = ${row.body_bytes}
+        WHERE instance_id = ${instance.id} AND folder_path = ${row.folder_path} AND uid = ${row.uid} AND state = 'stored'`
+    }
+    for (const row of unopenable) {
+      await tx`
+        DELETE FROM app.mail_bodies
+        WHERE instance_id = ${instance.id} AND folder_path = ${row.folder_path} AND uid = ${row.uid}`
+    }
+  })
+  if (unopenable.length) {
+    console.warn(`[imap-sync] connection ${instance.id}: ${unopenable.length} stored email text(s) sealed with a key that isn't configured; fetching them again`)
+  }
+  if (stale.length < RESEAL_BATCH && !unopenable.length) {
+    console.info(`[imap-sync] connection ${instance.id}: all stored email text is sealed with the current key (re-sealed ${resealed.length} this run)`)
+  }
+  return false
 }
 
 /** Answers the error code of the first folder that failed, or nothing when none did. */
@@ -527,6 +677,300 @@ async function syncFolders(
     if (folder.path.toUpperCase() === 'INBOX') await checkBodySearch(instance, client, probeBodySearch)
   }
   return failed
+}
+
+/**
+ * Messages whose text is fetched per batch, and at most per run. A batch is a
+ * few FETCH commands (`downloadTextParts`), not one per message, so a run gets
+ * through the per-run cap in well under its budget on most servers.
+ */
+const BODY_BATCH = 50
+const BODY_RUN_MAX = 1000
+/**
+ * Run time the header sync leaves for storing text, when the owner turned it
+ * on: without it a long header backfill would take every run's whole budget,
+ * and no text would be stored until it finished.
+ */
+const BODY_RESERVE_MS = 60_000
+/** What one message's text part may download, before HTML conversion and clipping. */
+const BODY_DOWNLOAD_MAX = 512 * 1024
+
+interface BodyCandidate {
+  folder_path: string
+  uidvalidity: string
+  uid: string
+  text_part?: string
+  html_part?: string
+  received_at: string
+  headers_enc: Buffer
+  /** `sameMessageSql`: equal for copies of one message, unique otherwise. */
+  same_message: string
+}
+
+interface BodyRowInsert {
+  instance_id: string
+  folder_path: string
+  uid: string
+  state: 'stored' | 'empty' | 'failed'
+  body_enc: Buffer | null
+  body_tokens: string[]
+  body_bytes: number
+  received_at: string
+}
+
+/**
+ * Store the text of synced messages, newest first, for a connection whose
+ * owner turned email text storage on (#331, imap-body-store.ts has the rules).
+ *
+ * On the sync's own logged-in client, after the headers: text parts are
+ * fetched with BODY.PEEK a batch at a time (`downloadTextParts`; one message
+ * at a time through `downloadTextPart`, as `read-email` does, only for what a
+ * batch did not hand over), HTML converted, clipped, sealed and indexed
+ * before anything is written. A message
+ * filed in several folders is fetched once (`sameMessageSql`), its INBOX copy
+ * first. Each looked-at message gets a row — `empty` and `failed` too — so
+ * nothing is fetched every run. Over the organization's limit, the oldest
+ * stored text is dropped (`evictBodies`).
+ *
+ * Never fails the run, and never logs a word of what it stored: counts, codes
+ * and error classes only.
+ */
+async function storeBodies(instance: AppInstance, client: ImapFlow, keys: AccountKeys, deadline: number): Promise<void> {
+  const counts = { stored: 0, empty: 0, failed: 0 }
+  /** Folders that would not open this run: their messages wait for the next. */
+  const skip = new Set<string>()
+  let attempted = 0
+  try {
+    while (attempted < BODY_RUN_MAX && Date.now() < deadline && client.usable) {
+      let usage = await orgBodyUsage(instance)
+      if (usage.limit !== undefined && usage.used > usage.limit) {
+        await evictBodies(instance.org, usage.limit)
+        usage = await orgBodyUsage(instance)
+      }
+      const plan = bodyStoreHorizon(usage)
+      if (!plan.store) break
+      const candidates = await pendingBodies(instance, plan.horizon, [...skip], Math.min(BODY_BATCH, BODY_RUN_MAX - attempted))
+      if (!candidates.length) break
+      attempted += candidates.length
+      const rows = await fetchBodies(instance, client, keys, candidates, skip, deadline)
+      for (const row of rows) counts[row.state]++
+      await insertBodies(instance, rows)
+      if (usage.limit !== undefined) await evictBodies(instance.org, usage.limit)
+    }
+  }
+  catch (cause) {
+    // Code and error class only: an IMAP error carries the server's reply.
+    const kind = cause instanceof Error ? cause.name : typeof cause
+    console.error(`[imap-sync] connection ${instance.id}: storing email text stopped (${describeImapError(cause).code}, ${kind})`)
+  }
+  if (counts.stored || counts.empty || counts.failed) {
+    console.info(`[imap-sync] connection ${instance.id}: email text stored for ${counts.stored} message(s)`
+      + `, ${counts.empty} without text, ${counts.failed} not handed over`)
+  }
+}
+
+/** The organization's stored text against its limit (imap-body-store.ts). */
+async function orgBodyUsage(instance: AppInstance): Promise<BodyStoreUsage> {
+  const sql = await appDb()
+  const [row] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
+    SELECT COALESCE(sum(b.body_bytes), 0) AS used,
+           (SELECT max_storage_bytes FROM app.organizations WHERE id = ${instance.org}) AS limit_bytes,
+           min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
+           COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
+    FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id
+    WHERE i.org = ${instance.org}`
+  return {
+    used: Number(row?.used ?? 0),
+    ...(row?.limit_bytes != null && { limit: Number(row.limit_bytes) }),
+    ...(row?.oldest && { oldestStored: row.oldest }),
+    evicted: row?.evicted ?? false,
+  }
+}
+
+/**
+ * Messages whose text has not been looked at — or was dropped for room —
+ * newest first, INBOX first among equals, one copy per message: a message
+ * with any copy already looked at is skipped. Copies are one message only when
+ * `sameMessageSql` says so (Message-ID, arrival time and size), never by
+ * Message-ID alone, which the sender writes: a forged duplicate must not keep
+ * a real message's text from being stored, nor borrow it. `horizon` (a full
+ * store) keeps to mail newer than the oldest text kept.
+ */
+async function pendingBodies(instance: AppInstance, horizon: string | undefined, skip: string[], limit: number): Promise<BodyCandidate[]> {
+  const sql = await appDb()
+  const rows = await sql<BodyCandidate[]>`
+    SELECT m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.text_part, m.html_part,
+           m.received_at, m.headers_enc, ${sameMessageSql(sql, 'm')} AS same_message
+    FROM app.mail_messages m
+    LEFT JOIN app.mail_bodies b ON b.instance_id = m.instance_id AND b.folder_path = m.folder_path AND b.uid = m.uid
+    WHERE m.instance_id = ${instance.id}
+      AND (b.uid IS NULL OR b.state = 'evicted')
+      AND (m.message_key IS NULL OR m.size IS NULL OR NOT EXISTS (
+        SELECT 1 FROM app.mail_messages o
+        JOIN app.mail_bodies ob ON ob.instance_id = o.instance_id AND ob.folder_path = o.folder_path AND ob.uid = o.uid
+        WHERE o.instance_id = m.instance_id AND o.message_key = m.message_key
+          AND o.received_at = m.received_at AND o.size = m.size AND ob.state <> 'evicted'))
+      ${horizon ? sql`AND m.received_at > ${horizon}` : sql``}
+      ${skip.length ? sql`AND NOT (m.folder_path = ANY(${skip}::text[]))` : sql``}
+    ORDER BY m.received_at DESC, (m.folder_path = 'INBOX') DESC, m.folder_path, m.uid DESC
+    LIMIT ${limit}`
+  // Two copies of one message in the same batch: the first (INBOX first) speaks.
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    if (seen.has(row.same_message)) return false
+    seen.add(row.same_message)
+    return true
+  })
+}
+
+/** Download, convert, clip and seal each candidate's text, folder by folder. */
+async function fetchBodies(
+  instance: AppInstance,
+  client: ImapFlow,
+  keys: AccountKeys,
+  candidates: BodyCandidate[],
+  skip: Set<string>,
+  deadline: number,
+): Promise<BodyRowInsert[]> {
+  const rows: BodyRowInsert[] = []
+  const row = (candidate: BodyCandidate, state: BodyRowInsert['state'], sealed?: SealedBodyColumns): BodyRowInsert => ({
+    instance_id: instance.id,
+    folder_path: candidate.folder_path,
+    uid: candidate.uid,
+    state,
+    body_enc: sealed?.body_enc ?? null,
+    body_tokens: sealed?.body_tokens ?? [],
+    body_bytes: sealed?.body_bytes ?? 0,
+    received_at: candidate.received_at,
+  })
+
+  const byFolder = new Map<string, BodyCandidate[]>()
+  for (const candidate of candidates) {
+    if (!candidate.text_part && !candidate.html_part) {
+      rows.push(row(candidate, 'empty'))
+      continue
+    }
+    byFolder.set(candidate.folder_path, [...(byFolder.get(candidate.folder_path) ?? []), candidate])
+  }
+
+  for (const [path, inFolder] of byFolder) {
+    if (Date.now() > deadline || !client.usable) break
+    let lock
+    try {
+      lock = await client.getMailboxLock(path, { readOnly: true, acquireTimeout: 30_000 })
+    }
+    catch (cause) {
+      if (!client.usable) throw cause
+      skip.add(path)
+      continue
+    }
+    try {
+      // Renumbered since the header sync: its UIDs may name other messages.
+      // The next header sync resets the folder, and its rows with it.
+      const uidvalidity = client.mailbox ? String(client.mailbox.uidValidity) : undefined
+      if (inFolder.some(candidate => candidate.uidvalidity !== uidvalidity)) {
+        skip.add(path)
+        continue
+      }
+      const requests = inFolder.map(candidate => ({
+        uid: Number(candidate.uid),
+        part: (candidate.text_part ?? candidate.html_part)!,
+        source: candidate.text_part ? 'text' as const : 'html' as const,
+      }))
+      let batch = new Map<number, { text: string }>()
+      try {
+        batch = await downloadTextParts(client, requests, BODY_DOWNLOAD_MAX)
+      }
+      catch (cause) {
+        // The server refused the batch (one bad message can fail a whole
+        // FETCH): each is asked alone below. A dropped connection ends the phase.
+        if (!client.usable) throw cause
+      }
+      for (const [index, candidate] of inFolder.entries()) {
+        if (Date.now() > deadline) break
+        const request = requests[index]!
+        let downloaded: { text: string } | undefined = batch.get(request.uid)
+        if (!downloaded) {
+          try {
+            downloaded = await downloadTextPart(client, candidate.uid, request.part, request.source, BODY_DOWNLOAD_MAX)
+          }
+          catch (cause) {
+            // The server refused this one message; a dropped connection ends the phase.
+            if (!client.usable) throw cause
+            rows.push(row(candidate, 'failed'))
+            continue
+          }
+        }
+        if (!downloaded) {
+          rows.push(row(candidate, 'failed'))
+          continue
+        }
+        const clipped = clipBodyText(downloaded.text)
+        if (!clipped.text) {
+          rows.push(row(candidate, 'empty'))
+          continue
+        }
+        let subject: string
+        try {
+          subject = openMailHeaders(keys, candidate.headers_enc).subject
+        }
+        catch {
+          // Headers sealed with a removed key: repairSealedRows refetches the
+          // row, and the text is stored after it.
+          continue
+        }
+        rows.push(row(candidate, 'stored', sealMailBody(keys, subject, { text: clipped.text, clipped: clipped.clipped })))
+      }
+    }
+    finally {
+      lock.release()
+    }
+  }
+  return rows
+}
+
+/**
+ * Write looked-at messages, only while storage is still on: the switch is
+ * read under a share lock on the sync state row, which turning it off updates
+ * before deleting the text — so a batch written as it is turned off is
+ * deleted with the rest, never left behind.
+ */
+async function insertBodies(instance: AppInstance, rows: BodyRowInsert[]): Promise<void> {
+  if (!rows.length) return
+  const sql = await appDb()
+  await sql.begin(async (tx) => {
+    const [state] = await tx<Array<{ store_bodies: boolean }>>`
+      SELECT store_bodies FROM app.mail_sync_state WHERE instance_id = ${instance.id} FOR SHARE`
+    if (!state?.store_bodies) return
+    await tx`
+      INSERT INTO app.mail_bodies ${tx(rows)}
+      ON CONFLICT (instance_id, folder_path, uid) DO UPDATE
+      SET state = EXCLUDED.state, body_enc = EXCLUDED.body_enc, body_tokens = EXCLUDED.body_tokens,
+          body_bytes = EXCLUDED.body_bytes, received_at = EXCLUDED.received_at, stored_at = now()
+      WHERE app.mail_bodies.state = 'evicted'`
+  })
+}
+
+/**
+ * Drop the oldest stored text across the organization until the rest fits
+ * `limit`: a running total, newest first, and every row past the limit keeps
+ * its place (`evicted`) but none of its content.
+ */
+async function evictBodies(org: string, limit: number): Promise<void> {
+  const sql = await appDb()
+  const result = await sql`
+    UPDATE app.mail_bodies b
+    SET state = 'evicted', body_enc = NULL, body_tokens = '{}', body_bytes = 0
+    FROM (
+      SELECT r.instance_id, r.folder_path, r.uid,
+             sum(r.body_bytes) OVER (ORDER BY r.received_at DESC, r.instance_id, r.folder_path, r.uid DESC
+                                     ROWS UNBOUNDED PRECEDING) AS running
+      FROM app.mail_bodies r JOIN app.instances i ON i.id = r.instance_id
+      WHERE i.org = ${org} AND r.state = 'stored'
+    ) ranked
+    WHERE b.instance_id = ranked.instance_id AND b.folder_path = ranked.folder_path AND b.uid = ranked.uid
+      AND ranked.running > ${limit}`
+  if (result.count) console.info(`[imap-sync] organization ${org}: dropped the stored text of ${result.count} older email(s) to stay under its limit`)
 }
 
 /**

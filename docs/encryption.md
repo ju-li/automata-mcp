@@ -2,7 +2,8 @@
 
 Message content is encrypted before it reaches the database. Today that covers
 **synced email headers** — subject, sender and recipient names and addresses,
-Message-ID and References, attachment names ([Email connections](imap.md)).
+Message-ID and References, attachment names — and, on connections whose owner
+turned on email text storage, **email text** ([Email connections](imap.md)).
 Telegram and WhatsApp messages follow in later releases, under the same key.
 
 ## The key
@@ -55,8 +56,10 @@ What that means for searching (`search-emails`' `from`, `to`, `subject`):
   header, not necessarily side by side.
 - Counts and pages stay exact: a match is decided in SQL, not re-checked after.
 
-Searching message **text** is separate: it goes to the mail server's own search
-([Email connections](imap.md#the-tools)).
+Searching message **text** goes to the mail server's own search
+([Email connections](imap.md#the-tools)) — unless the connection stores email
+text. Then its text is encrypted the same way and indexed the same way, over
+the subject and the text, and `text` follows the same rules as above.
 
 ### What it does not protect
 
@@ -81,10 +84,13 @@ Searching message **text** is separate: it goes to the mail server's own search
    one to `NUXT_ENCRYPTION_PREVIOUS_KEYS` (comma-separated, if there are more).
    Restart the web service.
 2. New and changed emails are sealed with the new key at once. Each sync run
-   also re-seals up to 500 older rows per mailbox, and searches match rows under
-   either key meanwhile.
+   also re-seals up to 500 older rows per mailbox (and, where email text is
+   stored, up to 500 stored texts), and searches match rows under either key
+   meanwhile.
 3. When the log says `every row is sealed with the current key` for every
-   email connection, remove the old key from `NUXT_ENCRYPTION_PREVIOUS_KEYS`.
+   email connection — and `all stored email text is sealed with the current
+   key` for every one that stores text — remove the old key from
+   `NUXT_ENCRYPTION_PREVIOUS_KEYS`.
 
 The names depend on where the web service runs:
 
@@ -102,4 +108,6 @@ the all-in-one image the old key to move is the one in
 Removing a previous key too early is not fatal for mail: rows it sealed can't be
 read and listing them answers an error asking to retry, and within about ten minutes a sync
 fetches those headers again from the mail server. Until it has, a search can't
-find those emails (their search words were hashed with the removed key).
+find those emails (their search words were hashed with the removed key). Stored
+email text sealed with a removed key is deleted and downloaded again the same
+way.

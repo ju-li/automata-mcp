@@ -285,6 +285,12 @@ export interface OrgLimits {
    * `false` (the column default) is no restriction. See `historyLimited`.
    */
   recent_history_only?: boolean
+  /**
+   * Bytes of stored email text (#331, `app.mail_bodies.body_bytes`) across
+   * the organization's mail connections. Postgres `bigint`, so a string.
+   * Reaching it drops the oldest text; nothing is refused.
+   */
+  max_storage_bytes?: string
 }
 
 /**

@@ -33,6 +33,7 @@ Self-hosted deployments never run the cloud service.
 | Telemetry | always on, stored 30 days | the same | optional, off by default |
 | WhatsApp history at pairing | recent only | recent only | recent, or full if chosen |
 | Telegram history at linking | last 90 days, up to 20,000 messages per chat | the same | the deployment's setting (365 days by default), 20,000 messages per chat to start, more per chat on request |
+| Storage (today: stored email text, for search inside emails) | 100 MB per organization | the same | 1 GB per organization |
 
 **Two versions of Free.** Which one an organization is on is
 `app.organizations.free_tier`, written once at signup from
@@ -44,6 +45,16 @@ and keeps the original numbers. There is no switch between versions in the
 app; moving one organization by hand is
 `UPDATE app.organizations SET free_tier = 2 WHERE id = '…'`, after which the
 next sync or cloud boot writes its limits.
+
+**Stored email text.** An IMAP connection whose owner turns on email text
+storage (see [imap.md](imap.md)) keeps each email's text, encrypted, so
+`search-emails` can search inside emails on servers that can't.
+`max_storage_bytes` on the organization caps it, across every connection:
+100 MB on Free, 1 GB on Pro, NULL (unlimited) self-hosted. Unlike every other
+limit it is set on Pro too, since it is disk kept for as long as a mailbox is
+connected, so it never decides whether an organization reads as Free (`hasLimits`
+leaves it out). Reaching it refuses nothing: the oldest stored text is dropped so
+the newest stays searchable. More storage for sale is a later change.
 
 **Weekly tool calls (Free, version 2).** `max_tool_calls_per_week` on the
 organization; NULL is unlimited (Pro, original Free, every self-hosted
@@ -178,6 +189,7 @@ The plan and its limits are kept apart:
 - **Plan:** Stripe status, decided by the billing code.
 - **Limits:** three plain numbers on each organization, `max_connections`, `max_tokens` and `max_members`. NULL means unlimited.
 - **Required telemetry:** one flag on each organization, `tool_calls_required`. While it is true, every MCP tool call and the reason Claude gave for it are recorded and the organization can't turn that off. It's true on Free and false on Pro. See "Telemetry" in [using-automata.md](using-automata.md).
+- **Stored email text:** `max_storage_bytes`, bytes of email text the organization's IMAP connections may store for search. NULL means unlimited; unlike the three above it is set on Pro too (1 GB), and reaching it drops the oldest text rather than refusing anything.
 - **Recent history only:** one more flag, `recent_history_only`. While it is true, the organization's WhatsApp connections on this deployment's Evolution server can't import full history, and its Telegram accounts linked on this deployment's bridge fetch only 90 days of history (see above). It's true on Free and false on Pro.
 
 The cloud service writes those values whenever a subscription changes, and for every organization each time it starts. The web app's checks only ever read them, so they keep working, from the database, even while the cloud service is down.
@@ -187,7 +199,7 @@ A new organization gets the limits in `app.entitlement_defaults`, which the clou
 Unsetting `NUXT_CLOUD_URL` stops new limits from being written. It does **not** clear limits already written. A deployment that switches the hosted offering off after using it should clear them:
 
 ```sql
-UPDATE app.organizations SET max_connections = NULL, max_tokens = NULL, max_members = NULL, plan_label = NULL, tool_calls_required = false, recent_history_only = false;
+UPDATE app.organizations SET max_connections = NULL, max_tokens = NULL, max_members = NULL, max_tool_calls_per_week = NULL, max_storage_bytes = NULL, plan_label = NULL, tool_calls_required = false, recent_history_only = false;
 ```
 
 ## Account events
