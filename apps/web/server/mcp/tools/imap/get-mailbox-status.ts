@@ -13,7 +13,9 @@ export default defineKindTool({
     + 'say which folders hold older mail that has not been synced. `bodySearch` says whether the '
     + 'mail server can search inside messages (search-emails\' `text`): `unsupported` means it '
     + 'cannot, so search by sender, recipient, subject and date instead; `unknown` means it has '
-    + 'not been checked yet.',
+    + 'not been checked yet. `storedText` is present when the owner stores email text for search on '
+    + 'this connection: `text` then searches it rather than the mail server, and `storedEmails` of '
+    + '`syncedEmails` have their text stored so far.',
   annotations: {
     readOnlyHint: true,
     destructiveHint: false,
@@ -29,6 +31,7 @@ export default defineKindTool({
       mailSyncState(instance),
       listMailFolders(instance, { allowed }),
     ])
+    const bodies = sync?.storeBodies ? await mailBodyUsage(instance, { allowed, enabled: true }) : undefined
     const synced = folders.filter(folder => folder.synced)
 
     return {
@@ -43,6 +46,15 @@ export default defineKindTool({
       foldersStillSyncing: synced.filter(f => !f.history.complete && !f.history.stopped).map(f => f.path),
       foldersStoppedAtLimit: synced.filter(f => f.history.stopped).map(f => ({ path: f.path, stopped: f.history.stopped })),
       bodySearch: sync?.bodySearch?.verdict ?? 'unknown',
+      ...(bodies && {
+        storedText: {
+          storedEmails: bodies.stored,
+          syncedEmails: bodies.emails,
+          stillStoring: bodies.pending,
+          ...(bodies.dropped && { droppedForLimit: bodies.dropped }),
+          ...(bodies.storedSince && { storedSince: bodies.storedSince }),
+        },
+      }),
       limits: mailSyncLimits(),
       ...(allowed && { note: 'This token is scoped to some folders; only those are counted.' }),
     }

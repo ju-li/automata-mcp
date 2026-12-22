@@ -8,8 +8,8 @@ import { toast } from 'vue-sonner'
  *
  * Built like the database panel, not the messaging ones: there is no pairing
  * and no profile. What it has is the sync's state, the folders with how much of
- * each is synced, and the owner's controls — change the credentials, sync now,
- * remove the connection.
+ * each is synced, email text storage for search (#331), and the owner's
+ * controls — change the credentials, sync now, remove the connection.
  *
  * The health shown is the sync's last outcome, not a login made for this page
  * (see `getImapHealth`), so polling it costs the mail server nothing.
@@ -49,6 +49,21 @@ interface MailboxResponse {
   }
   folders: MailFolderRow[]
   limits: { days: number, max: number }
+  bodies?: MailBodyUsage
+}
+
+/** imap-db.ts `MailBodyUsage`. */
+interface MailBodyUsage {
+  enabled: boolean
+  emails: number
+  stored: number
+  noText: number
+  dropped: number
+  pending: number
+  bytes: number
+  orgBytes: number
+  limitBytes?: number
+  storedSince?: string
 }
 
 const id = computed(() => props.id)
@@ -67,6 +82,21 @@ const totalSynced = computed(() => syncedFolders.value.reduce((sum, f) => sum + 
 const backfilling = computed(() => syncedFolders.value.some(f => !f.history.complete && !f.history.stopped))
 /** The sync found that this server's SEARCH never finds words in message text (#330). */
 const bodySearchUnsupported = computed(() => mailbox.value?.sync?.bodySearch?.verdict === 'unsupported')
+/** Email text storage (#331): on, `text` searches what is stored here and the server's search no longer matters. */
+const bodies = computed(() => mailbox.value?.bodies)
+const storingText = computed(() => bodies.value?.enabled ?? false)
+const storageShare = computed(() => {
+  const limit = bodies.value?.limitBytes
+  return limit ? Math.min(100, Math.round((bodies.value!.orgBytes / limit) * 100)) : 0
+})
+const { limited } = usePlan()
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${Math.round(bytes / 1024 ** 3 * 10) / 10} GB`
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2 * 10) / 10} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} bytes`
+}
 
 // A database read on our side only, so a steadier poll than Postgres' is fine;
 // still paused behind a hidden tab.
@@ -110,6 +140,21 @@ async function saveCredentials() {
       success: 'Credentials updated. Existing tokens keep working.',
       // The server's message says what the mail server refused.
       failure: 'Could not update the credentials',
+    },
+  )
+}
+
+async function setTextStorage(enabled: boolean) {
+  await run(
+    async () => {
+      await $fetch(`/api/instances/${id.value}/imap/bodies`, { method: 'PATCH', body: { enabled } })
+      await refreshMailbox()
+    },
+    {
+      success: enabled
+        ? 'Storing email text. Emails become searchable over the next syncs, newest first.'
+        : 'Stopped storing email text. The stored text was deleted.',
+      failure: enabled ? 'Could not turn on email text storage' : 'Could not turn off email text storage',
     },
   )
 }
@@ -172,14 +217,20 @@ async function syncNow() {
           </p>
           <p class="text-xs text-muted-foreground">
             Headers sync every two minutes, going back up to {{ mailbox?.limits.days ?? 365 }} days.
-            Message bodies and attachments stay on your mail server and are fetched only when
-            your AI assistant asks for them.
+            <template v-if="storingText">
+              Email text is also stored here, encrypted, for search. Attachments stay on your mail
+              server and are fetched only when your AI assistant asks for them.
+            </template>
+            <template v-else>
+              Message bodies and attachments stay on your mail server and are fetched only when
+              your AI assistant asks for them.
+            </template>
           </p>
         </div>
       </CardContent>
     </Card>
 
-    <NoticeCard v-if="bodySearchUnsupported" title="This mail server can't search inside emails">
+    <NoticeCard v-if="bodySearchUnsupported && !storingText" title="This mail server can't search inside emails">
       <template #description>
         <div class="mt-1 space-y-2">
           <p class="text-sm text-muted-foreground">
@@ -193,7 +244,15 @@ async function syncNow() {
             assistant narrows the list with those, then reads the candidates to find the one you mean.
           </p>
           <p class="text-sm text-muted-foreground">
-            An option to store your email text, encrypted, so it can be searched here is on its way.
+            <template v-if="canManage">
+              <span class="font-medium text-foreground">Or store your email text here:</span> turn on
+              <span class="font-medium text-foreground">Store email text</span> under "Search inside emails"
+              below, and your assistant can search inside every synced email.
+            </template>
+            <template v-else>
+              A manager of this connection can turn on email text storage, so your assistant can
+              search inside emails.
+            </template>
           </p>
           <p class="text-xs text-muted-foreground">
             Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
@@ -201,6 +260,87 @@ async function syncNow() {
         </div>
       </template>
     </NoticeCard>
+
+    <!-- ── email text search (#331) ────────────────────────────────────── -->
+    <section v-if="bodies" class="space-y-3">
+      <h2 class="font-heading text-lg font-semibold">
+        Search inside emails
+      </h2>
+
+      <template v-if="storingText">
+        <p class="text-sm text-muted-foreground tabular-nums">
+          Email text is stored here, encrypted, and your AI assistant searches it.
+          {{ bodies.stored.toLocaleString() }} of {{ bodies.emails.toLocaleString() }} emails are searchable<template v-if="bodies.pending">
+            · {{ bodies.pending.toLocaleString() }} still being stored, newest first
+          </template>.
+        </p>
+        <div v-if="bodies.limitBytes" class="max-w-md space-y-1">
+          <div class="h-2 overflow-hidden rounded-full bg-muted">
+            <div class="h-full rounded-full bg-primary" :style="{ width: `${storageShare}%` }" />
+          </div>
+          <p class="text-xs text-muted-foreground tabular-nums">
+            {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
+            <template v-if="bodies.storedSince">
+              Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} was dropped to make room.
+            </template>
+            <UpgradeLink v-if="limited && bodies.storedSince">
+              for more storage.
+            </UpgradeLink>
+          </p>
+        </div>
+        <p v-else class="text-xs text-muted-foreground tabular-nums">
+          {{ formatSize(bodies.bytes) }} stored for this mailbox.
+        </p>
+        <ConfirmAction
+          v-if="canManage"
+          label="Stop storing email text"
+          title="Stop storing email text?"
+          confirm-label="Stop and delete"
+          :disabled="busy"
+          @confirm="setTextStorage(false)"
+        >
+          The stored text of this mailbox is deleted now. Searching inside emails goes back to your
+          mail server's own search{{ bodySearchUnsupported ? ', which can\'t search inside emails' : '' }}.
+        </ConfirmAction>
+      </template>
+
+      <template v-else>
+        <p class="text-sm text-muted-foreground">
+          <template v-if="bodySearchUnsupported">
+            Your mail server can't search inside emails.
+          </template>
+          <template v-else>
+            Searching inside emails uses your mail server's own search.
+          </template>
+          Store email text here, encrypted, and your AI assistant searches that instead: every synced
+          folder, by whole words and the start of words.
+        </p>
+        <p class="text-xs text-muted-foreground">
+          Only the text is stored, never attachments.
+          <template v-if="bodies.limitBytes">
+            It counts toward your organization's {{ formatSize(bodies.limitBytes) }} of email text storage
+            ({{ formatSize(bodies.orgBytes) }} used); when that is full, the oldest emails' text is dropped first.
+          </template>
+          Turning it off deletes the stored text.
+        </p>
+        <ConfirmAction
+          v-if="canManage"
+          label="Store email text"
+          title="Store this mailbox's email text?"
+          confirm-label="Store email text"
+          :disabled="busy"
+          @confirm="setTextStorage(true)"
+        >
+          Each synced email's text is downloaded from your mail server once, encrypted, and stored
+          here with an encrypted search index, newest emails first. Attachments are not stored, and
+          your emails stay unread on the server. You can turn it off at any time, which deletes the
+          stored text.
+        </ConfirmAction>
+        <p v-else class="text-xs text-muted-foreground">
+          A manager of this connection can turn it on.
+        </p>
+      </template>
+    </section>
 
     <!-- ── folders ─────────────────────────────────────────────────────── -->
     <section class="space-y-3">

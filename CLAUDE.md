@@ -72,6 +72,7 @@ pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node -
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
+pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)
 pnpm test:crypto          # content encryption + blind-index tokenizer vs test/vectors (node --test; UPDATE_VECTORS=1 only with a version bump)
 pnpm test:free-refs       # scope walker behind check:build: unbound names reported, real bindings not (node --test)
 pnpm build            # production build -> apps/web/.output/
@@ -120,7 +121,7 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              db-rows, sql-engine, pg-pool, pg-guard,
                              pg-run, pg-catalog, chats, alerts, mailer,
                              mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, deployment-backends, evolution-servers, telegram-bridges, telegram-search, telegram-db,
-                             telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, imap-body-search, message-crypto, content-keys, unpaired-reaper, lid-guard,
+                             telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, imap-body-search, imap-body-store, message-crypto, content-keys, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
                              mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
                              webauthn, entitlements, hosted-events, cloud, mcp-scope, send-ack,
@@ -180,6 +181,7 @@ Full rules: `docs/internals/billing.md` (web side, plan limits, history limits, 
 - Web knows numbers (`max_*`, NULL = unlimited), never plan names or Stripe; cloud writes limits. Changes reach cloud only via `app.hosted_events` outbox, written in same tx as the change. Never call cloud inside a transaction.
 - Limit checks at choke points under org row `FOR UPDATE` (`assertCanAdd`). Refusal = 402 `plan_limit`; over-limit MCP token = 403 (`mcpLimitRefusal`), weekly cap = 429 — **never 401**; read failure 503.
 - History limits = one rule, `historyLimited()`: `recent_history_only` **and** deployment's own backend; BYO never limited. Telegram cap enforced by bridge, fails closed on old bridge.
+- Stored email text cap `max_mail_body_bytes` (Free 100 MB, Pro 1 GB) = only `max_*` set on Pro, so `hasLimits()` ignores it; full drops oldest text, never 402.
 - Outbox payloads never carry credentials, DSNs, hosts, chat ids, content, tool args; `reason` never leaves app DB.
 
 ## First-run setup
@@ -544,7 +546,7 @@ Full rules: `docs/internals/telegram-app.md` (incl. Telegram search). **Read bef
 
 Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read before touching** `imap-client.ts`, `imap-uid-search.ts`, `imap-sync.ts`, `imap-db.ts`, `mail-format.ts`, `html-text.ts`, or `server/mcp/tools/imap/`.
 
-- Headers synced into `app.mail_*`, **sealed** (see "Content encryption"); bodies and attachments fetched live, **never stored**.
+- Headers synced into `app.mail_*`, **sealed** (see "Content encryption"); bodies and attachments fetched live, **never stored** — except sealed text (+ tag `b` tokens) in `app.mail_bodies` once the owner turns on email text storage (#331), never HTML or attachments; then `search-emails` `text` searches that index, bounded per org (oldest dropped). Copies of one message = Message-ID + INTERNALDATE + size (`sameMessageSql`), never Message-ID alone (sender writes it).
 - Read-only everywhere (EXAMINE, BODY.PEEK) except one APPEND in `create-email-draft`, never retried; no SMTP, no send path.
 - Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`; searches only via `boundedUidSearch`, never `client.search()`.
 - Completeness decided by date, never UID position; UIDVALIDITY checked before every folder and fetch.

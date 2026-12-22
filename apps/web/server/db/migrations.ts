@@ -1273,4 +1273,50 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX IF NOT EXISTS mail_messages_tokens_idx ON app.mail_messages USING gin (search_tokens);
     `,
   },
+  {
+    name: '0040_mail_bodies',
+    sql: /* sql */ `
+      -- Email text stored so it can be searched (#331), only for connections
+      -- whose owner turned it on (mail_sync_state.store_bodies). One row per
+      -- synced message the sync has looked at: state 'stored' holds the text
+      -- sealed like the headers (message-crypto.ts) in body_enc and its blind
+      -- index (tag 'b', over subject and text) in body_tokens; 'empty' (no
+      -- text part), 'failed' (the server would not hand it over) and
+      -- 'evicted' (dropped to stay under the organization's limit) hold
+      -- nothing and keep the message from being fetched again every run.
+      --
+      -- body_bytes = what the row counts against the organization's storage
+      -- (sealed bytes + 8 per token), so a usage sum never reads body_enc.
+      -- received_at is the message's, copied so dropping the oldest needs no
+      -- join. The foreign key cascades from the message row: a renumbered
+      -- folder, an expunged message, another mailbox's credentials and a
+      -- deleted connection all take the text with them.
+      CREATE TABLE app.mail_bodies (
+        instance_id text NOT NULL,
+        folder_path text NOT NULL,
+        uid         bigint NOT NULL,
+        state       text NOT NULL CHECK (state IN ('stored', 'empty', 'failed', 'evicted')),
+        body_enc    bytea,
+        body_tokens bigint[] NOT NULL DEFAULT '{}',
+        body_bytes  integer NOT NULL DEFAULT 0,
+        received_at timestamptz NOT NULL,
+        stored_at   timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (instance_id, folder_path, uid),
+        FOREIGN KEY (instance_id, folder_path, uid)
+          REFERENCES app.mail_messages (instance_id, folder_path, uid) ON DELETE CASCADE,
+        CHECK ((state = 'stored') = (body_enc IS NOT NULL))
+      );
+      CREATE INDEX mail_bodies_tokens_idx ON app.mail_bodies USING gin (body_tokens);
+      CREATE INDEX mail_bodies_stored_idx ON app.mail_bodies (instance_id, received_at) WHERE state = 'stored';
+
+      -- The owner's switch, per connection. Off: nothing is fetched or kept.
+      ALTER TABLE app.mail_sync_state ADD COLUMN store_bodies boolean NOT NULL DEFAULT false;
+
+      -- How much stored email text an organization may hold, in bytes
+      -- (body_bytes summed over its connections); NULL = unlimited. Written by
+      -- the cloud service only, like the other max_ columns.
+      ALTER TABLE app.organizations ADD COLUMN max_mail_body_bytes bigint;
+      ALTER TABLE app.entitlement_defaults ADD COLUMN max_mail_body_bytes bigint;
+    `,
+  },
 ]

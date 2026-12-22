@@ -42,12 +42,12 @@ The connection is a hybrid:
 | Folders, date, read/flagged state, size | Synced every two minutes | Yes |
 | Sender, recipients, subject, threading ids | Synced every two minutes | Yes, **encrypted** — about 1 KB per email in all |
 | Attachment names, types and sizes | Synced, from the message structure | Yes, **encrypted** |
-| Email body | Fetched from the mail server when `read-email` asks | **No** |
+| Email body | Fetched from the mail server when `read-email` asks | **No** — unless you turn on [email text storage](#searching-inside-emails-storing-email-text), then its text, **encrypted** |
 | Attachment content | Fetched from the mail server when `get-email-attachment` asks | **No** — not in the database, not on disk |
-| Searching inside email text | Passed to the mail server's own search | No |
+| Searching inside email text | Passed to the mail server's own search, or the stored text when storage is on | Only with email text storage |
 
 Storage therefore stays small whatever your mail weighs, and the bodies and
-files stay on your mail server. Reading through this connection opens folders
+files stay on your mail server unless you choose otherwise. Reading through this connection opens folders
 read-only and fetches with `BODY.PEEK`, so **reading an email does not mark it
 read** in your mail client.
 
@@ -160,6 +160,47 @@ Nothing from the checked emails is stored or logged — only the verdict. Gmail 
 one that could not decide), whenever **Sync now** is pressed, and after the
 credentials change to another mailbox. `get-mailbox-status` reports the verdict,
 and the connection's page warns when it is `unsupported`.
+
+### Searching inside emails: storing email text
+
+Where the server's own search is not good enough — it can't search at all
+(`unsupported` above), it matches oddly, or you want every folder searched the
+same way — a manager of the connection can turn on **Store email text** under
+**Search inside emails** on its page. The page's warning for an `unsupported`
+server points there. Then:
+
+- **The sync stores each synced email's text, once, newest first** — a few
+  hundred emails per run in the minute it keeps for this after the headers, so
+  a large mailbox takes hours to cover. The plain-text part is stored, or the
+  HTML part converted to text; never HTML, never attachments. Downloads use
+  `BODY.PEEK`, so nothing is marked read. An email filed in several folders is
+  stored once, and a token scoped to any of those folders finds it. Copies
+  count as one email only when Message-ID, arrival time and size all agree:
+  the sender writes the Message-ID, so an email reusing another's can't borrow
+  its text.
+- **It is encrypted** with the same key as the headers, and searched through
+  the same kind of keyed index, which holds no words
+  ([Encryption at rest](encryption.md)).
+- **`search-emails`' `text` searches the stored text, never the server**, by
+  the same word rules as `from`, `to` and `subject` above, over the subject and
+  the text. The answer says `bodySearch.matching: "stored"` and how many synced
+  emails have their text stored (`storedEmails` of `syncedEmails`), since an
+  email whose text isn't stored yet can't match.
+- **Each email's stored text is capped**: 65,536 characters, and the first
+  10,000 index entries (words and word beginnings). A longer email is
+  searchable by its beginning. `read-email` is unchanged: it always fetches the
+  whole body from the server.
+- **It is limited per organization** on the hosted service: 100 MB on Free,
+  1 GB on Pro, across all its email connections (the encrypted text plus its
+  index). When that is full, **the oldest emails' text is dropped first**, so
+  new mail stays searchable; the page and `get-mailbox-status` say how far back
+  the stored text reaches. Self-hosted deployments have no limit.
+- **Turning it off deletes the stored text** of that connection at once. So do
+  deleting the connection, changing its credentials to another mailbox (which
+  also turns storage off), and a folder the server renumbered.
+
+An email the server would not hand over is not retried; turning storage off
+and on again retries everything.
 
 **Bodies are fetched up to 2 MiB** from the server; a longer one is cut there
 and `read-email` says so.

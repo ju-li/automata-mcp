@@ -2,7 +2,7 @@
 import { CreditCardIcon, SparklesIcon } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
-import { PRO_PRICE_USD } from '#shared/plan-copy'
+import { FREE_MAIL_TEXT_STORAGE, PRO_MAIL_TEXT_STORAGE, PRO_PRICE_USD } from '#shared/plan-copy'
 
 /**
  * The organization's plan: what it is on, what it holds against the limits,
@@ -305,6 +305,7 @@ const weekly = computed(() => {
               (Free: up to {{ perChat }} messages per chat)
             </li>
             <li>Unlimited requests*<template v-if="weekly"> (Free: {{ weekly.limit }} tool calls a week)</template></li>
+            <li>{{ PRO_MAIL_TEXT_STORAGE }} of email text stored for search inside emails (Free: {{ FREE_MAIL_TEXT_STORAGE }})</li>
             <li>Telemetry optional, off by default</li>
           </ul>
           <p class="mt-3 text-xs text-muted-foreground">

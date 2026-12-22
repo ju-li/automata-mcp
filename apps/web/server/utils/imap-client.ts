@@ -584,16 +584,35 @@ export async function fetchMessageBody(instance: AppInstance, ref: StoredMessage
   const source = ref.textPart ? 'text' : 'html'
 
   return await withFolder(instance, ref.folderPath, ref.uidvalidity, 'fetch the message body', async (client) => {
-    const download = await client.download(ref.uid, part, { uid: true, maxBytes: BODY_MAX_BYTES })
-    if (!download.content) {
+    const body = await downloadTextPart(client, ref.uid, part, source, BODY_MAX_BYTES)
+    if (!body) {
       throw createError({ statusCode: 410, message: 'This message is no longer on the mail server.' })
     }
-    const { buffer, cut } = await collect(download.content, BODY_MAX_BYTES)
-    const raw = buffer.toString('utf8')
-    // Synchronous on the shared event loop: html-text.ts keeps it linear.
-    const text = source === 'html' ? htmlToText(raw) : raw
-    return { text: text.replace(/\0/g, '').replace(/\r\n/g, '\n'), source, cutAtSource: cut }
+    return { text: body.text, source, cutAtSource: body.cut }
   })
+}
+
+/**
+ * One body part as text, on a client already inside the message's folder:
+ * `client.download` is BODY.PEEK (never marks the message read) and decodes
+ * the transfer encoding and charset; HTML is converted. Undefined when the
+ * server no longer has the message. Shared by `read-email` and the sync's
+ * email text storage (imap-sync.ts), so both read a message the same way.
+ */
+export async function downloadTextPart(
+  client: ImapFlow,
+  uid: string | number,
+  part: string,
+  source: 'text' | 'html',
+  maxBytes: number,
+): Promise<{ text: string, cut: boolean } | undefined> {
+  const download = await client.download(String(uid), part, { uid: true, maxBytes })
+  if (!download.content) return undefined
+  const { buffer, cut } = await collect(download.content, maxBytes)
+  const raw = buffer.toString('utf8')
+  // Synchronous on the shared event loop: html-text.ts keeps it linear.
+  const text = source === 'html' ? htmlToText(raw) : raw
+  return { text: text.replace(/\0/g, '').replace(/\r\n/g, '\n'), cut }
 }
 
 export interface FetchedAttachment {

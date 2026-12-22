@@ -12,3 +12,11 @@ export const FREE_TOOL_CALLS_PER_WEEK = 10_000
  * Stripe price the cloud service checks out with. Change it there, then here.
  */
 export const PRO_PRICE_USD = 19
+
+/**
+ * Stored email text (#331), as the UI words it: what search inside emails may
+ * keep per organization. Wording only — the cloud service writes the bytes
+ * (`FREE_TIERS[*].mailBodyBytes`, `PRO_MAIL_BODY_BYTES`).
+ */
+export const FREE_MAIL_TEXT_STORAGE = '100 MB'
+export const PRO_MAIL_TEXT_STORAGE = '1 GB'

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CheckIcon, ShieldCheckIcon } from '@lucide/vue'
 import { TELEGRAM_FULL_HISTORY_DAYS, TELEGRAM_HISTORY_MESSAGES_PER_CHAT, TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
-import { FREE_TOOL_CALLS_PER_WEEK, PRO_PRICE_USD } from '#shared/plan-copy'
+import { FREE_MAIL_TEXT_STORAGE, FREE_TOOL_CALLS_PER_WEEK, PRO_MAIL_TEXT_STORAGE, PRO_PRICE_USD } from '#shared/plan-copy'
 
 const { refresh } = useSession()
 const route = useRoute()
@@ -52,7 +52,7 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
     name: 'Free',
     price: '$0',
     note: 'For trying it out on your own.',
-    features: ['5 connections', '5 connector tokens', 'Just you', `${FREE_TOOL_CALLS_PER_WEEK.toLocaleString('en-US')} tool calls a week`, 'Recent WhatsApp history', `Telegram history: last ${TELEGRAM_RECENT_HISTORY_DAYS} days, up to ${perChat} messages per chat`, 'Telemetry, stored for 30 days'],
+    features: ['5 connections', '5 connector tokens', 'Just you', `${FREE_TOOL_CALLS_PER_WEEK.toLocaleString('en-US')} tool calls a week`, 'Recent WhatsApp history', `Telegram history: last ${TELEGRAM_RECENT_HISTORY_DAYS} days, up to ${perChat} messages per chat`, `${FREE_MAIL_TEXT_STORAGE} of email text for search`, 'Telemetry, stored for 30 days'],
   },
   {
     id: 'pro',
@@ -66,6 +66,7 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
       'Unlimited requests*',
       'Full WhatsApp history',
       `Telegram history: last ${TELEGRAM_FULL_HISTORY_DAYS} days, ${perChat} messages per chat to start, load more any time`,
+      `${PRO_MAIL_TEXT_STORAGE} of email text for search`,
       'Telemetry optional, off by default',
     ],
   },
