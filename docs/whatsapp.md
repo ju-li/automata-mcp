@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.8**,
+The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.11**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server),
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
@@ -254,6 +254,27 @@ What the fork changes, and why we run it:
   - **Scheduled messages someone sends you are revealed when posted**, but
     only to webhooks and chatbots: the stored message keeps its placeholder,
     so reads and searches still can't show its text.
+- **Baileys 7.3.0, upstream 2.4.0 fixes and hardening** (3.6.9–3.6.11, no
+  database migration). Stored sessions keep working, no QR scan.
+  - **Deleting a contact on the phone no longer creates a contact.**
+  - **Logout and delete work when the socket is already dead.** A connection
+    left `connecting` through an outage can now be logged out or deleted from
+    the app; before, both failed with `Connection Closed`.
+  - **Read receipts reach LID chats.** `mark-whatsapp-read` silently did
+    nothing in a chat addressed by `…@lid`, which most one-to-one chats now are.
+  - **Connecting an account with many groups fetches each group once**, which
+    avoids `rate-overlimit` right after a connect.
+  - **Message text, chat ids and phone numbers stay out of Evolution's log.**
+  - **New QR pairings show as "Automata"** in the phone's Linked Devices
+    (`CONFIG_SESSION_PHONE_CLIENT`). Devices linked earlier keep their name.
+  - **The Evolution Manager UI (`/manager`) and route telemetry are gone.**
+    `TELEMETRY_ENABLED` no longer does anything. Log lines start with
+    `[Automata WhatsApp Server]`.
+  - **`fetchInstances` hides instance tokens unless
+    `AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES=true`.** The app doesn't read
+    them there, and the image's default is `true`.
+  - **An instance proxy on a private address is refused** unless
+    `PROXY_ALLOW_PRIVATE_HOST=true`. The app sets no proxies.
 
 ### Moving from stock Evolution 2.3.7
 
