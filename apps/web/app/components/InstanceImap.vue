@@ -183,11 +183,24 @@ async function syncNow() {
 
     <NoticeCard v-if="bodySearchUnsupported" title="This mail server can't search inside emails">
       <template #description>
-        <p class="text-sm text-muted-foreground">
-          Your mail server's search does not work on the text of messages, so your AI assistant can't
-          search emails by what they say. Searching by sender, recipient, subject and date still
-          works, and it can read any email. Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
-        </p>
+        <div class="mt-1 space-y-2">
+          <p class="text-sm text-muted-foreground">
+            Your mail server's search ignores the text of messages, so your AI assistant can't find an
+            email by what it says. It can still find emails by sender, recipient, subject and date, and
+            read any of them in full.
+          </p>
+          <p class="text-sm text-muted-foreground">
+            <span class="font-medium text-foreground">What to do:</span> when you ask for an email by
+            its content, add who sent it, a word from its subject or roughly when it arrived. Your
+            assistant narrows the list with those, then reads the candidates to find the one you mean.
+          </p>
+          <p class="text-sm text-muted-foreground">
+            An option to store your email text, encrypted, so it can be searched here is on its way.
+          </p>
+          <p class="text-xs text-muted-foreground">
+            Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
+          </p>
+        </div>
       </template>
     </NoticeCard>
 
