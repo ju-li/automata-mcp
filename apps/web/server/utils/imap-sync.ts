@@ -577,7 +577,21 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
   try {
     const mailbox = client.mailbox
     if (!mailbox) return
-    const uidvalidity = String(mailbox.uidValidity)
+    const uidvalidity = uidValidityOf(mailbox)
+    if (uidvalidity === undefined) {
+      // No UIDVALIDITY (#432): the server keeps no persistent UIDs here, so
+      // nothing read from this folder could be verified later. Recorded and
+      // left alone; the run goes on and stored rows stay. Logged once, when
+      // the folder turns unsyncable, not every run.
+      const marked = await sql`
+        UPDATE app.mail_folders SET unsyncable = 'no_uidvalidity'
+        WHERE instance_id = ${instance.id} AND path = ${path} AND unsyncable IS DISTINCT FROM 'no_uidvalidity'
+        RETURNING 1`
+      if (marked.length) {
+        console.warn(`[imap-sync] connection ${instance.id}: the server reports no UIDVALIDITY for a folder; not syncing it`)
+      }
+      return
+    }
 
     const [stored] = await sql<FolderStateRow[]>`
       SELECT uidvalidity::text AS uidvalidity, last_uid::text AS last_uid, oldest_uid::text AS oldest_uid,
@@ -674,6 +688,7 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
       server_messages: mailbox.exists,
       highest_modseq: mailbox.highestModseq === undefined ? null : String(mailbox.highestModseq),
       last_synced_at: new Date(),
+      unsyncable: null,
       ...(backfill.complete !== undefined && { backfill_complete: backfill.complete }),
       ...(backfill.stopped !== undefined && { backfill_stopped: backfill.stopped }),
     })

@@ -461,7 +461,18 @@ async function inFolder<T>(
   const lock = await client.getMailboxLock(path, { readOnly: true, acquireTimeout: 20_000 })
   try {
     const mailbox = client.mailbox
-    if (uidvalidity !== undefined && mailbox && String(mailbox.uidValidity) !== uidvalidity) {
+    const current = uidValidityOf(mailbox)
+    if (uidvalidity !== undefined && mailbox && current === undefined) {
+      // #432: nothing to check the stored id against, so it may name any
+      // message. Refused rather than guessed; not 410, the id may be fine.
+      throw createError({
+        statusCode: 502,
+        message: `The mail server did not report the folder "${path}"'s UIDVALIDITY, so this email id cannot be `
+          + 'checked against it. Try again later.',
+        data: { code: 'no_uidvalidity' },
+      })
+    }
+    if (uidvalidity !== undefined && mailbox && current !== uidvalidity) {
       throw createError({
         statusCode: 410,
         message: `The mail server renumbered the folder "${path}" since it was synced, so this email id no longer `
@@ -760,8 +771,9 @@ export async function searchMessageBodies(
     try {
       lock = await client.getMailboxLock(folder.path, { readOnly: true, acquireTimeout: 10_000 })
       const mailbox = client.mailbox
-      if (folder.uidvalidity !== undefined && mailbox && String(mailbox.uidValidity) !== folder.uidvalidity) {
-        // Renumbered since the sync: its UIDs would join to the wrong rows.
+      if (folder.uidvalidity !== undefined && mailbox && uidValidityOf(mailbox) !== folder.uidvalidity) {
+        // Renumbered since the sync, or no UIDVALIDITY to tell (#432): its
+        // UIDs could join to the wrong rows.
         result.skipped.push(folder.path)
         continue
       }
@@ -829,7 +841,8 @@ export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCan
   const lock = await client.getMailboxLock(folderPath, { readOnly: true, acquireTimeout: 30_000 })
   try {
     const mailbox = client.mailbox
-    const current = candidates.filter(c => c.folderPath === folderPath && mailbox && c.uidvalidity === String(mailbox.uidValidity))
+    const uidvalidity = uidValidityOf(mailbox)
+    const current = uidvalidity === undefined ? [] : candidates.filter(c => c.folderPath === folderPath && c.uidvalidity === uidvalidity)
     if (!current.length) return { verdict: 'unknown', outcomes: [] }
 
     // Plain transfer encodings first (see bodyProbeEncodingRank). A UID the

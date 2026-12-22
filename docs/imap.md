@@ -81,6 +81,11 @@ the app database and its backups.
 - **A folder the server renumbers** (its UIDVALIDITY changes, as when a folder is
   deleted and recreated) is synced again from scratch. An email id issued before
   that answers "list the folder again" rather than returning a different message.
+- **A folder the server gives no UIDVALIDITY** (QQ Mail's "Other folders" parent
+  does this) is listed as not synced, with that reason, and the rest of the
+  mailbox syncs normally. Without it the server promises no stable message ids,
+  so nothing read from the folder could be matched to the right email later. It
+  is synced as soon as the server reports one.
 - **One email in several folders** — Gmail labels work this way — is listed once,
   with every folder in `folders`.
 - **An email whose headers cannot be stored** (malformed text the database
