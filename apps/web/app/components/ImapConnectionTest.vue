@@ -90,16 +90,15 @@ async function storeText() {
     <NoticeCard title="This mail server can't search inside emails">
       <template #description>
         <p class="mt-1 text-sm text-muted-foreground">
-          Your mail server's search ignores the text of messages, so your AI assistant can't find an
-          email by what it says. It can still find emails by sender, recipient, subject and date, and
-          read any of them in full.
+          Your AI assistant can find emails by sender, recipient, subject and date, and read any of
+          them in full, but it can't find an email by what it says.
         </p>
       </template>
     </NoticeCard>
 
     <div class="space-y-3">
       <p class="text-sm font-medium">
-        Store email text on server
+        Make your emails searchable
       </p>
       <MailTextStorageInfo
         :lead="false"

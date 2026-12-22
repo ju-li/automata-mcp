@@ -38,9 +38,13 @@ const emit = defineEmits<{ change: [enabled: boolean] }>()
           {{ props.enabled ? 'Stop storing email text?' : 'Store email text on server?' }}
         </AlertDialogTitle>
         <AlertDialogDescription as="div">
-          <p v-if="props.enabled" class="text-sm text-muted-foreground">
-            The stored text of this mailbox is deleted now. Searching inside emails goes back to your
-            mail server's own search{{ props.unsupported ? ', which can\'t search inside emails' : '' }}.
+          <p v-if="props.enabled && props.unsupported" class="text-sm text-muted-foreground">
+            The stored text of this mailbox is deleted now. Your mail server can't search inside
+            emails, so your AI assistant will find emails only by sender, recipient, subject and date.
+          </p>
+          <p v-else-if="props.enabled" class="text-sm text-muted-foreground">
+            The stored text of this mailbox is deleted now, and your AI assistant goes back to your
+            mail server's own search to look inside emails.
           </p>
           <MailTextStorageInfo
             v-else
