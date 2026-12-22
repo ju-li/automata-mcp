@@ -13,6 +13,8 @@ import {
   bodyStoreHorizon,
   capBodyTokens,
   clipBodyText,
+  decodeCharset,
+  decodeTransferEncoding,
   storedBodyBytes,
 } from '../server/utils/imap-body-store.ts'
 
@@ -92,4 +94,47 @@ test('room freed or limit raised: the backfill resumes', () => {
 
 test('dropped everything: nothing stored, no horizon to keep to', () => {
   assert.deepEqual(bodyStoreHorizon({ limit: 100, used: 0, evicted: true }), { store: true })
+})
+
+// ── decoding a part fetched raw ────────────────────────────────────────────
+
+const bytes = (text, encoding = 'latin1') => new Uint8Array(Buffer.from(text, encoding))
+const asText = (decoded) => Buffer.from(decoded).toString('latin1')
+
+test('quoted-printable: escapes, soft breaks with CRLF, LF and trailing blanks', () => {
+  assert.equal(asText(decodeTransferEncoding(bytes('caf=C3=A9 =3D sign'), 'quoted-printable')), 'caf\xC3\xA9 = sign')
+  assert.equal(asText(decodeTransferEncoding(bytes('long li=\r\nne'), 'quoted-printable')), 'long line')
+  assert.equal(asText(decodeTransferEncoding(bytes('long li=\nne'), 'quoted-printable')), 'long line')
+  assert.equal(asText(decodeTransferEncoding(bytes('long li=  \r\nne'), 'Quoted-Printable')), 'long line')
+})
+
+test('quoted-printable: a cut escape is dropped, a stray = kept', () => {
+  assert.equal(asText(decodeTransferEncoding(bytes('end=C'), 'quoted-printable')), 'end')
+  assert.equal(asText(decodeTransferEncoding(bytes('end='), 'quoted-printable')), 'end')
+  assert.equal(asText(decodeTransferEncoding(bytes('end= '), 'quoted-printable')), 'end')
+  assert.equal(asText(decodeTransferEncoding(bytes('a =zz b'), 'quoted-printable')), 'a =zz b')
+})
+
+test('base64: line breaks skipped, a cut last quartet decodes what it holds', () => {
+  const encoded = Buffer.from('hello world, this is base64').toString('base64')
+  const wrapped = `${encoded.slice(0, 12)}\r\n${encoded.slice(12)}`
+  assert.equal(Buffer.from(decodeTransferEncoding(bytes(wrapped), 'BASE64')).toString('utf8'), 'hello world, this is base64')
+  const cut = encoded.slice(0, 10)
+  assert.ok('hello world, this is base64'.startsWith(Buffer.from(decodeTransferEncoding(bytes(cut), 'base64')).toString('utf8')))
+})
+
+test('7bit, 8bit, binary and unknown encodings pass through', () => {
+  for (const encoding of ['7bit', '8bit', 'binary', undefined, 'x-unknown']) {
+    assert.equal(asText(decodeTransferEncoding(bytes('as is =41'), encoding)), 'as is =41')
+  }
+})
+
+test('charsets: utf-8 by default, legacy labels resolve, unknown reads as utf-8', () => {
+  assert.equal(decodeCharset(bytes('caf\xC3\xA9'), undefined), 'café')
+  assert.equal(decodeCharset(bytes('caf\xE9'), 'iso-8859-1'), 'café')
+  assert.equal(decodeCharset(bytes('caf\xE9'), '"ISO-8859-1"'), 'café')
+  assert.equal(decodeCharset(bytes('\x93quoted\x94'), 'windows-1252'), '\u201Cquoted\u201D')
+  assert.equal(decodeCharset(bytes('plain'), 'us-ascii'), 'plain')
+  assert.equal(decodeCharset(new Uint8Array([0xC4, 0xE3, 0xBA, 0xC3]), 'gb2312'), '你好')
+  assert.equal(decodeCharset(bytes('caf\xC3\xA9'), 'x-no-such-charset'), 'café')
 })

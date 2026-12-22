@@ -245,7 +245,10 @@ async function runClaimed(instance: AppInstance, lease: Lease, options: { probeB
     const headerDeadline = storing ? deadline - BODY_RESERVE_MS : deadline
     const folderFailed = await syncFolders(instance, client, lease, headerDeadline, options.probeBodySearch ?? false)
     await repairSealedRows(instance, keys, lease)
-    if (storing) await storeBodies(instance, client, keys, deadline)
+    // Read again: switched on while this run synced headers — the setup
+    // screen offers it right after the mailbox is added, during the first
+    // run — it starts now, in what is left of the budget, not a run later.
+    if (storing || (await mailSyncState(instance))?.storeBodies) await storeBodies(instance, client, keys, deadline)
     if (folderFailed) {
       // Not a success: last_success_at is what `syncedAt`, `staleSyncNote`
       // and the dashboard read as "listings are current up to here", and a
@@ -346,14 +349,7 @@ const PROBE_CANDIDATES = 10
  */
 async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: boolean): Promise<void> {
   const sql = await appDb()
-  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => sql`
-    UPDATE app.mail_sync_state
-    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
-                           THEN body_search ELSE ${verdict}::text END,
-        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
-                                THEN body_search_form ELSE ${form ?? null}::text END,
-        body_search_checked_at = now()
-    WHERE instance_id = ${instance.id}`
+  const store = (verdict: BodySearchVerdict, form?: BodySearchForm) => recordBodySearch(instance.id, verdict, form)
 
   try {
     const state = await mailSyncState(instance)
@@ -411,6 +407,57 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
     console.error(`[imap-sync] connection ${instance.id}: body search probe failed (${describeImapError(cause).code}, ${kind})`)
     await store('unknown').catch(() => {})
   }
+}
+
+/**
+ * Store a probe's verdict. Undecided never overwrites decided — only moves the
+ * date — so a flaky probe cannot switch a server's warning off.
+ */
+async function recordBodySearch(instanceId: string, verdict: BodySearchVerdict, form?: BodySearchForm): Promise<void> {
+  const sql = await appDb()
+  await sql`
+    UPDATE app.mail_sync_state
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                           THEN body_search ELSE ${verdict}::text END,
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+                                THEN body_search_form ELSE ${form ?? null}::text END,
+        body_search_checked_at = now()
+    WHERE instance_id = ${instanceId}`
+}
+
+/**
+ * The "Test connection" step right after a mailbox is added (setup and the
+ * new-connection page): does this server search inside emails? Asked live,
+ * on a connection of its own (`probeBodySearchNow`), so the owner can turn on
+ * email text storage before connecting an AI instead of finding a notice on
+ * the dashboard later.
+ *
+ * A decided verdict is recorded as the sync's own probe records one, so the
+ * dashboard and `search-emails` agree with what the step showed. An undecided
+ * one (empty INBOX, nothing but HTML mail) is not: the sync probes after INBOX
+ * as before. The sync state row is made for this mailbox first, so the first
+ * sync's identity check does not wipe the verdict as another mailbox's.
+ */
+export async function testMailBodySearch(instance: AppInstance): Promise<BodySearchVerdict> {
+  const target = imapTargetOf(instance)
+  if (!target) throw createError({ statusCode: 409, message: 'No mailbox credentials are stored for this connection.' })
+  await resetIfIdentityChanged(instance, target)
+  let report: Awaited<ReturnType<typeof probeBodySearchNow>>
+  try {
+    report = await probeBodySearchNow(target)
+  }
+  catch (cause) {
+    if ((cause as { statusCode?: number })?.statusCode) throw cause
+    const described = describeImapError(cause)
+    // Code and error class only: an IMAP error carries the server's reply.
+    const kind = cause instanceof Error ? cause.name : typeof cause
+    console.error(`[imap-sync] connection ${instance.id}: body search test failed (${described.code}, ${kind})`)
+    throw createError({ statusCode: 502, message: imapErrorMessage(described.code), data: { code: described.code } })
+  }
+  if (report.verdict !== 'unknown') await recordBodySearch(instance.id, report.verdict, report.form)
+  console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
+    + `${report.form ? ` (${report.form})` : ''}, tested on setup, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
+  return report.verdict
 }
 
 /** Rows re-sealed per run while a rotation is under way. */
@@ -632,9 +679,13 @@ async function syncFolders(
   return failed
 }
 
-/** Messages whose text is fetched per batch, and at most per run. */
+/**
+ * Messages whose text is fetched per batch, and at most per run. A batch is a
+ * few FETCH commands (`downloadTextParts`), not one per message, so a run gets
+ * through the per-run cap in well under its budget on most servers.
+ */
 const BODY_BATCH = 50
-const BODY_RUN_MAX = 300
+const BODY_RUN_MAX = 1000
 /**
  * Run time the header sync leaves for storing text, when the owner turned it
  * on: without it a long header backfill would take every run's whole budget,
@@ -672,8 +723,10 @@ interface BodyRowInsert {
  * owner turned email text storage on (#331, imap-body-store.ts has the rules).
  *
  * On the sync's own logged-in client, after the headers: text parts are
- * downloaded with BODY.PEEK (`downloadTextPart`, as `read-email` does), HTML
- * converted, clipped, sealed and indexed before anything is written. A message
+ * fetched with BODY.PEEK a batch at a time (`downloadTextParts`; one message
+ * at a time through `downloadTextPart`, as `read-email` does, only for what a
+ * batch did not hand over), HTML converted, clipped, sealed and indexed
+ * before anything is written. A message
  * filed in several folders is fetched once (`sameMessageSql`), its INBOX copy
  * first. Each looked-at message gets a row — `empty` and `failed` too — so
  * nothing is fetched every run. Over the organization's limit, the oldest
@@ -819,18 +872,34 @@ async function fetchBodies(
         skip.add(path)
         continue
       }
-      for (const candidate of inFolder) {
+      const requests = inFolder.map(candidate => ({
+        uid: Number(candidate.uid),
+        part: (candidate.text_part ?? candidate.html_part)!,
+        source: candidate.text_part ? 'text' as const : 'html' as const,
+      }))
+      let batch = new Map<number, { text: string }>()
+      try {
+        batch = await downloadTextParts(client, requests, BODY_DOWNLOAD_MAX)
+      }
+      catch (cause) {
+        // The server refused the batch (one bad message can fail a whole
+        // FETCH): each is asked alone below. A dropped connection ends the phase.
+        if (!client.usable) throw cause
+      }
+      for (const [index, candidate] of inFolder.entries()) {
         if (Date.now() > deadline) break
-        const source = candidate.text_part ? 'text' : 'html'
-        let downloaded: { text: string } | undefined
-        try {
-          downloaded = await downloadTextPart(client, candidate.uid, (candidate.text_part ?? candidate.html_part)!, source, BODY_DOWNLOAD_MAX)
-        }
-        catch (cause) {
-          // The server refused this one message; a dropped connection ends the phase.
-          if (!client.usable) throw cause
-          rows.push(row(candidate, 'failed'))
-          continue
+        const request = requests[index]!
+        let downloaded: { text: string } | undefined = batch.get(request.uid)
+        if (!downloaded) {
+          try {
+            downloaded = await downloadTextPart(client, candidate.uid, request.part, request.source, BODY_DOWNLOAD_MAX)
+          }
+          catch (cause) {
+            // The server refused this one message; a dropped connection ends the phase.
+            if (!client.usable) throw cause
+            rows.push(row(candidate, 'failed'))
+            continue
+          }
         }
         if (!downloaded) {
           rows.push(row(candidate, 'failed'))

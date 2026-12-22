@@ -101,7 +101,7 @@ export interface AnalyticsEvents {
 }
 
 /** The steps of first-run setup, as pages/welcome.vue names them. */
-export type OnboardingStep = 'pick' | 'details' | 'pair' | 'token' | 'updates'
+export type OnboardingStep = 'pick' | 'details' | 'pair' | 'test' | 'token' | 'updates'
 
 let client: PostHog | undefined
 

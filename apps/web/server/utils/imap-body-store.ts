@@ -119,3 +119,93 @@ export function bodyStoreHorizon(usage: BodyStoreUsage): BodyStorePlan {
   }
   return { store: true }
 }
+
+// ── decoding a part fetched raw ───────────────────────────────────────────
+
+/**
+ * A body part's bytes as the server sent them, with the transfer encoding
+ * undone. The sync fetches many messages' text parts in one FETCH
+ * (`downloadTextParts` in imap-client.ts) rather than one `client.download`
+ * each — one round trip per message made storing a large mailbox take an
+ * hour — so it decodes what imapflow would have.
+ *
+ * The bytes may be cut at the fetch's byte cap, mid-escape or mid-quartet:
+ * an escape cut short is dropped, never turned into a wrong byte. An unknown
+ * encoding passes through as it is, as 7bit/8bit/binary do.
+ */
+export function decodeTransferEncoding(raw: Uint8Array, encoding: string | undefined): Uint8Array {
+  switch (encoding?.trim().toLowerCase()) {
+    case 'base64':
+      // Whitespace and line breaks are skipped; a cut last quartet decodes
+      // to what it holds.
+      return Buffer.from(Buffer.from(raw).toString('latin1'), 'base64')
+    case 'quoted-printable':
+      return decodeQuotedPrintable(raw)
+    default:
+      return raw
+  }
+}
+
+function hexValue(byte: number | undefined): number {
+  if (byte === undefined) return -1
+  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30
+  if (byte >= 0x41 && byte <= 0x46) return byte - 0x37
+  if (byte >= 0x61 && byte <= 0x66) return byte - 0x57
+  return -1
+}
+
+/** RFC 2045 §6.7, leniently: a stray `=` is kept as it is. */
+function decodeQuotedPrintable(raw: Uint8Array): Uint8Array {
+  const out = new Uint8Array(raw.length)
+  let n = 0
+  for (let i = 0; i < raw.length; i++) {
+    const byte = raw[i]!
+    if (byte !== 0x3D) {
+      out[n++] = byte
+      continue
+    }
+    // A soft line break: `=`, maybe trailing blanks, then the line end.
+    let j = i + 1
+    while (raw[j] === 0x20 || raw[j] === 0x09) j++
+    if (raw[j] === 0x0D && raw[j + 1] === 0x0A) {
+      i = j + 1
+      continue
+    }
+    if (raw[j] === 0x0A) {
+      i = j
+      continue
+    }
+    // `=` (and blanks) at the very end: the cut fell inside a soft break.
+    if (j >= raw.length) break
+    const high = hexValue(raw[i + 1])
+    const low = hexValue(raw[i + 2])
+    if (high >= 0 && low >= 0) {
+      out[n++] = high * 16 + low
+      i += 2
+      continue
+    }
+    // `=4` at the very end: an escape cut short.
+    if (i + 2 >= raw.length) break
+    out[n++] = byte
+  }
+  return out.subarray(0, n)
+}
+
+/**
+ * Decoded bytes as text, in the part's declared charset. WHATWG labels
+ * (`us-ascii`, `latin1`, `gb2312`, `ks_c_5601-1987`, … all resolve); a
+ * charset `TextDecoder` does not know is read as UTF-8 rather than refused —
+ * stored text is for search, and most of it will still match. Bytes that
+ * aren't valid in the charset become U+FFFD.
+ */
+export function decodeCharset(bytes: Uint8Array, charset: string | undefined): string {
+  const label = charset?.trim().replace(/^["']|["']$/g, '').toLowerCase() || 'utf-8'
+  let decoder: TextDecoder
+  try {
+    decoder = new TextDecoder(label)
+  }
+  catch {
+    decoder = new TextDecoder('utf-8')
+  }
+  return decoder.decode(bytes)
+}

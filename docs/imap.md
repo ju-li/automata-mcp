@@ -161,22 +161,30 @@ server is ignoring the search. The result:
 | `unknown` | Not checked yet, or the check could not decide | Server search, as before |
 
 Nothing from the checked emails is stored or logged — only the verdict. Gmail is
-`supported` without checking. The check runs again every 30 days (a day after
-one that could not decide), whenever **Sync now** is pressed, and after the
-credentials change to another mailbox. `get-mailbox-status` reports the verdict,
-and the connection's page warns when it is `unsupported`.
+`supported` without checking. The check runs first as the **Test connection**
+step right after a mailbox is added (in first-run setup and on **Add a
+connection**): it reads the newest INBOX emails live, so it answers in seconds,
+and when the server can't search inside emails it offers **Store email text on
+server** (below) before you connect an AI; when it can, the step moves straight
+on. The sync checks again every 30 days (a day after one that could not
+decide), whenever **Sync now** is pressed, and after the credentials change to
+another mailbox. `get-mailbox-status` reports the verdict, and the connection's
+page warns when it is `unsupported`.
 
 ### Searching inside emails: storing email text
 
 Where the server's own search is not good enough — it can't search at all
 (`unsupported` above), it matches oddly, or you want every folder searched the
-same way — a manager of the connection can turn on **Store email text** under
-**Search inside emails** on its page. The page's warning for an `unsupported`
-server points there. Then:
+same way — a manager of the connection can turn on **Store email text on
+server** under **Manage** on its page (or in the Test connection step when the
+mailbox is added). The page's warning for an `unsupported` server points there.
+While it is on, the storage used shows under Manage, with a link to Billing on
+the hosted service. Then:
 
-- **The sync stores each synced email's text, once, newest first** — a few
-  hundred emails per run in the minute it keeps for this after the headers, so
-  a large mailbox takes hours to cover. The plain-text part is stored, or the
+- **The sync stores each synced email's text, once, newest first** — up to
+  1,000 emails per run, fetched in batches of 50 (a few IMAP commands per
+  batch), so a mailbox of a few thousand emails is covered within minutes of
+  its headers. The plain-text part is stored, or the
   HTML part converted to text; never HTML, never attachments. Downloads use
   `BODY.PEEK`, so nothing is marked read. An email filed in several folders is
   stored once, and a token scoped to any of those folders finds it. Copies

@@ -8,8 +8,9 @@ import { toast } from 'vue-sonner'
  *
  * Built like the database panel, not the messaging ones: there is no pairing
  * and no profile. What it has is the sync's state, the folders with how much of
- * each is synced, email text storage for search (#331), and the owner's
- * controls — change the credentials, sync now, remove the connection.
+ * each is synced, and the owner's controls — change the credentials, sync
+ * now, store email text for search (#331, with its usage beneath), remove the
+ * connection.
  *
  * The health shown is the sync's last outcome, not a login made for this page
  * (see `getImapHealth`), so polling it costs the mail server nothing.
@@ -90,14 +91,18 @@ const storageShare = computed(() => {
   const limit = bodies.value?.limitBytes
   return limit ? Math.min(100, Math.round((bodies.value!.orgBytes / limit) * 100)) : 0
 })
-const { limited } = usePlan()
-
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${Math.round(bytes / 1024 ** 3 * 10) / 10} GB`
-  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2 * 10) / 10} MB`
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${bytes} bytes`
-}
+/** How far storing has got, one line. */
+const storedLine = computed(() => {
+  const usage = bodies.value
+  if (!usage) return ''
+  const searchable = `${usage.stored.toLocaleString()} of ${usage.emails.toLocaleString()} emails searchable`
+  return usage.pending
+    ? `${searchable} · ${usage.pending.toLocaleString()} still being stored, newest first.`
+    : `${searchable}.`
+})
+// Billing is an admin's page (UpgradeLink's rule); nothing to buy without one.
+const { billing } = usePlan()
+const { isAdmin } = useSession()
 
 // A database read on our side only, so a steadier poll than Postgres' is fine;
 // still paused behind a hidden tab.
@@ -248,7 +253,7 @@ async function syncNow() {
           <p class="text-sm text-muted-foreground">
             <template v-if="canManage">
               <span class="font-medium text-foreground">Or store your email text here:</span> turn on
-              <span class="font-medium text-foreground">Store email text</span> under "Search inside emails"
+              <span class="font-medium text-foreground">Store email text on server</span> under Manage
               below, and your assistant can search inside every synced email.
             </template>
             <template v-else>
@@ -262,87 +267,6 @@ async function syncNow() {
         </div>
       </template>
     </NoticeCard>
-
-    <!-- ── email text search (#331) ────────────────────────────────────── -->
-    <section v-if="bodies" class="space-y-3">
-      <h2 class="font-heading text-lg font-semibold">
-        Search inside emails
-      </h2>
-
-      <template v-if="storingText">
-        <p class="text-sm text-muted-foreground tabular-nums">
-          Email text is stored here, encrypted, and your AI assistant searches it.
-          {{ bodies.stored.toLocaleString() }} of {{ bodies.emails.toLocaleString() }} emails are searchable<template v-if="bodies.pending">
-            · {{ bodies.pending.toLocaleString() }} still being stored, newest first
-          </template>.
-        </p>
-        <div v-if="bodies.limitBytes" class="max-w-md space-y-1">
-          <div class="h-2 overflow-hidden rounded-full bg-muted">
-            <div class="h-full rounded-full bg-primary" :style="{ width: `${storageShare}%` }" />
-          </div>
-          <p class="text-xs text-muted-foreground tabular-nums">
-            {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
-            <template v-if="bodies.storedSince">
-              Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} was dropped to make room.
-            </template>
-            <UpgradeLink v-if="limited && bodies.storedSince">
-              for more storage.
-            </UpgradeLink>
-          </p>
-        </div>
-        <p v-else class="text-xs text-muted-foreground tabular-nums">
-          {{ formatSize(bodies.bytes) }} stored for this mailbox.
-        </p>
-        <ConfirmAction
-          v-if="canManage"
-          label="Stop storing email text"
-          title="Stop storing email text?"
-          confirm-label="Stop and delete"
-          :disabled="busy"
-          @confirm="setTextStorage(false)"
-        >
-          The stored text of this mailbox is deleted now. Searching inside emails goes back to your
-          mail server's own search{{ bodySearchUnsupported ? ', which can\'t search inside emails' : '' }}.
-        </ConfirmAction>
-      </template>
-
-      <template v-else>
-        <p class="text-sm text-muted-foreground">
-          <template v-if="bodySearchUnsupported">
-            Your mail server can't search inside emails.
-          </template>
-          <template v-else>
-            Searching inside emails uses your mail server's own search.
-          </template>
-          Store email text here, encrypted, and your AI assistant searches that instead: every synced
-          folder, by whole words and the start of words.
-        </p>
-        <p class="text-xs text-muted-foreground">
-          Only the text is stored, never attachments.
-          <template v-if="bodies.limitBytes">
-            It counts toward your organization's {{ formatSize(bodies.limitBytes) }} of email text storage
-            ({{ formatSize(bodies.orgBytes) }} used); when that is full, the oldest emails' text is dropped first.
-          </template>
-          Turning it off deletes the stored text.
-        </p>
-        <ConfirmAction
-          v-if="canManage"
-          label="Store email text"
-          title="Store this mailbox's email text?"
-          confirm-label="Store email text"
-          :disabled="busy"
-          @confirm="setTextStorage(true)"
-        >
-          Each synced email's text is downloaded from your mail server once, encrypted, and stored
-          here with an encrypted search index, newest emails first. Attachments are not stored, and
-          your emails stay unread on the server. You can turn it off at any time, which deletes the
-          stored text.
-        </ConfirmAction>
-        <p v-else class="text-xs text-muted-foreground">
-          A manager of this connection can turn it on.
-        </p>
-      </template>
-    </section>
 
     <!-- ── folders ─────────────────────────────────────────────────────── -->
     <section class="space-y-3">
@@ -439,9 +363,46 @@ async function syncNow() {
             Sync now
           </Button>
 
+          <MailTextStorageToggle
+            v-if="bodies"
+            :enabled="storingText"
+            :unsupported="bodySearchUnsupported"
+            :limit-bytes="bodies.limitBytes"
+            :org-bytes="bodies.orgBytes"
+            :disabled="busy"
+            @change="setTextStorage"
+          />
+
           <AssignConnectionDialog :id="id" kind="imap" />
 
           <DeleteConnectionDialog :id="id" :label="data?.instance.label" kind="imap" />
+        </div>
+
+        <!-- Email text storage (#331): only while it is on. -->
+        <div v-if="storingText && bodies" class="max-w-md space-y-1.5">
+          <p class="text-sm font-medium">
+            Email text storage
+          </p>
+          <p class="text-sm text-muted-foreground tabular-nums">
+            {{ storedLine }}
+          </p>
+          <template v-if="bodies.limitBytes">
+            <div class="h-2 overflow-hidden rounded-full bg-muted">
+              <div class="h-full rounded-full bg-primary" :style="{ width: `${storageShare}%` }" />
+            </div>
+            <p class="text-xs text-muted-foreground tabular-nums">
+              {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
+              <template v-if="bodies.storedSince">
+                Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} was dropped to make room.
+              </template>
+              <NuxtLink v-if="billing && isAdmin" to="/billing" class="underline underline-offset-2">
+                Upgrade or buy more storage
+              </NuxtLink>
+            </p>
+          </template>
+          <p v-else class="text-xs text-muted-foreground tabular-nums">
+            {{ formatSize(bodies.bytes) }} stored for this mailbox.
+          </p>
         </div>
       </section>
     </template>
