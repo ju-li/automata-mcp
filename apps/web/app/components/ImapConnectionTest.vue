@@ -63,7 +63,7 @@ async function storeText() {
   const ok = await run(
     () => $fetch(`/api/instances/${props.id}/imap/bodies`, { method: 'PATCH', body: { enabled: true } }),
     {
-      success: 'Storing email text. Emails become searchable over the next few minutes, newest first.',
+      success: 'Storing email text. The newest emails become searchable within minutes.',
       failure: 'Could not turn on email text storage',
     },
   )
@@ -80,7 +80,7 @@ async function storeText() {
           Testing your mail server
         </p>
         <p class="text-sm text-muted-foreground">
-          Checking that your AI assistant can search inside your emails. This takes a few seconds.
+          Checking that your AI assistant can search inside your emails. This usually takes a few seconds.
         </p>
       </div>
     </CardContent>
@@ -125,7 +125,7 @@ async function storeText() {
     <NoticeCard title="Could not test the mail server" tone="error">
       <template #description>
         <p class="mt-1 text-sm text-muted-foreground">
-          {{ failure }} The mailbox is connected; this only checked whether its search works inside emails.
+          {{ failure }} The mailbox is connected; this test only checks whether its search can look inside emails.
         </p>
       </template>
     </NoticeCard>

@@ -4,7 +4,7 @@ import type { MailAttachment } from './imap-client'
 import type { McpScope } from './mcp-scope'
 import type { AccountKeys, TokenField } from './message-crypto'
 import { blindQuery, blindTokens, ContentCryptoError, equalityKey, openJson, sealJson } from './message-crypto'
-import { capBodyTokens, storedBodyBytes } from './imap-body-store'
+import { bodyStoreHorizon, capBodyTokens, storedBodyBytes } from './imap-body-store'
 
 /**
  * Reads over what the IMAP sync stored: folders, headers, sync state.
@@ -339,7 +339,11 @@ export interface MailBodyUsage {
   orgBytes: number
   /** The organization's limit in bytes; absent = unlimited. */
   limitBytes?: number
-  /** Received date of the oldest stored text in the organization, once text was dropped for room. */
+  /**
+   * While the organization's storage is full and older mail waits for room
+   * (`bodyStoreHorizon`): the received date of its oldest stored text. Text of
+   * older emails is not kept, dropped or never fetched.
+   */
   storedSince?: string
 }
 
@@ -429,6 +433,14 @@ export async function mailBodyUsage(
   const stored = Number(row.stored)
   const noText = Number(row.no_text)
   const dropped = Number(row.dropped)
+  const orgBytes = Number(totals.org_bytes)
+  const limitBytes = totals.limit_bytes != null ? Number(totals.limit_bytes) : undefined
+  const { horizon } = bodyStoreHorizon({
+    used: orgBytes,
+    ...(limitBytes !== undefined && { limit: limitBytes }),
+    ...(totals.oldest && { oldestStored: totals.oldest }),
+    evicted: totals.evicted,
+  }) as { horizon?: string }
   return {
     enabled,
     emails,
@@ -437,9 +449,9 @@ export async function mailBodyUsage(
     dropped,
     pending: Math.max(0, emails - stored - noText - dropped),
     bytes: Number(row.bytes),
-    orgBytes: Number(totals.org_bytes),
-    ...(totals.limit_bytes != null && { limitBytes: Number(totals.limit_bytes) }),
-    ...(totals.evicted && totals.oldest && { storedSince: totals.oldest }),
+    orgBytes,
+    ...(limitBytes !== undefined && { limitBytes }),
+    ...(horizon && { storedSince: horizon }),
   }
 }
 

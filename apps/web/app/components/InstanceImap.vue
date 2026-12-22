@@ -95,10 +95,13 @@ const storageShare = computed(() => {
 const storedLine = computed(() => {
   const usage = bodies.value
   if (!usage) return ''
-  const searchable = `${usage.stored.toLocaleString()} of ${usage.emails.toLocaleString()} emails searchable`
-  return usage.pending
-    ? `${searchable} · ${usage.pending.toLocaleString()} still being stored, newest first.`
-    : `${searchable}.`
+  const parts = [
+    `${usage.stored.toLocaleString()} of ${usage.emails.toLocaleString()} emails stored`,
+    usage.pending ? `${usage.pending.toLocaleString()} not stored yet` : '',
+    usage.noText ? `${usage.noText.toLocaleString()} without text` : '',
+    usage.dropped ? `${usage.dropped.toLocaleString()} dropped for room` : '',
+  ]
+  return `${parts.filter(Boolean).join(' · ')}.`
 })
 // Billing is an admin's page (UpgradeLink's rule); nothing to buy without one.
 const { billing } = usePlan()
@@ -159,7 +162,7 @@ async function setTextStorage(enabled: boolean) {
     },
     {
       success: enabled
-        ? 'Storing email text. Emails become searchable over the next syncs, newest first.'
+        ? 'Storing email text. The newest emails become searchable within minutes.'
         : 'Stopped storing email text. The stored text was deleted.',
       failure: enabled ? 'Could not turn on email text storage' : 'Could not turn off email text storage',
     },
@@ -250,16 +253,25 @@ async function syncNow() {
             its content, add who sent it, a word from its subject or roughly when it arrived. Your
             assistant narrows the list with those, then reads the candidates to find the one you mean.
           </p>
-          <p class="text-sm text-muted-foreground">
-            <template v-if="canManage">
-              <span class="font-medium text-foreground">Or store your email text here:</span> turn on
-              <span class="font-medium text-foreground">Store email text on server</span> under Manage
-              below, and your assistant can search inside every synced email.
-            </template>
-            <template v-else>
-              A manager of this connection can turn on email text storage, so your assistant can
-              search inside emails.
-            </template>
+          <template v-if="canManage">
+            <p class="text-sm text-muted-foreground">
+              <span class="font-medium text-foreground">Or store your email text here,</span> encrypted,
+              and your assistant can search inside your emails.
+            </p>
+            <!-- The same switch as under Manage, here where the problem is read. -->
+            <MailTextStorageToggle
+              v-if="bodies"
+              :enabled="storingText"
+              unsupported
+              :limit-bytes="bodies.limitBytes"
+              :org-bytes="bodies.orgBytes"
+              :disabled="busy"
+              @change="setTextStorage"
+            />
+          </template>
+          <p v-else class="text-sm text-muted-foreground">
+            A manager of this connection can turn on email text storage, so your assistant can
+            search inside emails.
           </p>
           <p class="text-xs text-muted-foreground">
             Checked {{ ago(mailbox?.sync?.bodySearch?.checkedAt) }}{{ canManage ? '; Sync now checks again.' : '.' }}
@@ -393,7 +405,7 @@ async function syncNow() {
             <p class="text-xs text-muted-foreground tabular-nums">
               {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
               <template v-if="bodies.storedSince">
-                Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} was dropped to make room.
+                Full: text of emails older than {{ new Date(bodies.storedSince).toLocaleDateString() }} isn't kept.
               </template>
               <NuxtLink v-if="billing && isAdmin" to="/billing" class="underline underline-offset-2">
                 Upgrade or buy more storage

@@ -177,8 +177,8 @@ Where the server's own search is not good enough — it can't search at all
 (`unsupported` above), it matches oddly, or you want every folder searched the
 same way — a manager of the connection can turn on **Store email text on
 server** under **Manage** on its page (or in the Test connection step when the
-mailbox is added). The page's warning for an `unsupported` server points there.
-While it is on, the storage used shows under Manage, with a link to Billing on
+mailbox is added). The page's warning for an `unsupported` server carries the
+same switch, so a manager can turn it on from the warning itself. While it is on, the storage used shows under Manage, with a link to Billing on
 the hosted service. Then:
 
 - **The sync stores each synced email's text, once, newest first** — up to

@@ -28,17 +28,18 @@ withDefaults(defineProps<{
       </template>
     </p>
     <p>
-      Store the text of your emails here, encrypted, and your assistant can search all of it: every
-      synced folder, by whole words and the start of words.
+      Store the text of your emails here, encrypted, and your assistant can search inside them in
+      every synced folder, by whole words and the start of words.
     </p>
     <ul class="list-disc space-y-1 pl-5">
-      <li>Emails become searchable over the next few minutes, newest first.</li>
+      <li>The newest emails become searchable within minutes. A large mailbox takes longer to finish.</li>
       <li>Only the text is stored, never attachments. Your emails stay unread on the mail server.</li>
       <li v-if="limitBytes">
-        It uses your organization's email text storage: {{ formatSize(orgBytes ?? 0) }} of
-        {{ formatSize(limitBytes) }} used. When that is full, the oldest emails' text is dropped first.
+        It counts against your organization's email text storage: {{ formatSize(orgBytes ?? 0) }} of
+        {{ formatSize(limitBytes) }} used. When that is full, the oldest emails' text is dropped to make
+        room for new ones.
       </li>
-      <li>Turn it off any time, which deletes the stored text.</li>
+      <li>Turn it off any time; that deletes the stored text.</li>
     </ul>
   </div>
 </template>
