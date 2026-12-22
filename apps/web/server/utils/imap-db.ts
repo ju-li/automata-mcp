@@ -56,6 +56,12 @@ export interface MailFolder {
   specialUse?: string
   /** Skipped folders (All Mail, Junk, Trash, unselectable) are listed but hold no rows. */
   synced: boolean
+  /**
+   * Why a folder the sync would take is not synced: the server selects it
+   * without a UIDVALIDITY (#432), so no message in it can be addressed
+   * reliably. Absent for folders skipped by kind.
+   */
+  notSyncedBecause?: 'no_uidvalidity'
   /** Messages the server reported in the folder at the last sync. */
   serverMessages?: number
   /** Messages synced. Below `serverMessages` while the backfill runs or after it stopped. */
@@ -274,6 +280,7 @@ interface FolderDbRow {
   name: string
   special_use?: string
   synced: boolean
+  unsyncable?: 'no_uidvalidity'
   uidvalidity?: string
   server_messages?: number
   backfill_complete: boolean
@@ -291,7 +298,7 @@ export async function listMailFolders(
 ): Promise<MailFolder[]> {
   const sql = await appDb()
   const rows = await sql<FolderDbRow[]>`
-    SELECT f.path, f.name, f.special_use, f.synced, f.uidvalidity::text AS uidvalidity, f.server_messages,
+    SELECT f.path, f.name, f.special_use, f.synced, f.unsyncable, f.uidvalidity::text AS uidvalidity, f.server_messages,
            f.backfill_complete, f.backfill_stopped, f.last_synced_at,
            count(m.uid) AS synced_messages,
            count(m.uid) FILTER (WHERE NOT ('\\Seen' = ANY(m.flags))) AS unread,
@@ -302,12 +309,15 @@ export async function listMailFolders(
       ${options.allowed ? sql`AND f.path = ANY(${options.allowed}::text[])` : sql``}
       ${options.q ? sql`AND f.path ILIKE ${`%${escapeLike(options.q)}%`}` : sql``}
     GROUP BY f.instance_id, f.path
-    ORDER BY (f.path = 'INBOX') DESC, f.synced DESC, f.path`
+    ORDER BY (f.path = 'INBOX') DESC, (f.synced AND f.unsyncable IS NULL) DESC, f.path`
   return rows.map(row => ({
     path: row.path,
     name: row.name || row.path,
     ...(row.special_use && { specialUse: row.special_use }),
-    synced: row.synced,
+    // Stored rows of a folder gone unsyncable stay in the table, unread, until
+    // the server reports a UIDVALIDITY again: none could be fetched meanwhile.
+    synced: row.synced && !row.unsyncable,
+    ...(row.synced && row.unsyncable && { notSyncedBecause: row.unsyncable }),
     ...(row.server_messages !== undefined && { serverMessages: row.server_messages }),
     syncedMessages: Number(row.synced_messages),
     unread: Number(row.unread),

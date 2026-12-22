@@ -194,3 +194,22 @@ function esearchResults(attributes: Attribute[]): Attribute[] {
   if (typeof keyword === 'string' && keyword.toUpperCase() === 'UID') start++
   return attributes.slice(start)
 }
+
+/**
+ * The open folder's UIDVALIDITY as text, or `undefined` when the server sent
+ * none: the one place every caller reads it (#432).
+ *
+ * imapflow types `uidValidity` as always present, but leaves it unset when the
+ * EXAMINE answer carries no `[UIDVALIDITY n]`, or one it can't parse. QQ Mail
+ * does this for its "Other folders" parent folder. `String()` of that is the
+ * text "undefined", which went into a bigint column and failed every sync run.
+ * RFC 3501 §6.3.1: no UIDVALIDITY means the server keeps no persistent UIDs, so
+ * a UID read from that folder can't be trusted to name the same message later.
+ * Callers skip the folder or refuse; never substitute a placeholder such as 0,
+ * which would hide a later renumbering. Zero is answered as missing too: the
+ * RFC makes it a non-zero number.
+ */
+export function uidValidityOf(mailbox: { uidValidity?: bigint } | false | undefined): string | undefined {
+  const value: unknown = mailbox ? mailbox.uidValidity : undefined
+  return typeof value === 'bigint' && value > 0n ? value.toString() : undefined
+}
