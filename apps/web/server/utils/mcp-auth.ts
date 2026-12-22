@@ -1,6 +1,7 @@
 import { assertNever } from '#shared/connection'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { H3Event } from 'h3'
+import type { PendingQuery, Row, Sql } from 'postgres'
 import type { AppInstance, AppMcpToken, AppUser, OrgLimits, OrgRole } from './app-db'
 import type { McpScope } from './mcp-scope'
 import type { EvolutionCredentials } from './evolution'
@@ -27,6 +28,11 @@ interface McpAuthBase {
   user: AppUser
   instance: AppInstance
   tokenId: string
+  /**
+   * Fingerprint of the token's current secret (`secretStampOf`). Sealed into
+   * media links so rotating the secret kills them; never a credential.
+   */
+  secretStamp: string
   /** Which chats, tables and tools this token may reach. See mcp-scope.ts. */
   scope: McpScope
   /**
@@ -223,43 +229,16 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
   // predicate refuses it anyway. An access token matches an unexpired access
   // row in `app.oauth_tokens` whose grant has an OAuth client.
   const hash = hashMcpToken(token)
-  let record: McpTokenFacts | undefined
-  let instance: AppInstance | undefined
-  try {
-    const sql = await appDb()
-    ;[record] = await sql<McpTokenFacts[]>`
-      SELECT t.id, t.assigned_to, t.instance, t.token_hash, t.expires_at, t.revoked,
-             t.all_chats, t.chat_jids, t.all_tables, t.table_names, t.all_tools, t.tool_names,
-             t.send_disclaimer, t.requested_at, t.approved_at,
-             u.email AS user_email, u.name AS user_name,
-             m.role AS member_role, m.org AS member_org,
-             o.max_connections, o.max_tokens, o.max_tool_calls_per_week,
-             o.record_tool_calls, o.tool_calls_required,
-             EXISTS (
-               SELECT 1 FROM app.instance_assignments a
-               WHERE a.user_id = t.assigned_to AND a.instance = t.instance
-             ) AS assigned,
-             (t.last_used_at IS NULL
-               OR t.last_used_at < now() - ${LAST_USED_RESOLUTION}::interval) AS last_used_due,
-             ${oauth ? sql`ot.hash` : sql`t.token_hash`} AS matched_hash
-      FROM app.mcp_tokens t
-      ${oauth
-        ? sql`JOIN app.oauth_tokens ot ON ot.token_id = t.id AND ot.kind = 'access' AND ot.expires_at > now()`
-        : sql``}
-      LEFT JOIN app.users u ON u.id = t.assigned_to
-      LEFT JOIN app.memberships m ON m.user_id = t.assigned_to
-      LEFT JOIN app.organizations o ON o.id = m.org
-      WHERE ${oauth
-        ? sql`ot.hash = ${hash} AND t.oauth_client_id IS NOT NULL`
-        : sql`t.token_hash = ${hash} AND t.oauth_client_id IS NULL`}
-    `
-    if (record) instance = await getRow<AppInstance>('instances', record.instance)
-  } catch (error) {
-    // Answering 401 here would tell a client its valid token had been revoked
-    // and invite it to throw the token away.
-    console.error('[mcp-auth] could not resolve a token against the app database:', error)
-    throw appDbUnavailable(error)
-  }
+  const found = await loadTokenFacts(sql => ({
+    join: oauth
+      ? sql`JOIN app.oauth_tokens ot ON ot.token_id = t.id AND ot.kind = 'access' AND ot.expires_at > now()`
+      : sql``,
+    where: oauth
+      ? sql`ot.hash = ${hash} AND t.oauth_client_id IS NOT NULL`
+      : sql`t.token_hash = ${hash} AND t.oauth_client_id IS NULL`,
+    matched: oauth ? sql`ot.hash` : sql`t.token_hash`,
+  }))
+  const { record, instance } = found ?? {}
 
   if (!record) return undefined
 
@@ -281,6 +260,86 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
     return undefined
   }
 
+  return authorizeTokenFacts(record, instance)
+}
+
+/**
+ * Resolve the token a sealed media link was minted for, by id, with no secret
+ * presented — `/mcp-media/` only.
+ *
+ * The caller must already hold proof that this server issued a capability for
+ * this token: a link opened by `verifyMediaRef` (AES-256-GCM under the media
+ * key). An id taken from a request in the clear authenticates nothing; never
+ * call this with one. Every rule `resolveMcpAuth` applies after its lookup
+ * applies here too (`authorizeTokenFacts`), so a revoked, expired or unassigned
+ * token's links die with it. An OAuth grant also needs a live session on it —
+ * an unexpired access or refresh token — so a grant whose sessions were all
+ * signed out (refresh-token reuse, UI disconnect) leaves no working link
+ * behind. The link's binding to the token's current secret (`secretStamp`) is
+ * the caller's check.
+ */
+export async function resolveMcpAuthForMediaLink(tokenId: string): Promise<McpAuth | undefined> {
+  const found = await loadTokenFacts(sql => ({
+    join: sql``,
+    where: sql`t.id = ${tokenId} AND (t.oauth_client_id IS NULL OR EXISTS (
+      SELECT 1 FROM app.oauth_tokens ot WHERE ot.token_id = t.id AND ot.expires_at > now()
+    ))`,
+    matched: sql`t.token_hash`,
+  }))
+  if (!found) return undefined
+  return authorizeTokenFacts(found.record, found.instance)
+}
+
+type TokenLookup = (sql: Sql) => { join: PendingQuery<Row[]>, where: PendingQuery<Row[]>, matched: PendingQuery<Row[]> }
+
+/**
+ * The one query behind both lookups: the token row joined (LEFT) to its
+ * holder, membership, organization and assignment, then the instance by
+ * primary key. `undefined` when no row matched. A read that throws is an
+ * outage (503), never a refusal: answering 401 would tell a client its valid
+ * token had been revoked and invite it to throw the token away.
+ */
+async function loadTokenFacts(lookup: TokenLookup): Promise<{ record: McpTokenFacts, instance?: AppInstance } | undefined> {
+  try {
+    const sql = await appDb()
+    const { join, where, matched } = lookup(sql)
+    const [record] = await sql<McpTokenFacts[]>`
+      SELECT t.id, t.assigned_to, t.instance, t.token_hash, t.expires_at, t.revoked,
+             t.all_chats, t.chat_jids, t.all_tables, t.table_names, t.all_tools, t.tool_names,
+             t.send_disclaimer, t.requested_at, t.approved_at,
+             u.email AS user_email, u.name AS user_name,
+             m.role AS member_role, m.org AS member_org,
+             o.max_connections, o.max_tokens, o.max_tool_calls_per_week,
+             o.record_tool_calls, o.tool_calls_required,
+             EXISTS (
+               SELECT 1 FROM app.instance_assignments a
+               WHERE a.user_id = t.assigned_to AND a.instance = t.instance
+             ) AS assigned,
+             (t.last_used_at IS NULL
+               OR t.last_used_at < now() - ${LAST_USED_RESOLUTION}::interval) AS last_used_due,
+             ${matched} AS matched_hash
+      FROM app.mcp_tokens t
+      ${join}
+      LEFT JOIN app.users u ON u.id = t.assigned_to
+      LEFT JOIN app.memberships m ON m.user_id = t.assigned_to
+      LEFT JOIN app.organizations o ON o.id = m.org
+      WHERE ${where}
+    `
+    if (!record) return undefined
+    return { record, instance: await getRow<AppInstance>('instances', record.instance) }
+  }
+  catch (error) {
+    console.error('[mcp-auth] could not resolve a token against the app database:', error)
+    throw appDbUnavailable(error)
+  }
+}
+
+/**
+ * Everything after the lookup: whether the token still works, and the
+ * credential it resolves to. Shared by both lookups so a rule added here holds
+ * for links too.
+ */
+function authorizeTokenFacts(record: McpTokenFacts, instance: AppInstance | undefined): McpAuth | undefined {
   if (record.revoked) return undefined
   // A member's request no manager has approved. Its secret was never shown to
   // anyone, but the row must not authenticate whatever is presented for it.
@@ -335,6 +394,7 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
     user,
     instance,
     tokenId: record.id,
+    secretStamp: secretStampOf(record.token_hash),
     scope: scopeFromRecord(record),
     sendDisclaimer: record.send_disclaimer || undefined,
     limits: {
@@ -403,6 +463,16 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
   }
 
   return auth
+}
+
+/**
+ * A short fingerprint of a token's current secret: the first 16 hex characters
+ * of `token_hash`. It changes whenever the secret does — rotation, or an OAuth
+ * sign-in collecting the token — so a media link carrying it dies then too.
+ * Not a credential: a hash prefix, carried only inside sealed links.
+ */
+function secretStampOf(tokenHash: string): string {
+  return tokenHash.slice(0, 16)
 }
 
 /**
