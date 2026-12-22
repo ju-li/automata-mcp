@@ -62,7 +62,7 @@ export async function provisionTelegramInstance(actor: Actor, input: TelegramPro
   if (server?.dbUrl) await probePgConnection(server.dbUrl, { requireTable: 'telegram.messages' })
 
   // A user's own bridge is the only candidate. Otherwise every deployment bridge
-  // taking new connections, best first (`planNewConnection`).
+  // taking new connections (weight above 0), best first (`planNewConnection`).
   const plan = server ? undefined : await planNewConnection('telegram', deploymentTelegramBridges())
   const candidates: { creds: TelegramAdminCredentials, where: string }[] = []
   if (server) {
@@ -87,7 +87,7 @@ export async function provisionTelegramInstance(actor: Actor, input: TelegramPro
 
   // The first bridge that creates the session gets the connection. One of ours
   // that cannot — down, refusing its key, or without Telegram credentials — is
-  // logged and the next is tried, never a bridge not taking new connections.
+  // logged and the next is tried, never one of weight 0.
   // The answer, when none could, is about the first: the one the plan wanted.
   // A create whose answer was lost (a timeout after the bridge made the session)
   // leaves an unlinked session there, as a failed create always could.

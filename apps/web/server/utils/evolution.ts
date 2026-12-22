@@ -46,7 +46,7 @@ export function deploymentEvolutionServers(): DeploymentEvolutionServer[] {
   const config = useRuntimeConfig()
   serversMemo = memoDeploymentBackends(
     serversMemo,
-    { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl },
+    { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl, weight: config.evolutionWeight },
     extraBackendsText(config.evolutionExtraServers),
     parseEvolutionServers,
   )

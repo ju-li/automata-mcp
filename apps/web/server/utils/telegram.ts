@@ -9,7 +9,7 @@ import {
   extraBackendsText,
   findDeploymentBackend,
   memoDeploymentBackends,
-  newSessionBackends,
+  backendsForNewConnections,
   placeOnDeployment,
   type BackendsMemo,
 } from './deployment-backends'
@@ -67,7 +67,7 @@ export function deploymentTelegramBridges(): DeploymentTelegramBridge[] {
   const config = useRuntimeConfig()
   bridgesMemo = memoDeploymentBackends(
     bridgesMemo,
-    { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl },
+    { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl, weight: config.telegramWeight },
     extraBackendsText(config.telegramExtraBridges),
     parseTelegramBridges,
   )
@@ -420,7 +420,7 @@ export function telegramNotConfiguredMessage(action?: string): string {
 export type BridgeReadiness = 'absent' | 'ready' | 'unconfigured' | 'unreachable'
 
 export async function deploymentBridgeReadiness(): Promise<BridgeReadiness> {
-  const bridges = newSessionBackends(deploymentTelegramBridges())
+  const bridges = backendsForNewConnections(deploymentTelegramBridges())
     .filter(bridge => deploymentBridgeAdminCredentials(bridge))
   if (!bridges.length) return 'absent'
 

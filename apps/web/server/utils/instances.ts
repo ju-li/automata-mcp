@@ -283,7 +283,7 @@ export async function provisionWhatsappInstance(
   if (server?.dbUrl) await probePgConnection(server.dbUrl, { requireTable: '"Message"' })
 
   // A user's own server is the only candidate. Otherwise every deployment
-  // server taking new connections, best first (`planNewConnection`).
+  // server taking new connections (weight above 0), best first (`planNewConnection`).
   const plan = server ? undefined : await planNewConnection('whatsapp', deploymentEvolutionServers())
   const candidates: { creds: EvolutionCredentials, where: string }[] = []
   if (server) {
@@ -308,8 +308,7 @@ export async function provisionWhatsappInstance(
   const name = generateInstanceName()
 
   // The first server that creates the instance gets the connection. One of ours
-  // that cannot is logged and the next is tried, never a server not taking new
-  // connections. When none can, the first one's error is the answer: it is the
+  // that cannot is logged and the next is tried, never one of weight 0. When none can, the first one's error is the answer: it is the
   // server the plan wanted, and the only one there was before several. A create
   // whose answer was lost (a timeout after Evolution made the instance) leaves
   // that instance there, as a failed create always could.

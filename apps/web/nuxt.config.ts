@@ -144,10 +144,14 @@ export default defineNuxtConfig({
     // role behind it must be SELECT-only — see server/utils/evolution-db.ts and
     // docs/whatsapp.md "Reading and searching messages".
     evolutionDatabaseUrl: '',
+    // That server's share of new WhatsApp connections beside the extra servers
+    // below: 1 when unset, 0 takes none. Matters only with extra servers.
+    evolutionWeight: '',
     // More Evolution servers of this deployment, each with its own Redis and
     // Postgres — hosted only; leave unset for a single server. JSON array of
-    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
-    // start. See server/utils/evolution-servers.ts.
+    // { name, url, adminKey, databaseUrl, weight? }; malformed refuses to
+    // start. New connections go to whichever server has the fewest per unit of
+    // weight. See server/utils/evolution-servers.ts.
     evolutionExtraServers: '',
     // What decides whether a WhatsApp connection is looping or stuck when its
     // Evolution server reports its own `health` (the fork from 3.3.0):
@@ -170,10 +174,14 @@ export default defineNuxtConfig({
     // app URL + /api/webhook/telegram; set it where the bridge cannot reach that
     // (in development, http://host.docker.internal:3000/api/webhook/telegram).
     telegramWebhookUrl: '',
+    // That bridge's share of new Telegram connections beside the extra bridges
+    // below: 1 when unset, 0 takes none. Matters only with extra bridges.
+    telegramWeight: '',
     // More bridges of this deployment, each with its own database — hosted
     // only; leave unset for a single bridge. JSON array of
-    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
-    // start. See server/utils/telegram-bridges.ts.
+    // { name, url, adminKey, databaseUrl, weight? }; malformed refuses to
+    // start. New connections go to whichever bridge has the fewest per unit of
+    // weight. See server/utils/telegram-bridges.ts.
     telegramExtraBridges: '',
 
     // IMAP mailboxes: how far back the header sync reaches, per folder, and the

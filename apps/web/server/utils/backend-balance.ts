@@ -1,20 +1,21 @@
 import {
   countConnectionsByBackend,
   describeBackendLoad,
-  newSessionBackends,
-  rankNewSessionBackends,
+  backendsForNewConnections,
+  rankBackendsForNewConnections,
   type BackendCountRow,
   type DeploymentBackend,
 } from './deployment-backends'
 
 /**
  * Which of this deployment's backends a new connection should be created on,
- * best first. The rule is `rankNewSessionBackends` (fewest connections per unit
- * of weight); this file supplies the counts.
+ * best first. The rule is `rankBackendsForNewConnections` (fewest connections per unit
+ * of weight, every backend of weight above 0, the primary included); this file
+ * supplies the counts.
  *
- * With one backend taking new connections — every self-hosted install, and the
- * hosted one until a second entry sets `newSessions` — this answers that one
- * backend without a query, exactly as before there could be several.
+ * With one backend taking new connections — every self-hosted install — this
+ * answers that one backend without a query, exactly as before there could be
+ * several.
  *
  * The count is one grouped read of the app database, never a request to a
  * backend. If it fails the list order is used instead: the create that follows
@@ -31,7 +32,7 @@ export async function planNewConnection<B extends DeploymentBackend>(
   kind: 'whatsapp' | 'telegram',
   backends: readonly B[],
 ): Promise<NewConnectionPlan<B>> {
-  const eligible = newSessionBackends(backends) as B[]
+  const eligible = backendsForNewConnections(backends) as B[]
   if (eligible.length <= 1) return { ranked: eligible }
 
   let rows: BackendCountRow[]
@@ -50,6 +51,6 @@ export async function planNewConnection<B extends DeploymentBackend>(
   }
 
   const counts = countConnectionsByBackend(backends, rows)
-  const ranked = rankNewSessionBackends(backends, counts) as B[]
+  const ranked = rankBackendsForNewConnections(backends, counts) as B[]
   return { ranked, why: describeBackendLoad(ranked, counts) }
 }

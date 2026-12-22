@@ -13,18 +13,20 @@ import assert from 'node:assert/strict'
 import {
   evolutionServerDatabaseSetting,
   evolutionServerPoolKey,
+  evolutionServersDeprecation,
   evolutionServiceLabel,
   parseEvolutionServers,
 } from '../server/utils/evolution-servers.ts'
 import {
+  backendsForNewConnections,
   describeDeploymentBackends,
   extraBackendsText,
   findDeploymentBackend,
-  rankNewSessionBackends,
+  rankBackendsForNewConnections,
 } from '../server/utils/deployment-backends.ts'
 
 // The first server new connections would go to, before any are counted.
-const newSessionBackend = servers => rankNewSessionBackends(servers, new Map())[0]
+const firstChoice = servers => rankBackendsForNewConnections(servers, new Map())[0]
 
 const primary = {
   url: 'http://evolution.internal:8080',
@@ -43,7 +45,7 @@ const extra = (...entries) => JSON.stringify(entries)
 test('unset: one server, taking new connections, named as it always was', () => {
   const servers = parseEvolutionServers(primary, '')
   assert.equal(servers.length, 1)
-  assert.equal(newSessionBackend(servers)?.url, primary.url)
+  assert.equal(firstChoice(servers)?.url, primary.url)
   assert.equal(evolutionServerPoolKey(servers[0]), 'evo:default')
   assert.equal(evolutionServerDatabaseSetting(servers[0]), 'NUXT_EVOLUTION_DATABASE_URL')
   assert.equal(evolutionServiceLabel(servers, servers[0]), 'the Evolution service')
@@ -54,14 +56,18 @@ test('nothing configured: no servers (bring-your-own only)', () => {
   assert.equal(evolutionServerPoolKey(undefined), 'evo:default')
 })
 
-test('registered without newSessions: the primary keeps new connections', () => {
+test('every server takes new connections, the emptiest first, the primary included', () => {
   const servers = parseEvolutionServers(primary, extra(evo2))
-  assert.equal(newSessionBackend(servers)?.name, 'default')
+  assert.deepEqual(backendsForNewConnections(servers).map(s => s.name), ['default', 'evo2'])
+  const rank = counts => rankBackendsForNewConnections(servers, new Map(Object.entries(counts))).map(s => s.name)
+  assert.deepEqual(rank({ default: 400, evo2: 60 }), ['evo2', 'default'])
+  assert.deepEqual(rank({ default: 59, evo2: 60 }), ['default', 'evo2'])
 })
 
-test('newSessions moves new connections; existing rows keep their own server', () => {
-  const servers = parseEvolutionServers(primary, extra({ ...evo2, newSessions: true }))
-  assert.equal(newSessionBackend(servers)?.name, 'evo2')
+test('NUXT_EVOLUTION_WEIGHT=0 drains the primary; existing rows keep their own server', () => {
+  const servers = parseEvolutionServers({ ...primary, weight: '0' }, extra(evo2))
+  assert.equal(firstChoice(servers)?.name, 'evo2')
+  assert.deepEqual(backendsForNewConnections(servers).map(s => s.name), ['evo2'])
   const old = findDeploymentBackend(servers, 'http://evolution.internal:8080/')
   assert.equal(old?.name, 'default')
   assert.equal(old?.adminKey, primary.adminKey)
@@ -90,7 +96,7 @@ test('with several servers the operator is told which to restart, by host', () =
 
 test('a list Nuxt already parsed reads the same as its text', () => {
   // destr turns a JSON-looking NUXT_* value into an array before we see it.
-  const parsed = [{ ...evo2, newSessions: true }]
+  const parsed = [{ ...evo2, weight: 2 }]
   assert.deepEqual(
     parseEvolutionServers(primary, extraBackendsText(parsed)),
     parseEvolutionServers(primary, JSON.stringify(parsed)),
@@ -113,9 +119,22 @@ test('refuses malformed values under Evolution\'s setting names, leaking nothing
   refuses(extra({ ...evo2, databaseUrl: '' }), /server "evo2": "databaseUrl"/)
   refuses(extra({ ...evo2, url: primary.url }), /servers "default" and "evo2" have the same URL/)
   refuses(extra({ ...evo2, databaseUrl: primary.databaseUrl }), /same database; each server owns its own/)
+  refuses(extra({ ...evo2, weight: 0 }), /every server has weight 0 \(with NUXT_EVOLUTION_WEIGHT\)/, { ...primary, weight: 0 })
+  assert.throws(() => parseEvolutionServers({ ...primary, weight: 'x' }, ''), /^Error: NUXT_EVOLUTION_WEIGHT: must be a number from 0 to 100$/)
+  assert.throws(() => parseEvolutionServers({ ...primary, weight: 0 }, ''), /^Error: NUXT_EVOLUTION_WEIGHT: 0 leaves no server for new connections$/)
+})
+
+test('newSessions is deprecated: still starts, ignored, named at boot', () => {
+  const servers = parseEvolutionServers(primary, extra({ ...evo2, newSessions: true }))
+  assert.deepEqual(backendsForNewConnections(servers).map(s => s.name), ['default', 'evo2'])
+  const warning = evolutionServersDeprecation(extra({ ...evo2, newSessions: true }))
+  assert.match(warning, /^NUXT_EVOLUTION_EXTRA_SERVERS: "newSessions" is ignored \(set on "evo2"\)\. Every server, NUXT_EVOLUTION_URL included/)
+  for (const secret of SECRETS) assert.ok(!warning.includes(secret))
+  assert.equal(evolutionServersDeprecation(extra(evo2)), undefined)
 })
 
 test('the boot line names hosts, never keys or database URLs', () => {
-  const line = describeDeploymentBackends(parseEvolutionServers(primary, extra({ ...evo2, newSessions: true })))
-  assert.equal(line, 'default=evolution.internal:8080, evo2=evolution-2.internal:8080 [new connections]')
+  const line = describeDeploymentBackends(parseEvolutionServers({ ...primary, weight: 0 }, extra({ ...evo2, weight: 3 })))
+  assert.equal(line, 'default=evolution.internal:8080 [no new connections], evo2=evolution-2.internal:8080 [weight 3]')
+  for (const secret of SECRETS) assert.ok(!line.includes(secret))
 })
