@@ -32,6 +32,7 @@ interface MailFolderRow {
   name: string
   specialUse?: string
   synced: boolean
+  notSyncedBecause?: 'no_uidvalidity'
   serverMessages?: number
   syncedMessages: number
   unread: number
@@ -108,6 +109,7 @@ useIntervalFn(() => {
 }, 15_000)
 
 function folderProgress(folder: MailFolderRow): string {
+  if (folder.notSyncedBecause === 'no_uidvalidity') return 'Not synced · the mail server gives this folder no stable message ids'
   if (!folder.synced) return 'Not synced'
   const synced = folder.syncedMessages.toLocaleString()
   if (folder.history.complete) return `${synced} synced`

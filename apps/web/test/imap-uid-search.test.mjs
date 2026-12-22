@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import { afterEach, test } from 'node:test'
 import { ImapFlow } from 'imapflow'
-import { boundedUidSearch, UidCollector } from '../server/utils/imap-uid-search.ts'
+import { boundedUidSearch, UidCollector, uidValidityOf } from '../server/utils/imap-uid-search.ts'
 
 /*
  * The ceiling on what a user-chosen mail server may answer a search with
@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 /** A client with a folder open on a server whose SEARCH answers are `answer(tag, criteria)`. */
-async function connect(answer, completion = 'OK done') {
+async function connect(answer, completion = 'OK done', examine = '* OK [UIDVALIDITY 1] x\r\n') {
   const searches = []
   const server = createServer((socket) => {
     let buffered = ''
@@ -32,7 +32,7 @@ async function connect(answer, completion = 'OK done') {
         let done = 'OK done'
         if (command.startsWith('LIST')) socket.write('* LIST () "/" INBOX\r\n')
         if (command.startsWith('EXAMINE')) {
-          socket.write('* 4294967295 EXISTS\r\n* OK [UIDVALIDITY 1] x\r\n* OK [UIDNEXT 4294967295] x\r\n')
+          socket.write(`* 4294967295 EXISTS\r\n${examine}* OK [UIDNEXT 4294967295] x\r\n`)
         }
         if (command.startsWith('UID SEARCH')) {
           searches.push(command)
@@ -144,4 +144,19 @@ test('only UIDs a server can assign are read', () => {
   collector.add(7)
   collector.addSet('*,0:3,5:*,9:8,4294967295')
   assert.deepEqual(collector.uids(), [7, 8, 9, 4294967295])
+})
+
+test('uidValidityOf: the folder UIDVALIDITY, or undefined when the server sent none or a bad one (#432)', async () => {
+  const sent = await connect(() => [], 'OK done', '* OK [UIDVALIDITY 1700000000] x\r\n')
+  assert.equal(uidValidityOf(sent.client.mailbox), '1700000000')
+  // QQ Mail's "Other folders": opened, but no UIDVALIDITY in the answer.
+  const none = await connect(() => [], 'OK done', '')
+  assert.equal(none.client.mailbox.uidValidity, undefined)
+  assert.equal(uidValidityOf(none.client.mailbox), undefined)
+  const garbled = await connect(() => [], 'OK done', '* OK [UIDVALIDITY abc] x\r\n')
+  assert.equal(uidValidityOf(garbled.client.mailbox), undefined)
+  const zero = await connect(() => [], 'OK done', '* OK [UIDVALIDITY 0] x\r\n')
+  assert.equal(uidValidityOf(zero.client.mailbox), undefined)
+  assert.equal(uidValidityOf(false), undefined)
+  assert.equal(uidValidityOf(undefined), undefined)
 })

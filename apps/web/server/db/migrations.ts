@@ -1274,7 +1274,20 @@ export const APP_MIGRATIONS: AppMigration[] = [
     `,
   },
   {
-    name: '0040_mail_bodies',
+    name: '0040_mail_folder_unsyncable',
+    sql: /* sql */ `
+      -- A folder the server selects without a UIDVALIDITY (#432: QQ Mail's
+      -- parent "Other folders"). RFC 3501 6.3.1: no UIDVALIDITY means the
+      -- server keeps no persistent UIDs, so nothing synced from it could be
+      -- verified later. The sync records why and leaves the folder alone,
+      -- rather than failing the connection's every run; cleared the run the
+      -- server reports one.
+      ALTER TABLE app.mail_folders
+        ADD COLUMN IF NOT EXISTS unsyncable text CHECK (unsyncable IN ('no_uidvalidity'));
+    `,
+  },
+  {
+    name: '0041_mail_bodies',
     sql: /* sql */ `
       -- Email text stored so it can be searched (#331), only for connections
       -- whose owner turned it on (mail_sync_state.store_bodies). One row per

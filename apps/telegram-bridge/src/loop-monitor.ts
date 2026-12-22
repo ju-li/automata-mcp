@@ -27,8 +27,11 @@ import { constants, monitorEventLoopDelay, PerformanceObserver } from 'node:perf
 const TICK_MS = 500
 const STALL_LOG_MS = 1_000
 const SUMMARY_MS = 60_000
-const SUMMARY_MAX_MS = 250
-const SUMMARY_GC_MS = 1_000
+// Measured on hosted Telegram-2 (~290 sessions), Dec 2026: a healthy minute
+// spends 1–2 s in GC and peaks at 100–700 ms of lag. Below these the summary
+// would log nearly every minute.
+const SUMMARY_MAX_MS = 1_000
+const SUMMARY_GC_MS = 3_000
 // monitorEventLoopDelay's samples include its own sampling interval: an idle
 // loop reads RESOLUTION_MS, not 0. Subtracted so the log reads as lag.
 const RESOLUTION_MS = 20
