@@ -886,12 +886,15 @@ them. `download-whatsapp-media` fetches the file by the chat's `jid` and the mes
 - **Small files inline, larger ones by link.** Up to `NUXT_MEDIA_INLINE_MAX_BYTES`
   (5 MiB) the file is in the tool result — images as images, anything else as an
   embedded file. Up to `NUXT_MEDIA_MAX_BYTES` (25 MiB) the tool returns a `url`
-  under `/mcp-media/` instead: signed, valid ten minutes, and followed only with
-  the **same** connector token in the `Authorization` header, after the same
-  scope checks run again. It holds no bytes; following it downloads the file
-  then. Larger files are refused, quoting the size when it is known. The link needs a client that can send that header: one that puts the token in
-  the URL path (`/mcp/<token>`) cannot follow it and should ask for
-  `delivery: "inline"`. Links need `NUXT_PUBLIC_APP_URL`; they are sealed with
+  under `/mcp-media/` instead: sealed, valid ten minutes, and followed with a
+  plain GET — no header, so ChatGPT and connectors with the token in their URL
+  can use it too. The link is the credential for that one file only: following
+  it re-runs the token's checks (still live, holder still reaches the
+  connection, download tool still granted, chat in scope), and revoking or
+  rotating the token kills every link it minted. Anyone who sees the link in
+  those ten minutes can download the file, so treat it like the file. It holds
+  no bytes; following it downloads the file then. Larger files are refused,
+  quoting the size when it is known. Links need `NUXT_PUBLIC_APP_URL`; they are sealed with
   `NUXT_MEDIA_URL_SECRET`, or a random key per process when it is unset (links
   then end on restart; set it for several replicas). The hosted offering issues
   no links without it. Behind a proxy that only

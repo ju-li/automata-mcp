@@ -319,7 +319,7 @@ Full rules: `docs/internals/media.md`. **Read before touching** `media.ts`, `wha
 - Download tools opt-in (`optIn: true`), never granted by `all_tools`; gate reads flag from tool's own closure.
 - WhatsApp: message looked up inside scoped chats, sent to Evolution under full key; decoded bytes checked against `fileSha256` (409). Media reference must stay on WhatsApp hosts (`mediaReferenceIsSafe`), else 422.
 - Memory bounded before bytes held: caps, streamed base64 decode, slots (3/process, 1/connection, 429 never queued) held until delivered.
-- Signed URL ≠ bearer credential: sealed, 10 min, same token required in header; hosted needs `NUXT_MEDIA_URL_SECRET`. Nothing stored.
+- Signed URL = bearer capability for one file: sealed, 10 min, no header (ChatGPT/path-token clients); token resolved by id from the sealed ref, every token check re-run, secret fingerprint must match (rotation kills links); hosted needs `NUXT_MEDIA_URL_SECRET`. Nothing stored.
 - Paired constants (bridge `MEDIA_MAX_BYTES` = `BRIDGE_MEDIA_MAX_BYTES`, media deadlines) — change both.
 
 ## MCP rate limits

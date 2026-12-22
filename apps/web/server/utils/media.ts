@@ -16,11 +16,17 @@ import { assertNever } from '#shared/connection'
  * URL holds no bytes either: following it fetches the file again, after the
  * same checks the tool ran.
  *
- * **A signed URL is not a bearer credential.** It is a short-lived claim
- * ("this token may fetch this message's media until T"), and the route still
- * requires the very token it was minted for in the `Authorization` header, then
- * re-checks that token's tool and chat scope. A URL copied out of a transcript
- * is useless without the token; a token without a fresh URL can call the tool.
+ * **A signed URL is a narrow bearer capability.** It is a sealed claim ("this
+ * token may fetch this message's media until T"), and holding it is enough:
+ * clients that cannot attach an `Authorization` header to a plain GET
+ * (ChatGPT, path-token connectors) must be able to follow it. What it grants is
+ * one message's file for ten minutes, never the connection: the route resolves
+ * the token it was minted for and re-runs every check the tool ran (token live,
+ * holder still reaches the connection, tool granted, chat in scope), and the
+ * link carries a fingerprint of the token's secret, so rotating the token, or
+ * revoking it, kills every link it minted. Whoever can read the link (a chat
+ * transcript) could already read the tool result it came in — the message
+ * itself. The path is redacted from logs like `/mcp/<token>`.
  *
  * **Memory is bounded before bytes are held.** A sender's reported size is a
  * claim, so Evolution's answer (one JSON body with the whole file as base64) is
@@ -160,9 +166,9 @@ export function mediaUrlResult(meta: Record<string, unknown>, url: string, expir
         delivery: 'url',
         url,
         expiresAt: expiresAt.toISOString(),
-        howToFetch: 'GET the url with the same Authorization: Bearer header as this MCP connection, '
-          + 'before expiresAt. It works only for this connector token, and not for a client that '
-          + 'puts the token in the URL path; such a client should ask for delivery: "inline".',
+        howToFetch: 'GET the url before expiresAt; no header is needed. It fetches only this file, '
+          + 'and only while this connector token still may. Treat it like the file itself: anyone '
+          + 'holding the url until then can download it.',
       }, null, 2),
     }],
   }
@@ -551,13 +557,15 @@ function safeJson(text: string): unknown {
 
 /** What a signed URL claims. Short keys: it rides in a URL path. */
 export interface MediaRef {
-  v: 1
+  v: 2
   /** Connection kind. */
   k: MediaKind
   /** Connection (instance) id. */
   i: string
-  /** Token id the URL was minted for; only that token may follow it. */
+  /** Token id the URL was minted for; the link works only while that token does. */
   t: string
+  /** The token's `secretStamp` at minting: a rotated secret no longer matches. */
+  s: string
   /** Chat: a WhatsApp JID, or a Telegram marked chat id. */
   c: string
   /** Message id: WhatsApp's key id, or Telegram's numeric id as a string. */
@@ -592,7 +600,7 @@ export function signMediaUrl(ref: Omit<MediaRef, 'v' | 'e'>, now = Date.now()): 
   const appUrl = String(useRuntimeConfig().public.appUrl ?? '').trim().replace(/\/+$/, '')
 
   const expiresAt = new Date(now + MEDIA_URL_TTL_SECONDS * 1000)
-  const full: MediaRef = { v: 1, ...ref, e: Math.floor(expiresAt.getTime() / 1000) }
+  const full: MediaRef = { v: 2, ...ref, e: Math.floor(expiresAt.getTime() / 1000) }
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', sealingKey(), iv)
   const sealed = Buffer.concat([cipher.update(JSON.stringify(full), 'utf8'), cipher.final()])
@@ -603,8 +611,8 @@ export function signMediaUrl(ref: Omit<MediaRef, 'v' | 'e'>, now = Date.now()): 
 export type MediaRefCheck =
   | { ok: true, ref: MediaRef }
   | { ok: false, reason: 'invalid' }
-  /** Genuine (it opened) but past its expiry: the ref, so the route can tell only its own token. */
-  | { ok: false, reason: 'expired', ref: MediaRef }
+  /** Genuine (it opened) but past its expiry. */
+  | { ok: false, reason: 'expired' }
 
 /** Open a sealed blob: authenticated decryption, then shape, then expiry. */
 export function verifyMediaRef(blob: string | undefined, now = Date.now()): MediaRefCheck {
@@ -622,12 +630,13 @@ export function verifyMediaRef(blob: string | undefined, now = Date.now()): Medi
   catch {
     return { ok: false, reason: 'invalid' }
   }
-  if (ref?.v !== 1 || (ref.k !== 'whatsapp' && ref.k !== 'telegram')
-    || typeof ref.i !== 'string' || typeof ref.t !== 'string' || typeof ref.c !== 'string'
+  if (ref?.v !== 2 || (ref.k !== 'whatsapp' && ref.k !== 'telegram')
+    || typeof ref.i !== 'string' || typeof ref.t !== 'string' || typeof ref.s !== 'string'
+    || typeof ref.c !== 'string'
     || typeof ref.m !== 'string' || typeof ref.e !== 'number') {
     return { ok: false, reason: 'invalid' }
   }
-  if (ref.e * 1000 <= now) return { ok: false, reason: 'expired', ref }
+  if (ref.e * 1000 <= now) return { ok: false, reason: 'expired' }
   return { ok: true, ref }
 }
 
