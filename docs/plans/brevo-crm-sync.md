@@ -182,14 +182,18 @@ a second one.
 | `PLAN` | `organizations.plan_label` (`Free`, `Pro`, `Pro (trial)`) | text |
 | `LAST_MCP_USE` | UTC day of `max(mcp_tokens.last_used_at)` over the user's tokens on their organization's connections; gated by Telemetry | date |
 | `ORG_LAST_MCP_USE` | the same over every token in the organization; gated by Telemetry | date |
+| `PRO_ENDED_ON` | UTC day of `max(ended_at)` over the organization's `cloud.stripe_subscriptions`, only while it is not on Pro | date |
+| `PRO_EVER_PAID` | any of those subscriptions has `first_paid_at` | boolean |
 
 That is the whole list. The rule from `hosted-events.ts` extends to Brevo:
 never send connection kinds or counts, hosts, chat, folder or table names,
 token data, or anything else from `instances`. Of usage, only the two dates
 above (decided 2026-11-12, for winback campaigns), and only while the
 organization's Telemetry is on (`tool_calls_required OR record_tool_calls`);
-off, they are cleared in Brevo. No counts, tool names or reasons. Adding a
-field later is a decision recorded in this file, not a one-line change.
+off, they are cleared in Brevo. No counts, tool names or reasons. Of billing
+history, only `PRO_ENDED_ON` and `PRO_EVER_PAID` (decided 2026-12-23, below).
+Adding a field later is a decision recorded in this file, not a one-line
+change.
 
 The dates are synced by a daily pass (`crm-activity.ts`), not by the outbox: a
 call writes no event, and neither does turning Telemetry off. The pass compares
@@ -395,6 +399,34 @@ There is no test framework (see `CLAUDE.md`). `pnpm typecheck` and
   list only.
 - **Names:** the whole name in `FULL_NAME`, never split.
 - **Privacy policy:** updated to name Brevo as a sub-processor.
+- **"Pro ended" date (2026-12-23).** `PRO_ENDED_ON` (date) and `PRO_EVER_PAID`
+  (boolean), for a daily winback filter: "`PLAN` is Free and `PRO_ENDED_ON` is
+  N days ago". Why: Brevo holds only the current `PLAN`, so a customer who left
+  Pro and a user who never upgraded both read `Free`, and our Brevo account has
+  no "attribute changed" trigger to catch the move. `PRO_EVER_PAID` lets the
+  filter separate paying customers from trial-only churn without another
+  deploy.
+  - **Live read, not payload:** `subscriptionHistory()` in `crm.ts`, part of
+    `loadUsers()`, so the consumer, the daily activity pass and the backfill
+    send the same thing. Source `cloud.stripe_subscriptions` (never deleted),
+    matched on `organization_id`, falling back to the organization's
+    `stripe_customer_id` where that is NULL.
+  - **Date:** UTC day of the latest `ended_at`, only while the organization's
+    `subscription_status` is not in `PRO_STATUSES` (imported from `plans.ts`).
+    `incomplete_expired` subscriptions are left out: their first payment never
+    went through, so they never held Pro. No subscription rows, no date.
+  - **Sending:** `PRO_ENDED_ON` follows the activity dates — always sent,
+    `""` when absent, so a resubscribe clears it; left out on create.
+    `PRO_EVER_PAID` is always sent, true or false.
+  - **No new event.** A cancellation or resubscribe changes `plan_label`, and
+    `syncOrg` writes `plan.changed` (which names every member) in the same
+    transaction as the subscription rows, so the consumer's live read already
+    sees the new `ended_at`. Organizations that left Pro before the deploy get
+    the date from one run of `pnpm cloud:crm-backfill`.
+  - **Known gaps:** a subscription that leaves Pro without ending (`unpaid`,
+    `paused`) has no `ended_at`, so no date (or an older subscription's); a
+    `first_paid_at` found by a later reconcile writes no event, so it reaches
+    the contact with that user's next event or the next backfill.
 
 ## Open question
 
@@ -427,7 +459,8 @@ Where the build differs from, or adds to, the design above:
 - **Attributes a user does not have are left out**, rather than sent empty, so
   an update never clears `SIGNUP_PLAN` or `INVITED`. The activity dates are the
   exception: sent as `""` (`CLEARED`) when absent, so a date never outlives
-  Telemetry being turned off.
+  Telemetry being turned off. `PRO_ENDED_ON` follows the same rule, so it never
+  outlives a resubscribe; `PRO_EVER_PAID` is always sent, true or false.
 - **No `upsertContacts` function.** The Brevo calls live on the `Crm` class in
   `crm.ts` (`upsert`, `upsertOrSkip`, `deleteContactOrSkip`); the consumer and the
   backfill both call `upsertOrSkip`.
