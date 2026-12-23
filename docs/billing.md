@@ -514,6 +514,12 @@ Under **Settings → Billing → Customer portal**:
 - **Do not allow:** changing quantities or switching plans. Seats follow
   membership, and the app resets any quantity edited by hand.
 
+Checkout refuses prepaid cards (`funding_types_blocked: ['prepaid']` on the
+session), so a trial can't start on a throwaway card. That restriction covers
+Checkout only: the portal's "update payment method" accepts any card. To close
+that too, add a Radar rule under **Radar → Rules**:
+`Block if :card_funding: = 'prepaid'` (custom rules need Radar for Fraud Teams).
+
 ### 4. Turn on Stripe's own emails
 
 Under **Settings → Billing → Subscriptions and emails**, enable:
