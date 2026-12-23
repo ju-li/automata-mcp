@@ -36,6 +36,7 @@
     "test:oauth": "node --test apps/web/test/oauth-rules.test.mjs",
     "test:crypto": "node --test apps/web/test/message-crypto.test.mjs",
     "test:free-refs": "node --test apps/web/test/free-refs.test.mjs",
+    "test:crm": "node --test apps/cloud/test/crm.test.ts",
     "bridge:dev": "pnpm --filter telegram-bridge dev",
     "bridge:typecheck": "pnpm --filter telegram-bridge typecheck",
     "cloud:dev": "pnpm --filter cloud dev",

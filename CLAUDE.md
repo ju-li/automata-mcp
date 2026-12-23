@@ -75,6 +75,7 @@ pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verd
 pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)
 pnpm test:crypto          # content encryption + blind-index tokenizer vs test/vectors (node --test; UPDATE_VECTORS=1 only with a version bump)
 pnpm test:free-refs       # scope walker behind check:build: unbound names reported, real bindings not (node --test)
+pnpm test:crm             # Brevo contact's PRO_ENDED_ON / PRO_EVER_PAID; query cases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm build            # production build -> apps/web/.output/
 pnpm check:build      # after build: refuse a server bundle calling a name nothing declares (also runs in the Dockerfile)
 pnpm listings:check   # directory listings agree with package.json version + tool names

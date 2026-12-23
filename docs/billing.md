@@ -389,10 +389,14 @@ A contact is keyed on the user's id (Brevo's `ext_id`), so an email change updat
 | `PLAN` | the organization's current plan (`Free`, `Pro`, `Pro (trial)`) |
 | `LAST_MCP_USE` | the UTC day of the user's last MCP call on their organization's connections; empty if none, or while Telemetry is off |
 | `ORG_LAST_MCP_USE` | the same for anyone in their organization |
+| `PRO_ENDED_ON` | the UTC day the organization's most recent Stripe subscription ended; empty while it is on Pro (`trialing`, `active`, `past_due`) or never subscribed. A checkout whose first payment never went through (`incomplete_expired`) does not count |
+| `PRO_EVER_PAID` | whether any of the organization's subscriptions was ever paid (`first_paid_at` set, see "Revenue data"): `true` for a paying customer who left, `false` for trial-only churn |
 
 That is the whole list. Nothing about connections or tokens is sent, and of usage only those two dates. They follow the organization's **Telemetry** switch (always on for Free, the admin's choice on Pro): while it is off they are not sent, and a date already in Brevo is cleared. The service creates any missing attribute when it starts, and refuses to start the sync if one exists with a different type.
 
-Promo campaigns for Free users only: filter on `PLAN` equals `Free`. Winback: filter on `ORG_LAST_MCP_USE` older than N days (empty = never used, or Telemetry off).
+Promo campaigns for Free users only: filter on `PLAN` equals `Free`. Winback of customers who left Pro: filter on `PLAN` equals `Free` and `PRO_ENDED_ON` N days ago, adding `PRO_EVER_PAID` is true for paying customers only (false = left during the trial). `PLAN` equals `Free` alone can't tell them apart from users who never upgraded, and Brevo has no "attribute changed" trigger, so a daily filter on the date is the way. Inactive users: filter on `ORG_LAST_MCP_USE` older than N days (empty = never used, or Telemetry off).
+
+**The billing attributes follow plan changes.** A cancellation and a resubscribe each write `plan.changed`, in the same transaction as the subscription rows, so the contact of every member gets the date set, or cleared, within a pass. `PRO_ENDED_ON` is cleared (`""`) on resubscribe, like the activity dates, so a paying customer never stays in a winback filter. Nothing else moves them: a `first_paid_at` found by a later reconcile reaches the contact with that user's next event, or the next backfill.
 
 **Activity dates are synced daily, not per event.** A call writes no outbox event, and neither does turning Telemetry off. Once per UTC day (checked every ten minutes, so a restart or a pause resumes soon) the service compares each member's current dates with what it last sent (`cloud.crm_last_use`) and updates only the contacts that differ, through the same upsert as everything else. `cloud.daily_jobs` holds the finished day and a lease, so replicas run it once. The first run after deploying sends every user who has ever made a call. Event-driven updates carry the current dates too.
 
@@ -466,6 +470,7 @@ pnpm cloud:crm-backfill       # locally, with the variables in the root .env
 - It is safe to rerun, and safe to run while the service is running. An account that already has a contact is updated, and updates never touch lists.
 - New contacts go on the product list, and on the marketing list only when the account ticked the box at signup. Accounts from before the checkbox were never asked, so none of them reach it.
 - It sends no `SIGNUP_PLAN` or `INVITED`, because none were recorded for these accounts.
+- **Run it once after deploying a new attribute.** Contacts only change when an event names their user, so an attribute added later stays empty on every existing contact until then. `PRO_ENDED_ON` / `PRO_EVER_PAID`: organizations that left Pro before the deploy write no new `plan.changed`, so their members get the date only from the backfill.
 
 ### When Brevo says no
 
