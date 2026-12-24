@@ -52,7 +52,7 @@ function detail(row: WebhookDeliveryRow): string {
             <TableRow>
               <TableHead>Message sent</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Details</TableHead>
+              <TableHead>Status description</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
