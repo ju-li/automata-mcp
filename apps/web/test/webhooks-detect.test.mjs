@@ -81,6 +81,7 @@ before(async () => {
     CREATE TABLE "Message" (id text PRIMARY KEY DEFAULT gen_random_uuid()::text, key jsonb NOT NULL,
       "messageType" varchar(100) NOT NULL, message jsonb NOT NULL, "messageTimestamp" integer NOT NULL, "instanceId" text NOT NULL);
     CREATE INDEX message_instance_ts_idx ON "Message" ("instanceId", "messageTimestamp" DESC);
+    CREATE INDEX "Message_instanceId_keyId_idx" ON "Message" ("instanceId", (key->>'id'));
   `)
 })
 
@@ -147,6 +148,29 @@ test('a sweep queues received messages once and starts sending; the rest is left
   assert.deepEqual(sent, [hook])
   assert.deepEqual(await sweep(), { connections: 1, queued: 0 })
   assert.deepEqual(sent, [hook])
+})
+
+test('an HD photo is one event, album photos are one each', options, async () => {
+  const hook = await webhook()
+  const linked = (associationType, parent) => ({
+    messageContextInfo: { messageAssociation: { associationType, parentMessageKey: { id: parent } } },
+  })
+  const copy = (type, parent, media = { imageMessage: {} }) => ({
+    type: 'associatedChildMessage', content: { ...linked(type, parent), associatedChildMessage: { message: media } },
+  })
+  await message('photo', 0, { type: 'imageMessage', content: { imageMessage: {} } })
+  await message('photo-hd', 0, copy(10, 'photo'))
+  await message('photo-motion', 0, copy(12, 'photo', { videoMessage: {} }))
+  await message('video', 0, { type: 'videoMessage', content: { videoMessage: {} } })
+  await message('video-hd', 0, copy(5, 'video', { videoMessage: {} }))
+  await message('orphan-hd', 0, copy(10, 'never-arrived'))
+  await message('other', 0, { type: 'imageMessage', content: { imageMessage: {} }, instance: 'someone-else' })
+  await message('orphan-here', 0, copy(10, 'other'))
+  await message('album', 0, { type: 'albumMessage', content: { albumMessage: {} } })
+  await message('album-1', 0, { type: 'imageMessage', content: { ...linked(1, 'album'), imageMessage: {} } })
+  await message('album-2', 0, { type: 'imageMessage', content: { ...linked(1, 'album'), imageMessage: {} } })
+  await sweep()
+  assert.deepEqual(await queued(hook), ['album-1', 'album-2', 'orphan-hd', 'orphan-here', 'photo', 'video'])
 })
 
 test('nothing sent before the webhook started, so a history import queues nothing', options, async () => {

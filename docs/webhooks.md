@@ -68,6 +68,10 @@ and a slow workflow that answers at the end is taken for a failure and sent agai
 Not sent: messages from the account itself, edits, reactions, deletions and
 status updates.
 
+A photo or video sent in HD reaches WhatsApp as two messages, a standard copy and
+an HD one. Only the standard copy is sent to your URL. Photos sent together as an
+album are one delivery each.
+
 ## What to expect
 
 - **Usually within a second or two.** If WhatsApp's event is lost, within about a
