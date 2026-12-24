@@ -8,9 +8,23 @@ our fork of Evolution API
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
 older releases and issue links use those names). Every file that names it pins its digest:
 `docker-compose.yml`, `docker-compose.dev.yml`, `docker/aio/Dockerfile` and
-[deploy-railway.md](deploy-railway.md). A bring-your-own Evolution server can
-still be stock `evoapicloud/evolution-api` 2.3.7, so the app works with both.
-Where this page says "2.3.7", the fork behaves the same unless listed here.
+[deploy-railway.md](deploy-railway.md). A bring-your-own Evolution server, or
+a self-hosted deployment that never switched images, can still be stock
+`evoapicloud/evolution-api` 2.3.7, so the app works with both for now. Where
+this page says "2.3.7", the fork behaves the same unless listed here.
+
+**Stock Evolution API is deprecated: Automata 2 works only with the fork.** The
+app depends more on what the fork does with each release (below), and keeping
+every rule working on stock as well holds that back. Until then a deployment
+whose Evolution server is still stock keeps working, and says so: at startup
+the web service logs `[evolution] the Evolution server at <host> runs stock
+Evolution API <version>…`, and every WhatsApp dashboard on that server shows
+"Automata 2 drops support for Evolution API". To switch, point the Evolution
+service at the image and digest `docker-compose.yml` pins; on a large message
+table, follow "Moving from stock Evolution 2.3.7" first. The check reads the
+server's root answer (`GET /`): the fork from 3.6.11 names itself there, and
+every fork release is 3.x while stock is 2.x. A server it can't read gets no
+warning.
 
 What the fork changes, and why we run it:
 

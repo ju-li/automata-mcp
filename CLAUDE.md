@@ -59,6 +59,7 @@ pnpm test:analytics   # PostHog privacy options + URL scrubbing (node --test)
 pnpm test:throttle    # sign-in/code throttles can't be flushed (node --test)
 pnpm test:telegram-bridges  # which Telegram bridges are the deployment's (node --test)
 pnpm test:evolution-servers # which Evolution servers are the deployment's (node --test)
+pnpm test:evolution-flavour # stock Evolution API vs our fork from the root answer (node --test)
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
@@ -390,7 +391,8 @@ Per-version fork notes: `docs/internals/evolution-fork.md`. **Read before** Evol
 
 - Ours = `automata-whatsapp-server` 3.6.11 (was `evolution-api-reforged`; old PRs, issues, logs use that name), pinned `tag@sha256` in both compose files, `docker/aio/Dockerfile` `FROM`, `docs/deploy-railway.md` — change all four together.
 - Extra servers (`NUXT_EVOLUTION_EXTRA_SERVERS`, hosted): row → server by stored `base_url`; own key, DB, Redis; malformed = refuse to start; never remove an entry rows point at.
-- BYO servers may be stock `evoapicloud/evolution-api` 2.3.7: new code works on both; every "2.3.7" rule still binds.
+- BYO servers, and self-hosted deployments that never switched images, may be stock `evoapicloud/evolution-api` 2.3.7: new code works on both; every "2.3.7" rule still binds — until v2, which supports the fork only.
+- Stock deprecation warning: `identifyEvolution()` (`evolution-flavour.ts`, import-free, `pnpm test:evolution-flavour`) reads root `GET /`: message names "Automata WhatsApp Server" (fork ≥ 3.6.11) or major ≥ 3 → fork, major ≤ 2 → stock, else unknown (never warn). `deployment-evolution-flavour.ts` caches per deployment server (1 h; unknown retried 5 min), **never awaited on a request** — `stockEvolutionOf` returns memory and kicks a background check; boot plugin `evolution-flavour-check.ts` primes it (5 tries, 1 min apart, unref'd timers) and logs once per server per process. Status route adds `stockEvolution`; `StockEvolutionNotice` on WhatsApp dashboard, same wording for every role (fix = operator's). BYO servers not checked (they have `OwnServerNotice`).
 - Image bump = re-verify checklists in `docs/internals/whatsapp-reads.md` ("Bumping pinned Evolution image") and `docs/internals/whatsapp-state.md`.
 
 ## History arrives once, at pairing

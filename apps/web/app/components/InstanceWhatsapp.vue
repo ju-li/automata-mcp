@@ -32,6 +32,8 @@ const emit = defineEmits<{ paired: [], gone: [] }>()
 interface StatusResponse {
   instance: PublicInstanceRow
   state: ConnectionState
+  /** This deployment's Evolution server runs stock Evolution API, gone in Automata 2. */
+  stockEvolution?: { version?: string }
   /** Was connected, and Evolution's live socket no longer is. */
   sessionLost?: boolean
   /** Evolution keeps reopening the socket; reads `open` most of the time. */
@@ -673,6 +675,8 @@ const importHistory = () => backToPairing(
 
     <!-- A server of the user's own: still works, gone in Automata 2 (#308). -->
     <OwnServerNotice v-if="!setup && data?.instance.ownServer" kind="whatsapp" :can-manage="canManage" />
+    <!-- This deployment's Evolution is stock Evolution API: works, unsupported in Automata 2. -->
+    <StockEvolutionNotice v-if="!setup && data?.stockEvolution" :version="data.stockEvolution.version" />
 
     <!-- ── scanned: linking, then importing history ────────────────────── -->
     <!--
