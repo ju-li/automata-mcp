@@ -34,6 +34,7 @@ Self-hosted deployments never run the cloud service.
 | WhatsApp history at pairing | recent only | recent only | recent, or full if chosen |
 | Telegram history at linking | last 90 days, up to 20,000 messages per chat | the same | the deployment's setting (365 days by default), 20,000 messages per chat to start, more per chat on request |
 | Storage (today: stored email text, for search inside emails) | 100 MB per organization | the same | 1 GB per organization |
+| [Webhooks](webhooks.md) | none | none | unlimited, up to 20 per connection |
 
 **Two versions of Free.** Which one an organization is on is
 `app.organizations.free_tier`, written once at signup from
@@ -172,6 +173,8 @@ Free allows:
   current Free the weekly tool-call limit applies again too.
 - Every other token answers **403**, never 401, so the MCP client keeps it.
   Resubscribing brings every token back with nothing to reconfigure.
+- Its [webhooks](webhooks.md) send nothing. After an upgrade they send new
+  messages only, not what arrived in between.
 - Everyone in the organization sees a banner about it.
 - Telemetry becomes required: every tool call and its reason are recorded, and
   admins cannot turn it off.
@@ -190,6 +193,7 @@ The plan and its limits are kept apart:
 - **Limits:** three plain numbers on each organization, `max_connections`, `max_tokens` and `max_members`. NULL means unlimited.
 - **Required telemetry:** one flag on each organization, `tool_calls_required`. While it is true, every MCP tool call and the reason Claude gave for it are recorded and the organization can't turn that off. It's true on Free and false on Pro. See "Telemetry" in [using-automata.md](using-automata.md).
 - **Stored email text:** `max_storage_bytes`, bytes of email text the organization's IMAP connections may store for search. NULL means unlimited; unlike the three above it is set on Pro too (1 GB), and reaching it drops the oldest text rather than refusing anything.
+- **Webhooks:** `max_webhooks`, how many outgoing webhooks may send. 0 on Free, NULL (unlimited) on Pro.
 - **Recent history only:** one more flag, `recent_history_only`. While it is true, the organization's WhatsApp connections on this deployment's Evolution server can't import full history, and its Telegram accounts linked on this deployment's bridge fetch only 90 days of history (see above). It's true on Free and false on Pro.
 
 The cloud service writes those values whenever a subscription changes, and for every organization each time it starts. The web app's checks only ever read them, so they keep working, from the database, even while the cloud service is down.
@@ -199,7 +203,7 @@ A new organization gets the limits in `app.entitlement_defaults`, which the clou
 Unsetting `NUXT_CLOUD_URL` stops new limits from being written. It does **not** clear limits already written. A deployment that switches the hosted offering off after using it should clear them:
 
 ```sql
-UPDATE app.organizations SET max_connections = NULL, max_tokens = NULL, max_members = NULL, max_tool_calls_per_week = NULL, max_storage_bytes = NULL, plan_label = NULL, tool_calls_required = false, recent_history_only = false;
+UPDATE app.organizations SET max_connections = NULL, max_tokens = NULL, max_members = NULL, max_tool_calls_per_week = NULL, max_storage_bytes = NULL, max_webhooks = NULL, plan_label = NULL, tool_calls_required = false, recent_history_only = false;
 ```
 
 ## Account events

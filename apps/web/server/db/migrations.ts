@@ -1422,4 +1422,11 @@ export const APP_MIGRATIONS: AppMigration[] = [
       );
     `,
   },
+  {
+    name: '0044_webhook_log_index',
+    sql: /* sql */ `
+      -- The newest deliveries of one webhook, as its page lists them.
+      CREATE INDEX webhook_deliveries_recent_idx ON app.webhook_deliveries (webhook, created DESC);
+    `,
+  },
 ]

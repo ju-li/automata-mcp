@@ -17,9 +17,10 @@ import { assertNever } from '#shared/connection'
  *   was lost: rows can only be found by send time, so nothing else would see it.
  *
  * Only messages sent after a webhook's `starts_at` are queued, so a history
- * import sends nothing older than the webhook. Whoever turns a webhook back on,
- * or adds chats to it, must move `starts_at` to now: otherwise the hourly read
- * sends up to three days of what it was not meant to get.
+ * import sends nothing older than the webhook. Turning a webhook back on, adding
+ * chats to it (webhook-settings.ts) and an upgrade (`restartLapsedWebhooks`) all
+ * move `starts_at` to now: otherwise the hourly read sends up to three days of
+ * what it was not meant to get.
  */
 
 const PAGE = 1000
@@ -120,6 +121,7 @@ async function scanWhatsapp(instance: AppInstance, since: number): Promise<ScanR
 /** The scheduled pass over every connection with an active webhook. */
 export async function detectNewMessages(): Promise<{ connections: number, queued: number }> {
   const sql = await appDb()
+  await restartLapsedWebhooks()
   // A first scan starts where the oldest webhook does, whatever delayed it.
   await sql`
     INSERT INTO app.webhook_scans (instance, scanned_to)

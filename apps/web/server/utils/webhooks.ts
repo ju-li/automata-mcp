@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AppInstance, AppWebhook, AppWebhookDelivery, OrgRole, WebhookStatusReason } from './app-db'
+import type { AppInstance, AppWebhook, AppWebhookDelivery, Db, OrgRole, WebhookStatusReason } from './app-db'
 import type { WebhookAnswer } from './webhook-rules'
 import { webhookStoppedEmail } from '../emails/account'
 
@@ -102,13 +102,41 @@ export async function deliverDueWebhooks(): Promise<{ webhooks: number, delivere
 /**
  * Plan check as SQL, over `w`, `i` and `o`: the organization's oldest
  * `max_webhooks` webhooks may send. NULL, always on a self-hosted deployment, is
- * unlimited. Past it nothing is changed or deleted, so an upgrade resumes them.
+ * unlimited. Past it nothing is deleted, so an upgrade resumes them, from new
+ * messages on (`restartLapsedWebhooks`).
  */
-export function webhookWithinPlan(sql: Awaited<ReturnType<typeof appDb>>) {
+export function webhookWithinPlan(sql: Db) {
   return sql`(o.max_webhooks IS NULL OR (
     SELECT count(*) FROM app.webhooks older JOIN app.instances oi ON oi.id = older.instance
     WHERE oi.org = i.org AND (older.created, older.id) < (w.created, w.id)
   ) < o.max_webhooks)`
+}
+
+/**
+ * Keep webhooks the plan does not cover starting from now, every minute, and
+ * give up what they had queued. An upgrade then sends what arrives after it,
+ * not up to three days of what arrived while the plan was lower.
+ */
+export async function restartLapsedWebhooks(): Promise<void> {
+  const sql = await appDb()
+  await sql`
+    WITH lapsed AS (
+      UPDATE app.webhooks w SET starts_at = now()
+      FROM app.instances i JOIN app.organizations o ON o.id = i.org
+      WHERE i.id = w.instance AND w.status = 'active' AND NOT ${webhookWithinPlan(sql)}
+      RETURNING w.id
+    )
+    UPDATE app.webhook_deliveries SET status = 'failed', last_error = 'plan_limit'
+    WHERE webhook IN (SELECT id FROM lapsed) AND status = 'pending'
+  `
+}
+
+/** Give up everything still queued for one webhook: turned back on, it starts from new messages. */
+export async function dropPendingEvents(db: Db, webhookId: string): Promise<void> {
+  await db`
+    UPDATE app.webhook_deliveries SET status = 'failed', last_error = COALESCE(last_error, 'webhook_stopped')
+    WHERE webhook = ${webhookId} AND status = 'pending'
+  `
 }
 
 /** Webhooks this process is sending for, and whether more was queued meanwhile. */
@@ -283,7 +311,8 @@ async function recordFailure(
       SET attempts = attempts + 1, last_status = ${answer.status ?? null}, last_error = ${answer.error ?? null},
           status = ${delay === undefined ? 'failed' : 'pending'},
           next_attempt_at = now() + make_interval(secs => ${(delay ?? 0) / 1000})
-      WHERE id = ${delivery.id}
+      -- Given up while this attempt was out (paused, plan lapsed): stays given up.
+      WHERE id = ${delivery.id} AND status = 'pending'
     `
     // An event too big for the endpoint says nothing about whether it works.
     if (verdict === 'rejected') return undefined
@@ -320,10 +349,7 @@ async function stopWebhook(
       RETURNING id
     `
     if (!row) return false
-    await tx`
-      UPDATE app.webhook_deliveries SET status = 'failed', last_error = COALESCE(last_error, 'webhook_stopped')
-      WHERE webhook = ${webhook.id} AND status = 'pending'
-    `
+    await dropPendingEvents(tx, webhook.id)
     return true
   })
   if (!stopped) return false

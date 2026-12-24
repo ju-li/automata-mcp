@@ -67,6 +67,7 @@ const plans: { id: PlanChoice, name: string, price: string, note: string, featur
       'Full WhatsApp history',
       `Telegram history: last ${TELEGRAM_FULL_HISTORY_DAYS} days, ${perChat} messages per chat to start, load more any time`,
       `${PRO_STORAGE} storage`,
+      'Webhooks: new WhatsApp messages sent to your own URL',
       'Telemetry optional, off by default',
     ],
   },
