@@ -31,8 +31,9 @@
    tables it reaches, the send disclaimer (when it can send), then a review of
    all of it. Members on a connection they don't manage press **Ask to connect
    an AI** instead (see [Organizations and roles](#organizations-and-roles)).
-5. **Which AI do you use?** Pick it, and the dialog shows that AI's steps only
-   (**How to** on the row opens them again). Most AI apps **sign in** with
+5. **Connect your AI** (titled **Which AI do you use?** while sign-in is
+   off). Pick your AI, and the dialog shows that AI's steps only (**How to**
+   on the row opens them again). Most AI apps **sign in** with
    OAuth: you add the connection's URL, `https://<app>/mcp/<connection id>`, as
    a custom connector, a page on Automata opens, and you press **Allow access**.
    Nothing is copied; the AI holds a one-hour access token it refreshes by
@@ -51,6 +52,40 @@
      Codex app, CLI and IDE extension share `~/.codex/config.toml`.
    - **Cursor / Grok Build**: `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
      in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
+
+   **Or let your AI do it.** While sign-in is on, the question screen leads
+   with one line to paste into your AI, and the per-app steps sit below it for
+   when that doesn't work:
+
+   ```text
+   Fetch and follow the instructions at https://<app>/agent-setup/prompt.md?connection=<connection id>&kind=<kind>&name=automata-<type>-<connection name> to connect me to Automata.
+   ```
+
+   An agent that can change its own settings (Claude Code, Codex, Cursor)
+   shows you the command it is about to run (its own `mcp add`, or an entry in
+   its MCP config file), runs it, and you approve access in the browser as
+   above. A chat app (Claude, ChatGPT, Grok) can't add a connector itself, so
+   it tells you where to click, with the URL filled in. The page holds no
+   token and has the agent install nothing else.
+
+   Without `?connection=…` it adds `https://<app>/mcp` and the consent page
+   asks which connection to use. That makes the bare URL the one to put on a
+   website or in a README. It adds only the first connection: an agent that
+   already has Automata sends you to the connection's own line. The page
+   exists only while sign-in is on (see
+   [OAuth sign-in](self-hosting.md#oauth-sign-in)), and answers 404 otherwise.
+
+   **Each connection is its own server in your AI**, named after its type
+   (`wa`, `tg`, `mail`, `pg`) and its name: "Sales Chats" on WhatsApp is
+   `automata-wa-sales-chats` in Claude Code, Codex and Cursor, and "Automata –
+   Sales Chats" in Claude and ChatGPT. A word the type already says is left
+   out ("Sales WhatsApp" is `automata-wa-sales`), and the name is cut at a
+   word to stay within 29
+   characters, since apps name each tool `mcp__<server>__<tool>` and refuse
+   tool names over 64. A name with no letters or digits to use becomes
+   `automata-<type>-<six characters of the id>`. Connecting a second
+   connection adds a second server beside the first; neither the steps nor the
+   agent replace one.
 
    The consent page names the app by its web address (apps that register
    themselves on the spot read **Unverified**) and is never skipped. A manager

@@ -383,6 +383,7 @@ async function finish(how: AnalyticsEvents['onboarding_ended']['how']) {
       <McpTokens
         :instance-id="connectionId"
         :kind="connectionKind"
+        :connection-label="summary?.instance.label"
         :connected="true"
         can-manage
         setup

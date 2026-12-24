@@ -495,6 +495,7 @@ const hosted = useHosted()
     <McpTokens
       :instance-id="id"
       kind="telegram"
+      :connection-label="data?.instance.label"
       :connected="connected"
       :can-manage="canManage"
     />

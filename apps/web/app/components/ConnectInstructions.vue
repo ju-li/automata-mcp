@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { assertNever } from '#shared/connection'
+import { connectorDisplayName, connectorServerName } from '#shared/connector-name'
 
 const props = defineProps<{
   kind: InstanceKind
   /** The connection the token is bound to; its id makes this connector's URL unique. */
   instanceId: string
+  /** The connection's own name: names the server in the user's AI (`connectorServerName`). */
+  connectionLabel?: string
   /** Which assistant's steps to show (picked in HowToConnectDialog). */
   agent: ConnectAgent
   /**
@@ -28,6 +31,10 @@ provide(TOKEN_FIELD, {
   generating: computed(() => props.generating === true),
   generate: () => emit('generate'),
 })
+
+// The sign-in steps for Claude.ai, ChatGPT and grok.com are restated in
+// server/utils/agent-setup-prompt.ts, which a chat app relays to the user:
+// change both.
 
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
 const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grokCom', 'grok', 'muse', 'dots'])
@@ -58,36 +65,40 @@ const authHeader = computed(() => `Authorization: Bearer ${tokenValue.value}`)
  * typed, adding no scheme, so the value carries `Bearer ` itself.
  */
 const headerValue = computed(() => `Bearer ${tokenValue.value}`)
-// The CLI needs a name for the server. The kind itself, so no connector is added
-// to Claude Code under another kind's name. Header, not the token URL: the URL
+/**
+ * The server's name in the user's AI, from the connection's own name
+ * (`#shared/connector-name`): an organization holds several connections, often
+ * of one kind, and each needs its own entry. The agent setup page uses the
+ * same rule, so following both leaves one server.
+ */
+const serverName = computed(() => connectorServerName({ label: props.connectionLabel, kind: props.kind, id: props.instanceId }))
+
+// Header, not the token URL: the URL
 // ends up in client config, history and logs.
 const cliCommand = computed(() =>
-  `claude mcp add --transport http ${props.kind} ${bearerUrl.value} --header "Authorization: Bearer ${tokenValue.value}"`)
+  `claude mcp add --transport http ${serverName.value} ${bearerUrl.value} --header "Authorization: Bearer ${tokenValue.value}"`)
 
 /** Claude Code with OAuth: no header, it signs in from `/mcp` instead. */
-const cliOAuthCommand = computed(() => `claude mcp add --transport http ${props.kind} ${bearerUrl.value}`)
+const cliOAuthCommand = computed(() => `claude mcp add --transport http ${serverName.value} ${bearerUrl.value}`)
 
 /** Grok CLI's command takes the same shape as Claude Code's (docs.grok.com/build/features/mcp-servers). */
 const grokCommand = computed(() =>
-  `grok mcp add --transport http ${props.kind} ${bearerUrl.value} --header "Authorization: Bearer ${tokenValue.value}"`)
+  `grok mcp add --transport http ${serverName.value} ${bearerUrl.value} --header "Authorization: Bearer ${tokenValue.value}"`)
 
 /** Cursor's (now Grok Build's) mcp.json entry. Header, not the token URL, for the same reason. */
 const cursorJson = computed(() => JSON.stringify({
   mcpServers: {
-    [props.kind]: { url: bearerUrl.value, headers: { Authorization: `Bearer ${tokenValue.value}` } },
+    [serverName.value]: { url: bearerUrl.value, headers: { Authorization: `Bearer ${tokenValue.value}` } },
   },
 }, null, 2))
 
 /** Cursor's mcp.json entry for signing in: the URL alone; Cursor asks to log in on its own. */
 const cursorOAuthJson = computed(() => JSON.stringify({
-  mcpServers: { [props.kind]: { url: bearerUrl.value } },
+  mcpServers: { [serverName.value]: { url: bearerUrl.value } },
 }, null, 2))
 
-/**
- * grok.com's Name field suggests a slug (placeholder `my-mcp-server`), so the
- * connector gets one rather than kindCopy's display name.
- */
-const grokComName = computed(() => `automata-${props.kind}`)
+// grok.com's Name field suggests a slug (placeholder `my-mcp-server`), so the
+// connector there is named serverName rather than kindCopy's display name.
 
 /**
  * Codex (`codex mcp add`, codex-cli 0.179). The CLI, the Codex app and the IDE
@@ -95,27 +106,37 @@ const grokComName = computed(() => `automata-${props.kind}`)
  * no header flag (only `--bearer-token-env-var`, which needs the variable set
  * wherever Codex starts), so the token form is the config entry itself.
  */
-const codexOAuthCommand = computed(() => `codex mcp add ${props.kind} --url ${bearerUrl.value}`)
+const codexOAuthCommand = computed(() => `codex mcp add ${serverName.value} --url ${bearerUrl.value}`)
 const codexToml = computed(() => [
-  `[mcp_servers.${props.kind}]`,
+  `[mcp_servers.${serverName.value}]`,
   `url = "${bearerUrl.value}"`,
   `http_headers = { Authorization = "Bearer ${tokenValue.value}" }`,
 ].join('\n'))
 
 /**
- * What the connector is called in the assistant, and the read-only first prompt
- * that proves it works — each kind's status tool.
+ * What the connector is called in chat apps' lists ("Automata – <connection's
+ * name>", or by kind when it has none), and the read-only first prompt that
+ * proves it works — each kind's status tool.
  */
 const kindCopy = computed(() => {
+  const named = (fallback: string) => connectorDisplayName(props.connectionLabel) ?? fallback
   switch (props.kind) {
-    case 'whatsapp':
-      return { name: 'Automata WhatsApp', tryPrompt: 'Use Automata WhatsApp to check the WhatsApp connection status.' }
-    case 'telegram':
-      return { name: 'Automata Telegram', tryPrompt: 'Use Automata Telegram to check the Telegram connection status.' }
-    case 'postgres':
-      return { name: 'Automata Postgres', tryPrompt: 'Use Automata Postgres to list the tables you can see.' }
-    case 'imap':
-      return { name: 'Automata Mail', tryPrompt: 'Use Automata Mail to check the mailbox status.' }
+    case 'whatsapp': {
+      const name = named('Automata WhatsApp')
+      return { name, tryPrompt: `Use ${name} to check the WhatsApp connection status.` }
+    }
+    case 'telegram': {
+      const name = named('Automata Telegram')
+      return { name, tryPrompt: `Use ${name} to check the Telegram connection status.` }
+    }
+    case 'postgres': {
+      const name = named('Automata Postgres')
+      return { name, tryPrompt: `Use ${name} to list the tables you can see.` }
+    }
+    case 'imap': {
+      const name = named('Automata Mail')
+      return { name, tryPrompt: `Use ${name} to check the mailbox status.` }
+    }
     default:
       return assertNever(props.kind, 'connection kind')
   }
@@ -229,7 +250,7 @@ const localOrigin = computed(() => {
         <li>Scroll to the bottom of the app list and click <strong class="font-semibold">Add a custom connector</strong>.</li>
         <li>
           <p class="mb-2">
-            Name it <strong class="font-semibold">{{ grokComName }}</strong> and paste this as the
+            Name it <strong class="font-semibold">{{ serverName }}</strong> and paste this as the
             <strong class="font-semibold">Server URL</strong>. Leave <strong class="font-semibold">Headers</strong> empty.
           </p>
           <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
@@ -243,7 +264,7 @@ const localOrigin = computed(() => {
           <li>Scroll to the bottom of the app list and click <strong class="font-semibold">Add a custom connector</strong>.</li>
           <li>
             <p class="mb-2">
-              Name it <strong class="font-semibold">{{ grokComName }}</strong> and paste this as the
+              Name it <strong class="font-semibold">{{ serverName }}</strong> and paste this as the
               <strong class="font-semibold">Server URL</strong>:
             </p>
             <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
@@ -366,7 +387,7 @@ const localOrigin = computed(() => {
           <CopyableSnippet :value="cliOAuthCommand" wrap aria-label="Copy command" />
         </li>
         <li>Start Claude Code there and type <code class="font-mono">/mcp</code>.</li>
-        <li>Pick <strong class="font-semibold">{{ kind }}</strong> and choose <strong class="font-semibold">Authenticate</strong>.</li>
+        <li>Pick <strong class="font-semibold">{{ serverName }}</strong> and choose <strong class="font-semibold">Authenticate</strong>.</li>
         <li>Your browser opens a page on this app. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
       </ol>
       <TokenFallback :collapsed="oauth" :open="known">
@@ -379,7 +400,7 @@ const localOrigin = computed(() => {
             </p>
             <TokenSnippet :value="cliCommand" wrap aria-label="Copy token command" />
           </li>
-          <li>Check it registered: run <code class="font-mono">claude mcp list</code> and look for <strong class="font-semibold">{{ kind }}</strong>.</li>
+          <li>Check it registered: run <code class="font-mono">claude mcp list</code> and look for <strong class="font-semibold">{{ serverName }}</strong>.</li>
           <li>Start Claude Code there. The tools are ready to use.</li>
         </ol>
       </TokenFallback>
@@ -425,9 +446,9 @@ const localOrigin = computed(() => {
         <li>
           Your browser opens a page on this app. Sign in if asked and click
           <strong class="font-semibold">Allow access</strong>. If no page opens, run
-          <code class="font-mono">codex mcp login {{ kind }}</code>.
+          <code class="font-mono">codex mcp login {{ serverName }}</code>.
         </li>
-        <li>Start Codex and type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ kind }}</strong> is listed.</li>
+        <li>Start Codex and type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ serverName }}</strong> is listed.</li>
       </ol>
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
@@ -439,7 +460,7 @@ const localOrigin = computed(() => {
             </p>
             <TokenSnippet :value="codexToml" wrap aria-label="Copy configuration" />
           </li>
-          <li>Restart Codex, then type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ kind }}</strong> is listed.</li>
+          <li>Restart Codex, then type <code class="font-mono">/mcp</code> to check <strong class="font-semibold">{{ serverName }}</strong> is listed.</li>
         </ol>
       </TokenFallback>
       <p class="text-xs text-muted-foreground">
@@ -458,7 +479,7 @@ const localOrigin = computed(() => {
           </p>
           <TokenSnippet :value="grokCommand" wrap aria-label="Copy Grok CLI command" />
         </li>
-        <li>Check it with <code class="font-mono">grok mcp doctor {{ kind }}</code>.</li>
+        <li>Check it with <code class="font-mono">grok mcp doctor {{ serverName }}</code>.</li>
       </ol>
     </div>
 
