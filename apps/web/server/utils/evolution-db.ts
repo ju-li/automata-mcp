@@ -132,7 +132,7 @@ function messageDbUrlFor(instance: AppInstance): MessageDb | undefined {
  * caller can report, not as an MCP call that never returns.
  */
 /** Background jobs that each read on their own one-connection pool, beside the readers' shared one. */
-export const BACKGROUND_POOLS = ['counts', 'lids', 'names', 'webhooks'] as const
+export const BACKGROUND_POOLS = ['counts', 'lids', 'names', 'webhooks', 'webhook-scan'] as const
 
 /**
  * Run a background job's statement on its own one-connection pool, under the
@@ -1690,6 +1690,52 @@ export async function readMessagesById(
     throw readFailure('[webhooks]', 'Reading the messages is temporarily unavailable', error)
   }
   return new Map(rows.flatMap(row => row.key?.id ? [[row.key.id, row] as const] : []))
+}
+
+/** A stored message as webhook detection needs it: ids and WhatsApp's send time (unix seconds), no content. */
+export interface InboundMessageRef {
+  id: string
+  jid: string
+  ts: number
+}
+
+/**
+ * Received messages sent at or after `since`, oldest first, after `cursor`.
+ * For `webhook-detect.ts`, on a pool of its own so a slow scan never holds up
+ * the reads that sending waits for.
+ *
+ * By send time because `"Message"` has no other: nothing records when a row was
+ * stored. Own messages, status posts, control records and reactions are left
+ * out here; edits and the rest are the content reader's to judge.
+ * `message_instance_ts_idx` (docs/whatsapp.md) keeps this to the rows in range.
+ *
+ * `chats` absent means every chat, never an empty list.
+ */
+export async function listInboundMessageRefs(
+  instance: AppInstance,
+  options: { since: number, chats?: readonly string[], cursor?: InboundMessageRef, limit: number },
+): Promise<InboundMessageRef[]> {
+  const instanceId = await resolveEvolutionInstanceId(instance)
+  const { since, chats, cursor, limit } = options
+  try {
+    return await onBackgroundPool(instance, 'webhook-scan', async sql => await sql<InboundMessageRef[]>`
+      SELECT m.key->>'id' AS id, m.key->>'remoteJid' AS jid, m."messageTimestamp" AS ts
+      FROM "Message" m
+      WHERE m."instanceId" = ${instanceId}
+        AND m."messageTimestamp" >= ${cursor ? cursor.ts : since}
+        ${cursor ? sql`AND (m."messageTimestamp", m.key->>'id') > (${cursor.ts}, ${cursor.id})` : sql``}
+        ${chats ? sql`AND m.key->>'remoteJid' = ANY(${[...chats]}::text[])` : sql``}
+        AND m.key->>'fromMe' = 'false'
+        AND m.key->>'remoteJid' <> 'status@broadcast'
+        AND m.message->'reactionMessage' IS NULL
+        AND ${notControl(sql)}
+      ORDER BY m."messageTimestamp", m.key->>'id'
+      LIMIT ${limit}
+    `)
+  }
+  catch (error) {
+    throw readFailure('[webhooks]', 'Looking for new messages is temporarily unavailable', error)
+  }
 }
 
 export interface LidLocalPartOptions {

@@ -71,7 +71,7 @@ pnpm test:send-file       # file sniffing by magic bytes, send file names, photo
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
-pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue + leases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:agent-setup     # /agent-setup/prompt.md text: URLs, no credential, nothing from the query but id + kind (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
 pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)
@@ -426,7 +426,7 @@ Full rules: `docs/internals/whatsapp-identity.md`. **Read before touching** `men
 
 ## Webhooks are registered per instance, and the global one is off
 
-`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); **`/webhook/set` 400 → retried with `CONNECTION_UPDATE` alone** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and automata-whatsapp-server ≤ 3.6.6 (3.6.7 accepts it), so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
+`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); `MESSAGES_UPSERT` only while connection has active outgoing webhook (hint for `webhook-detect.ts`; else every message posted here for nothing). **`/webhook/set` 400 → retried without `GROUPS_UPDATE`** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and automata-whatsapp-server ≤ 3.6.6 (3.6.7 accepts it), so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
 
 Two independent reasons per-instance route works:
 
@@ -434,6 +434,16 @@ Two independent reasons per-instance route works:
 - **Bring-your-own Evolution server has no `WEBHOOK_GLOBAL_URL` pointing here**, no reason to. Global-only = those connections deliver nothing.
 
 Global path had second gate worth remembering if re-enabled: `WEBHOOK_GLOBAL_ENABLED` + `WEBHOOK_GLOBAL_URL` deliver nothing alone, since Evolution also checks matching `WEBHOOK_EVENTS_<EVENT>` flag, all default false.
+
+## Outgoing webhooks (#272)
+
+New messages posted to user's URL. WhatsApp only so far; no API or UI yet. `webhook-detect.ts` queues, `webhooks.ts` sends, `webhook-content.ts` reads text, `webhook-rules.ts` = pure rules. Rules easy to undo:
+
+- **Event = hint, message DB = fact.** Hint payload gives only send time (how far back to look). `"Message"` has no stored-at column, only send time, so three reads: hint (from its send time; finds late messages), minute sweep (from `scanned_to` − 10 min), hourly whole look-back (`SCAN_LOOKBACK_MS` 72 h).
+- **Look-back < delivery log retention** (`LOG_DAYS` 7): log's unique `(webhook, event_key)` = only thing stopping second send.
+- **`starts_at` keeps history imports out.** Re-enabling webhook or adding chats must move it to now, else hourly read sends up to 3 days of old messages.
+- Queue holds ids, never text. Plan, creator's access, chats, pause re-checked before every send.
+- Scans on own background pool (`webhook-scan`), never MCP readers' pool.
 
 ## Disconnect alerts
 

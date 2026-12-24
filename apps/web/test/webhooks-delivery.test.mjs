@@ -159,6 +159,23 @@ test('two replicas never both send', options, async () => {
   assert.equal(received.length, 3)
 })
 
+test('what is queued while a send is running goes out without waiting for the next pass', options, async () => {
+  const hook = await webhook()
+  await webhooks.queueWebhookEvents(hook.id, events('m1'))
+  answer = async (n) => {
+    if (n === 1) {
+      await webhooks.queueWebhookEvents(hook.id, events('m2'))
+      webhooks.sendSoon(hook.id)
+    }
+    return { status: 200 }
+  }
+  webhooks.sendSoon(hook.id)
+  webhooks.sendSoon(hook.id)
+  for (let i = 0; i < 100 && (await rows(hook.id)).some(row => row.status !== 'delivered'); i++) await new Promise(r => setTimeout(r, 20))
+  await new Promise(r => setTimeout(r, 200))
+  assert.deepEqual(received.map(r => JSON.parse(r.body).message.id), ['m1', 'm2'])
+})
+
 test('a failure waits, a run gives up on a dead endpoint, and recovery sends everything', options, async () => {
   const hook = await webhook()
   answer = () => ({ status: 503 })

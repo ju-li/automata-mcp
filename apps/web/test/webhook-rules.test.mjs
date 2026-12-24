@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DISABLE_AFTER_MS, EVENT_EXPIRES_MS, headerProblem, mintWebhookSecret, parseRetryAfter, retryDelay,
   signatureHeaders, verdictOf, wantsMessage, webhookPayload, webhookUrlProblem,
+  SCAN_LOOKBACK_MS, SCAN_OVERLAP_MS, hintedAt, scanStart,
 } from '../server/utils/webhook-rules.ts'
 
 const HOUR = 3_600_000
@@ -107,4 +108,25 @@ test('filters: chosen chats, literal ids; text only drops everything else', () =
   assert.ok(!wantsMessage({ sources: [], text_only: false }, 'a@g.us', text))
   assert.ok(!wantsMessage({ text_only: true }, 'a@g.us', { plainText: false }))
   assert.ok(wantsMessage({ text_only: false }, 'a@g.us', { plainText: false }))
+})
+
+test('a sweep goes on from the last one, overlapping, and looks all the way back once an hour', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z')
+  const at = ms => new Date(now - ms).toISOString()
+  assert.deepEqual(scanStart({ scanned_to: at(60_000), deep_at: at(60_000) }, now), { since: now - 60_000 - SCAN_OVERLAP_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(500 * HOUR), deep_at: at(0) }, now), { since: now - SCAN_LOOKBACK_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(-HOUR), deep_at: at(0) }, now), { since: now - SCAN_OVERLAP_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(0), deep_at: at(HOUR) }, now), { since: now - SCAN_LOOKBACK_MS, deep: true })
+})
+
+test('a message event only says how far back to look, within bounds', () => {
+  const now = 1_800_000_000_000
+  const hint = (messageTimestamp, key = { fromMe: false }) => hintedAt({ key, messageTimestamp }, now)
+  assert.equal(hint(now / 1000 - 90), now - 90_000)
+  assert.equal(hint(1), now - SCAN_LOOKBACK_MS)
+  assert.equal(hint(now), now)
+  assert.equal(hint('nonsense'), now)
+  assert.equal(hint(now / 1000, { fromMe: true }), undefined)
+  assert.equal(hint(now / 1000, { remoteJid: 'status@broadcast' }), undefined)
+  for (const data of [undefined, null, 'x', [], {}]) assert.equal(hintedAt(data, now), undefined)
 })

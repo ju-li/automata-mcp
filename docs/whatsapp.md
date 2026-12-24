@@ -526,6 +526,8 @@ inbound message, newest first, and stop at the first one. Without the index that
 read would cover every message the account holds on every status poll, so the
 app leaves the time unknown and logs once that the index is missing.
 
+Outgoing webhooks look for new messages through this index every minute.
+
 **Index each chat's messages by time.** This one index serves two reads:
 
 - `read-messages` reads one chat, and `message_instance_ts_idx` still visits

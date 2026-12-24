@@ -1405,4 +1405,21 @@ export const APP_MIGRATIONS: AppMigration[] = [
       ALTER TABLE app.entitlement_defaults ADD COLUMN max_webhooks integer CHECK (max_webhooks >= 0);
     `,
   },
+  {
+    name: '0043_webhook_scans',
+    sql: /* sql */ `
+      -- Where detection of new messages got to on a connection with outgoing
+      -- webhooks (#272). See server/utils/webhook-detect.ts.
+      CREATE TABLE app.webhook_scans (
+        instance   text PRIMARY KEY REFERENCES app.instances (id) ON DELETE CASCADE,
+        -- Everything sent before this has been looked at once.
+        scanned_to timestamptz NOT NULL,
+        -- Last time the whole look-back was read again, for messages that
+        -- arrived long after they were sent.
+        deep_at    timestamptz NOT NULL DEFAULT now(),
+        -- When a sweep last took this connection, so replicas share the work.
+        claimed_at timestamptz
+      );
+    `,
+  },
 ]

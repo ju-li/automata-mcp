@@ -6,9 +6,9 @@ import { webhookStoppedEmail } from '../emails/account'
 /**
  * Outgoing webhooks (#272): the queue and the worker that empties it.
  *
- * Whatever notices a new message calls `queueWebhookEvents`, then
- * `deliverWebhook` to send at once. The one-minute `webhooks:deliver` task sends
- * anything that was not, retries included.
+ * Whatever notices a new message (`webhook-detect.ts`) calls
+ * `queueWebhookEvents`, then `sendSoon` to send at once. The one-minute
+ * `webhooks:deliver` task sends anything that was not, retries included.
  *
  * - **At least once, order not promised.** A crash between the endpoint's 200
  *   and our write sends the event again, under the same id.
@@ -32,7 +32,7 @@ const SEND_GAP_MS = 100
 const FAILURES_TO_STOP = 3
 /** Webhooks sent to at once by the scheduled pass. */
 const WEBHOOK_CONCURRENCY = 8
-/** Rows also stop a message being queued twice, so they must outlive how far back detection looks. */
+/** Rows also stop a message being queued twice, so they must outlive `SCAN_LOOKBACK_MS` (webhook-rules.ts). */
 const LOG_DAYS = 7
 
 const EXPIRES_SECONDS = EVENT_EXPIRES_MS / 1000
@@ -76,7 +76,7 @@ export async function deliverDueWebhooks(): Promise<{ webhooks: number, delivere
     JOIN app.organizations o ON o.id = i.org
     WHERE w.status = 'active'
       AND (w.lease_until IS NULL OR w.lease_until < now())
-      AND ${withinPlan(sql)}
+      AND ${webhookWithinPlan(sql)}
       AND EXISTS (
         SELECT 1 FROM app.webhook_deliveries d
         WHERE d.webhook = w.id AND d.status = 'pending' AND d.next_attempt_at <= now()
@@ -104,11 +104,43 @@ export async function deliverDueWebhooks(): Promise<{ webhooks: number, delivere
  * `max_webhooks` webhooks may send. NULL, always on a self-hosted deployment, is
  * unlimited. Past it nothing is changed or deleted, so an upgrade resumes them.
  */
-function withinPlan(sql: Awaited<ReturnType<typeof appDb>>) {
+export function webhookWithinPlan(sql: Awaited<ReturnType<typeof appDb>>) {
   return sql`(o.max_webhooks IS NULL OR (
     SELECT count(*) FROM app.webhooks older JOIN app.instances oi ON oi.id = older.instance
     WHERE oi.org = i.org AND (older.created, older.id) < (w.created, w.id)
   ) < o.max_webhooks)`
+}
+
+/** Webhooks this process is sending for, and whether more was queued meanwhile. */
+const sending = new Map<string, { again: boolean }>()
+
+/**
+ * Send for one webhook without waiting. Events queued while it is already
+ * sending are picked up by one more run: `deliverWebhook` alone would find the
+ * lease taken and leave them to the next minute.
+ */
+export function sendSoon(webhookId: string): void {
+  const current = sending.get(webhookId)
+  if (current) {
+    current.again = true
+    return
+  }
+  const state = { again: true }
+  sending.set(webhookId, state)
+  void (async () => {
+    try {
+      while (state.again) {
+        state.again = false
+        await deliverWebhook(webhookId)
+      }
+    }
+    catch (error) {
+      console.error(`[webhooks] could not send for webhook ${webhookId}; the next pass tries again:`, error)
+    }
+    finally {
+      sending.delete(webhookId)
+    }
+  })()
 }
 
 /** Send everything due for one webhook, unless someone already is. */
@@ -190,7 +222,7 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
 async function mayStillSend(webhookId: string, leaseId: string, instance: AppInstance): Promise<AppWebhook | undefined> {
   const sql = await appDb()
   const [row] = await sql<(AppWebhook & { within_plan: boolean, creator_role?: OrgRole, creator_org?: string, creator_assigned: boolean })[]>`
-    SELECT w.*, ${withinPlan(sql)} AS within_plan, m.role AS creator_role, m.org AS creator_org,
+    SELECT w.*, ${webhookWithinPlan(sql)} AS within_plan, m.role AS creator_role, m.org AS creator_org,
            EXISTS (SELECT 1 FROM app.instance_assignments a
                    WHERE a.instance = w.instance AND a.user_id = w.created_by) AS creator_assigned
     FROM app.webhooks w

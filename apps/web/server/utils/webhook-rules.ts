@@ -197,3 +197,44 @@ export function wantsMessage(
   if (webhook.sources && !webhook.sources.includes(source)) return false
   return !webhook.text_only || content.plainText
 }
+
+// ── detection ──────────────────────────────────────────────────────────────
+
+/**
+ * How long after it was sent a message can still be found. Must stay below the
+ * delivery log's retention (webhooks.ts): the log is what stops a second send.
+ */
+export const SCAN_LOOKBACK_MS = 72 * HOUR
+
+/**
+ * Re-read on every pass, since a message is stored a little after it was sent
+ * and rows are found by send time only.
+ */
+export const SCAN_OVERLAP_MS = 10 * MINUTE
+
+/** How often the whole look-back is read again, for late messages whose hint was lost. */
+const DEEP_SCAN_EVERY_MS = HOUR
+
+/** Where a sweep starts reading (epoch ms), and whether it covers the whole look-back. */
+export function scanStart(scan: { scanned_to: string, deep_at: string }, now: number): { since: number, deep: boolean } {
+  const oldest = now - SCAN_LOOKBACK_MS
+  if (now - Date.parse(scan.deep_at) >= DEEP_SCAN_EVERY_MS) return { since: oldest, deep: true }
+  return { since: Math.max(oldest, Math.min(now, Date.parse(scan.scanned_to)) - SCAN_OVERLAP_MS), deep: false }
+}
+
+/**
+ * When the message in a `messages.upsert` delivery was sent (epoch ms), or
+ * `undefined` when it cannot be one we want. The delivery is unsigned, so this
+ * only decides how far back to look, within the look-back: what is sent comes
+ * from the database.
+ */
+export function hintedAt(data: unknown, now: number): number | undefined {
+  const { key, messageTimestamp } = (data && typeof data === 'object' ? data : {}) as {
+    key?: { fromMe?: unknown, remoteJid?: unknown }
+    messageTimestamp?: unknown
+  }
+  if (!key || key.fromMe === true || key.remoteJid === 'status@broadcast') return undefined
+  const at = Number(messageTimestamp) * 1000
+  if (!Number.isFinite(at) || at <= 0) return now
+  return Math.min(now, Math.max(at, now - SCAN_LOOKBACK_MS))
+}
