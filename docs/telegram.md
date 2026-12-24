@@ -40,8 +40,7 @@ account linked by QR code, so it lives in this repo. It is built on
    host. `.env.example` has working development values.
 5. `pnpm services:up:telegram`, restart `pnpm dev`, and create a **Telegram
    account** connection. Until `NUXT_TELEGRAM_URL` and `NUXT_TELEGRAM_ADMIN_KEY`
-   are both set, creating one is refused with "No Telegram bridge is available"
-   unless the user supplies their own bridge.
+   are both set, creating one is refused with "No Telegram bridge is available".
 
 **The encryption key is the most sensitive value the bridge has.** Every stored
 session is sealed with it, and each session is full access to that Telegram
@@ -374,15 +373,21 @@ a bridge `[no new connections]` and any other weight than 1 `[weight N]`; each
 new connection logs which bridge it went to and the counts it was picked on,
 when there was a choice.
 
-## Bring your own bridge
+## Bring your own bridge (deprecated)
 
-**Self-hosted only**, like a bring-your-own Evolution server: the hosted
-service refuses it and doesn't offer the option.
+**No new connections, on any deployment; Automata 2 removes the rest**, like a
+bring-your-own Evolution server. Every Telegram connection is meant to run on
+the bridge the deployment is configured with (`NUXT_TELEGRAM_URL`). Creating a
+connection with a `server` answers 422 and the create form no longer offers it.
+The hosted service never allowed it.
 
-Like Evolution, a user can tick **Use my own Telegram bridge** and give its URL,
-admin key and, optionally, a database URL for reading its chats. The URL passes
-the same outbound host guard as a user's Evolution server, this deployment's
-admin key is never sent to it, and theirs is never sent to ours.
+A connection created on a user's own bridge before this keeps working,
+including setting its database URL on a self-hosted deployment. Its dashboard
+says it goes away in Automata 2. To move it, create a new Telegram connection
+and link the account by QR code again, connect your AI to the new connection,
+and delete the old one; the old connection's tokens stop working with it. Its
+URL still passes the outbound host guard on every request, this deployment's
+admin key is never sent to it, and its own is never sent to ours.
 
 ## Developing against Telegram's test servers
 

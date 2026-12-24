@@ -330,7 +330,7 @@ The web UI loads PostHog's browser library when `NUXT_PUBLIC_POSTHOG_KEY` is set
 - **No cookies.** PostHog keeps its state in memory, so there is no consent banner. A visitor who is not signed in counts as a new person on each page load. The only thing stored in the browser is an opt-out flag, in localStorage, for users whose organization has telemetry off.
 - **Follows the organization's Telemetry switch** (Organization page). Free requires it, so Free users are always captured. On Pro it is the admin's choice, off by default: when a member of a Pro organization with Telemetry off signs in, the browser sends one `telemetry_opted_out` event under their user id (no email), sets `telemetry_opted_out` on their PostHog person, and then stops sending anything. Turning the switch back on resumes capture in that browser.
 - **Identified by user id**, with email and name as person properties, once signed in and only where the organization records telemetry. The organization is a PostHog group (`organization`, with its name and plan).
-- **Product events**, besides pageviews and autocapture: `connection_created` (kind, whether on the user's own server, WhatsApp full-history choice), `connection_deleted` (kind), `token_created` (kind, expiry, tool/chat/table scope as switches and a tool count, whether issued to another member) and `token_revoked` — each with the connection id, sent from the browser once the server has answered. First-run setup adds `onboarding_step_viewed` (step, connector kind, connection id once it exists), `onboarding_paired`, `onboarding_ai_picked` (which AI's steps were opened), `onboarding_ended` (finished, finish later, skip for now, no thanks), `onboarding_pairing_help` (help opened, refresh, phone-number code) and `onboarding_connection_gone`: setup's steps differ only in the query string, which never reaches PostHog. Never labels, chat/folder/table names, hosts or token secrets. Don't bill from them.
+- **Product events**, besides pageviews and autocapture: `connection_created` (kind, WhatsApp full-history choice), `connection_deleted` (kind), `token_created` (kind, expiry, tool/chat/table scope as switches and a tool count, whether issued to another member) and `token_revoked` — each with the connection id, sent from the browser once the server has answered. First-run setup adds `onboarding_step_viewed` (step, connector kind, connection id once it exists), `onboarding_paired`, `onboarding_ai_picked` (which AI's steps were opened), `onboarding_ended` (finished, finish later, skip for now, no thanks), `onboarding_pairing_help` (help opened, refresh, phone-number code) and `onboarding_connection_gone`: setup's steps differ only in the query string, which never reaches PostHog. Never labels, chat/folder/table names, hosts or token secrets. Don't bill from them.
 - **Erased when the account is deleted**, by the cloud service (below).
 - **What is never sent.** Autocapture masks all element text and attributes, so a click on a message, chat, contact or form field sends no content. Session replay, surveys, heatmaps and exception capture are off. URLs lose their query and hash (verification and password-reset links carry tokens there), and invitation links are sent as `/invite/:code`.
 
@@ -669,12 +669,13 @@ If the web app is upgraded with `NUXT_BILLING` still set and no `NUXT_CLOUD_URL`
 ## Things to keep in mind
 
 - **Hosted mode turns off bring-your-own Evolution servers and Telegram
-  bridges.** Creating a WhatsApp or Telegram connection on a user's own server,
-  or setting a per-connection message database URL, answers 422 and the create
-  page doesn't offer it. Every self-signup is an organization admin, and such a
-  server is an address they chose that this deployment dials on a schedule
-  (GHSA-g2cf-mx92-xc53). Rows created before hosted mode was turned on keep
-  working. IMAP and Postgres connections are unaffected.
+  bridges.** Creating one is refused on every deployment now (deprecated, gone
+  in Automata 2); hosted mode also refuses setting a per-connection message
+  database URL on one, which self-hosted still allows for rows created before.
+  Every self-signup is an organization admin, and such a server is an address
+  they chose that this deployment dials on a schedule (GHSA-g2cf-mx92-xc53).
+  Rows created before hosted mode was turned on keep working. IMAP and Postgres
+  connections are unaffected.
 - **An organization deleted by its last member leaving cancels its
   subscription.** When the only member of an organization accepts an
   invitation elsewhere, the old organization is deleted. The cloud service

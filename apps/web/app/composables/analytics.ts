@@ -21,7 +21,6 @@ export interface AnalyticsEvents {
   connection_created: {
     connection_id: string
     kind: InstanceKind
-    own_server: boolean
     full_history?: boolean
   }
   connection_deleted: {

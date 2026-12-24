@@ -1445,22 +1445,26 @@ on. To stop using a server for new connections, give it `"weight":0`
 connection logs which server it went to and the counts it was picked on, when
 there was a choice.
 
-## Bring your own Evolution server
+## Bring your own Evolution server (deprecated)
 
-**Self-hosted only.** The hosted service refuses it (422) and doesn't offer the
-option: there, any self-signup could point our scheduled tasks at a server they
-control. Self-hosted deployments are unaffected.
+**No new connections, on any deployment; Automata 2 removes the rest.** Every
+WhatsApp connection is meant to run on the Evolution server the deployment is
+configured with (`NUXT_EVOLUTION_URL`). To run on a server of your own,
+self-host Automata and point that setting at it for the whole deployment.
+Creating a connection with a `server` answers 422 and the create form no longer
+offers it. The hosted service never allowed it.
 
-A WhatsApp connection can be created against a user's own Evolution server: the
-create form takes the base URL and that server's `AUTHENTICATION_API_KEY`, and
-the app provisions an instance on it exactly as it does on the default server.
-Both halves or neither — half a configuration is never completed from this
-deployment's own, because sending our global key to a server someone else
-controls would hand them every account on ours.
+A connection created on a user's own Evolution server before this keeps
+working: pairing, reading, sending, alerts, and setting its message database
+URL on a self-hosted deployment. Its dashboard says it goes away in Automata 2.
+To move it, create a new WhatsApp connection and scan the QR code again
+(history is imported at pairing, as for any new connection), connect your AI to
+the new connection, and delete the old one. Connector tokens belong to a
+connection, so the old ones stop working with it.
 
 With `NUXT_EVOLUTION_URL` and `NUXT_EVOLUTION_ADMIN_KEY` unset there is no
-default server, and supplying one becomes required to create a WhatsApp
-connection. Everything else in the app still works.
+Evolution server, and creating a WhatsApp connection is refused. Everything
+else in the app still works.
 
 Server URLs are compared by origin, so a trailing slash on `NUXT_EVOLUTION_URL`
 does not reclassify this deployment's own connections as bring-your-own. If a

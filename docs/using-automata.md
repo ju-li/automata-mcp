@@ -6,9 +6,7 @@
 2. Create a connection: pick **WhatsApp account**, **Telegram account**,
    **Email (IMAP)** or **PostgreSQL database**, and name it.
 3. **WhatsApp:** continue to the QR code and scan it — WhatsApp → Settings →
-   Linked devices → Link a device. To use an Evolution server other than this
-   app's, tick **Use my own Evolution API server** first (see [Bring your own Evolution server](whatsapp.md#bring-your-own-evolution-server)).
-   That option exists only on self-hosted deployments. Tick **Import full
+   Linked devices → Link a device. Tick **Import full
    history** to import everything the phone holds; it is off by default, and on
    the hosted Free plan only recent history is imported.
    A WhatsApp connection not paired within an hour is deleted with its tokens;

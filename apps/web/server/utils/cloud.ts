@@ -50,27 +50,23 @@ export function requireHosted(): void {
 }
 
 /**
- * Whether an organization may put a WhatsApp or Telegram connection on a server
- * it runs itself — its own Evolution server or Telegram bridge, and that
- * server's message database. Self-hosted only.
+ * Whether an existing connection on a server its organization runs itself — its
+ * own Evolution server or Telegram bridge — may still have its message database
+ * URL set or changed. Self-hosted only.
+ *
+ * No new bring-your-own connection is created anywhere (`refuseNewOwnServer`,
+ * #308): version 2 removes them, and every connection runs on the backends the
+ * deployment is configured with. Until then a row that already names its own
+ * server keeps working, which on a self-hosted install includes pointing it at
+ * its database when that database moves; refusing it would read as an outage.
  *
  * On the hosted service every self-signup is an organization admin, so a
  * bring-your-own server is an address a stranger chose that this deployment
  * then dials on its own schedule: the alert sweep, the unpaired reaper and
  * webhook re-registration. That is GHSA-g2cf-mx92-xc53's whole surface, plus a
  * DNS-rebinding window `evolution.ts` documents and a message database with no
- * client-side query timeout — for a feature no hosted customer used. A
- * self-hosted deployment is single-tenant: there is no stranger to defend
- * against, and running your own server is the point.
- *
- * Stops new ones only. A row that already names its own server keeps working
- * (none existed on the hosted service when this was added); refusing it at
- * request time would read as an outage and mail everyone who uses it.
- *
- * The one rule. Check it wherever a request could create or point a
- * connection at a user's own server, before the address is resolved or
- * dialled. The create page hides the option on `/api/hosted`, but that is
- * presentation — this is the control.
+ * client-side query timeout. None existed there when it was closed, so nothing
+ * on the hosted service may edit one either.
  */
 export function ownServersAllowed(): boolean {
   return !hostedMode()
@@ -82,6 +78,24 @@ export function assertOwnServersAllowed(what: 'Evolution server' | 'Telegram bri
   console.warn(`[cloud] refused a bring-your-own ${what} for org ${org}: not available on the hosted service`)
   const message = `Your own ${what} isn't available on the hosted service. Use the one provided, `
     + 'or self-host Automata to bring your own.'
+  throw createError({ statusCode: 422, statusMessage: message, message })
+}
+
+/**
+ * 422 for a new connection on the user's own Evolution server or Telegram
+ * bridge, on every deployment (#308, deprecated before version 2 removes them).
+ * Runs before the address is resolved or dialled. Logged, since Nitro does not
+ * log a handled refusal.
+ *
+ * The create form no longer offers it; this is the control, for API clients and
+ * pages loaded before the upgrade.
+ */
+export function refuseNewOwnServer(what: 'Evolution server' | 'Telegram bridge', org: string): never {
+  console.warn(`[cloud] refused a new connection on a bring-your-own ${what} for org ${org}: no longer supported`)
+  const setting = what === 'Evolution server' ? 'NUXT_EVOLUTION_URL' : 'NUXT_TELEGRAM_URL'
+  const message = `New connections on your own ${what} are no longer supported, and Automata 2 removes them. `
+    + 'Leave the server out to use the one this app is configured with, or self-host Automata and set '
+    + `${setting} to run every connection on a server you choose.`
   throw createError({ statusCode: 422, statusMessage: message, message })
 }
 

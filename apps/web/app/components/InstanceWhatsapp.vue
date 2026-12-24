@@ -671,6 +671,9 @@ const importHistory = () => backToPairing(
       </p>
     </InstanceHeader>
 
+    <!-- A server of the user's own: still works, gone in Automata 2 (#308). -->
+    <OwnServerNotice v-if="!setup && data?.instance.ownServer" kind="whatsapp" :can-manage="canManage" />
+
     <!-- ── scanned: linking, then importing history ────────────────────── -->
     <!--
       Covers the gap between the scan and the dashboard. Without it the QR frame

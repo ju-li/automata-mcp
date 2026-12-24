@@ -284,6 +284,9 @@ const hosted = useHosted()
       </p>
     </InstanceHeader>
 
+    <!-- A server of the user's own: still works, gone in Automata 2 (#308). -->
+    <OwnServerNotice v-if="!setup && data?.instance.ownServer" kind="telegram" :can-manage="canManage" />
+
     <!-- ── not linked ──────────────────────────────────────────────────── -->
     <Card v-if="mode === 'unlinked'">
       <CardHeader>
