@@ -47,3 +47,14 @@ test('refuses anything that could write text into the page', () => {
   assert.throws(() => agentSetupPrompt({ origin: 'https://evil.example/path?x=1' }))
   assert.throws(() => agentSetupPrompt({ origin: 'https://a.example\n# hi' }))
 })
+
+test('chat apps relay where to click, with the URL and the dialog\'s connector names', () => {
+  const url = `${origin}/mcp/${id}`
+  const text = agentSetupPrompt({ origin, connection: id, kind: 'imap' })
+  assert.ok(text.includes(`Paste \`${url}\` as the Server URL and name it **Automata Mail**`))
+  assert.ok(text.includes('Add Custom MCP Server'))
+  assert.ok(text.includes('**automata-imap**'))
+  const generic = agentSetupPrompt({ origin })
+  assert.ok(generic.includes('name it **Automata** on the next step'))
+  assert.ok(generic.includes('**automata**, paste'))
+})

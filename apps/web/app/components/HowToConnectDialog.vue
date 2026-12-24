@@ -43,9 +43,11 @@ const emit = defineEmits<{ 'update:open': [boolean], 'generate': [] }>()
 const agent = ref<ConnectAgent | null>(null)
 
 /**
- * The one line a coding agent is given to connect itself: it fetches the
- * setup page and adds this connection with OAuth sign-in. Offered only while
- * sign-in is on (the page answers 404 otherwise); no token goes in it.
+ * The one line any AI is given to connect itself: it fetches the setup page
+ * (server/routes/agent-setup/prompt.md.get.ts) and adds this connection with
+ * OAuth sign-in, or, as a chat app that cannot, relays where to click. Leads
+ * the picker, which stays as the fallback. Offered only while sign-in is on
+ * (the page answers 404 otherwise); no token goes in it.
  */
 const oauth = useOAuthSignIn()
 const { agentSetupUrl } = useConnectorUrl()
@@ -73,7 +75,9 @@ const title = computed(() => {
 })
 const description = computed(() => agent.value
   ? `Do this once. Your AI then reaches this ${describeKind(props.kind)}, with the permissions you chose.`
-  : 'Pick yours to see how to connect it. The steps differ for each.')
+  : oauth.value
+    ? 'The quickest way is to let your AI set itself up.'
+    : 'Pick yours to see how to connect it. The steps differ for each.')
 
 /** Everything under the header, written once for the dialog and the inline card. */
 const [DefineBody, ReuseBody] = createReusableTemplate()
@@ -87,6 +91,16 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
       </p>
 
       <template v-if="!agent">
+        <div v-if="oauth" class="space-y-2 rounded-md border bg-muted/40 p-3">
+          <p class="text-sm">
+            Paste this into your AI. It connects itself, or tells you where to click,
+            and you approve access in your browser.
+          </p>
+          <CopyableSnippet :value="setupPrompt" wrap aria-label="Copy setup prompt" />
+        </div>
+        <p v-if="oauth" class="text-sm text-muted-foreground">
+          Didn't work? Pick your AI for step-by-step instructions:
+        </p>
         <div v-for="group in CONNECT_AGENT_GROUPS" :key="group.title" class="space-y-2">
           <h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             {{ group.title }}
@@ -114,14 +128,6 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           Using something else? See the general steps
           <ArrowRightIcon class="size-4" aria-hidden="true" />
         </button>
-        <div v-if="oauth" class="space-y-2 rounded-md border bg-muted/40 p-3">
-          <p class="text-sm">
-            <strong class="font-semibold">Using a coding agent?</strong> Paste this into
-            Claude Code, Codex or Cursor and it connects itself. You approve access in
-            your browser.
-          </p>
-          <CopyableSnippet :value="setupPrompt" wrap aria-label="Copy setup prompt" />
-        </div>
         <p v-if="scope" class="text-sm">
           <span class="text-muted-foreground">Permissions:</span> {{ describeScope(scope, kind, tools) }}
         </p>

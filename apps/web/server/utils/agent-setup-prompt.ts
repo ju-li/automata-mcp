@@ -2,7 +2,8 @@ import type { InstanceKind } from '#shared/connection'
 
 /**
  * The instructions an AI agent fetches from `/agent-setup/prompt.md` to add
- * Automata as an MCP server to itself and start the OAuth sign-in. The user
+ * Automata as an MCP server to itself and start the OAuth sign-in (or, as a
+ * chat app, tell the user where to click). The user
  * pastes one line ("Fetch and follow the instructions at …") into their agent;
  * the "Connect an AI" dialog hands out that line with the connection filled in.
  *
@@ -18,6 +19,9 @@ import type { InstanceKind } from '#shared/connection'
  *   let anyone write instructions in our name.
  * - The agent runs only its own `mcp add` command or edits its own MCP config:
  *   no package installs, no scripts. Every command is shown to the user first.
+ * - Chat apps (Claude.ai, ChatGPT, grok.com) cannot add connectors themselves,
+ *   so they relay click-through steps. Those restate ConnectInstructions.vue's
+ *   sign-in steps and connector names: change both.
  */
 
 export interface AgentSetupInput {
@@ -29,12 +33,16 @@ export interface AgentSetupInput {
   kind?: InstanceKind
 }
 
-/** What the agent calls to prove the connection works: each kind's read-only status tool. */
-const STATUS_TOOLS: Record<InstanceKind, { label: string, tool: string }> = {
-  whatsapp: { label: 'WhatsApp', tool: 'get-connection-status' },
-  telegram: { label: 'Telegram', tool: 'get-telegram-status' },
-  imap: { label: 'Email', tool: 'get-mailbox-status' },
-  postgres: { label: 'PostgreSQL', tool: 'get-database-info' },
+/**
+ * Per kind: the read-only status tool that proves the connection works, and
+ * the connector's display name in chat apps (the same names ConnectInstructions
+ * gives them).
+ */
+const KINDS: Record<InstanceKind, { label: string, tool: string, connectorName: string }> = {
+  whatsapp: { label: 'WhatsApp', tool: 'get-connection-status', connectorName: 'Automata WhatsApp' },
+  telegram: { label: 'Telegram', tool: 'get-telegram-status', connectorName: 'Automata Telegram' },
+  imap: { label: 'Email', tool: 'get-mailbox-status', connectorName: 'Automata Mail' },
+  postgres: { label: 'PostgreSQL', tool: 'get-database-info', connectorName: 'Automata Postgres' },
 }
 
 /** Characters a value may carry into the text. The route checks shape; this only refuses anything else. */
@@ -51,18 +59,21 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
   if (!/^https?:\/\/[A-Za-z0-9.\-[\]:]+$/.test(origin)) throw new Error('agent setup: origin is not a bare origin')
   const connection = safe(input.connection, 'connection id')
   const kind = input.kind === undefined ? undefined : safe(input.kind, 'kind') as InstanceKind
-  if (kind !== undefined && !Object.hasOwn(STATUS_TOOLS, kind)) throw new Error('agent setup: unknown kind')
+  if (kind !== undefined && !Object.hasOwn(KINDS, kind)) throw new Error('agent setup: unknown kind')
 
   const url = connection ? `${origin}/mcp/${connection}` : `${origin}/mcp`
   // The same name the dialog's own commands use (`claude mcp add … <kind>`),
   // so following both leaves one server, not two.
   const name = kind ?? 'automata'
-  const status = kind ? [STATUS_TOOLS[kind]] : Object.values(STATUS_TOOLS)
+  const status = kind ? [KINDS[kind]] : Object.values(KINDS)
+  const connectorName = kind ? KINDS[kind].connectorName : 'Automata'
+  // grok.com's Name field suggests a slug, as in ConnectInstructions.
+  const grokName = kind ? `automata-${kind}` : 'automata'
 
   const lines: string[] = [
     '# Connect this AI agent to Automata',
     '',
-    `Automata (${origin}) lets an AI agent use one of the user's connections — a WhatsApp or Telegram account, an email mailbox, or a PostgreSQL database — through MCP. These steps add Automata's MCP server to you, the agent reading this, and start its sign-in. The user approves access in their browser.`,
+    `Automata (${origin}) lets an AI agent use one of the user's connections — a WhatsApp or Telegram account, an email mailbox, or a PostgreSQL database — through MCP. These steps add Automata's MCP server to you, the agent reading this, and start its sign-in — or, if you are a chat app that cannot change its own connectors, walk the user through adding it. The user approves access in their browser.`,
     '',
     '## Rules',
     '',
@@ -125,11 +136,17 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
     '',
     `Add a remote MCP server named \`${name}\` at \`${url}\` with OAuth sign-in and no headers, then tell the user how your client starts the sign-in.`,
     '',
-    '### Chat apps (Claude.ai, ChatGPT, Grok)',
+    '### Chat apps (Claude.ai, Claude Desktop, ChatGPT, Grok)',
+    '',
+    'You cannot add a connector from inside a chat. Give the user the steps for the app they are using, with the URL as written here:',
+    '',
+    `- **Claude.ai or Claude Desktop:** click your profile at the bottom left → **Settings** → **Plugins** → **Find and add more plugins** → **Add → Add custom connector**. Paste \`${url}\` as the Server URL and name it **${connectorName}** on the next step.`,
+    `- **ChatGPT** (chatgpt.com, not the mobile app): click your profile at the bottom left → **Settings** → **Plugins** → **Browse Directory** → **Add → Add Custom MCP Server**. Name it **${connectorName}**, paste \`${url}\` as the server URL, set authentication to **OAuth**, tick **I understand and want to continue**, then **Create as a plugin**. In a new chat, type \`@\` and pick the plugin.`,
+    `- **Grok** (grok.com): click your profile → **Connect Apps** → **Add a custom connector** at the bottom of the list. Name it **${grokName}**, paste \`${url}\` as the Server URL, leave **Headers** empty, and click **Add MCP**.`,
     '',
     connection
-      ? `You cannot add a connector from inside a chat. Tell the user to open ${origin}/instances/${connection}, press **Connect an AI** and pick their app: it shows that app's steps.`
-      : `You cannot add a connector from inside a chat. Tell the user to open ${origin}, open their connection, press **Connect an AI** and pick their app: it shows that app's steps.`,
+      ? `If their app is not listed, or a step does not match what they see, send them to ${origin}/instances/${connection}: **Connect an AI** there shows each app's steps.`
+      : `If their app is not listed, or a step does not match what they see, send them to ${origin}: on their connection's page, **Connect an AI** shows each app's steps.`,
     '',
     '## 3. The user approves access',
     '',

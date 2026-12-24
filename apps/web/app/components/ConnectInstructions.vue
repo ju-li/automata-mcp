@@ -29,6 +29,10 @@ provide(TOKEN_FIELD, {
   generate: () => emit('generate'),
 })
 
+// The sign-in steps for Claude.ai, ChatGPT and grok.com (and the connector
+// names below) are restated in server/utils/agent-setup-prompt.ts, which a chat
+// app relays to the user: change both.
+
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
 const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grokCom', 'grok', 'muse', 'dots'])
 
