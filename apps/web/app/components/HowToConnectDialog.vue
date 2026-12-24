@@ -42,6 +42,16 @@ const emit = defineEmits<{ 'update:open': [boolean], 'generate': [] }>()
 
 const agent = ref<ConnectAgent | null>(null)
 
+/**
+ * The one line a coding agent is given to connect itself: it fetches the
+ * setup page and adds this connection with OAuth sign-in. Offered only while
+ * sign-in is on (the page answers 404 otherwise); no token goes in it.
+ */
+const oauth = useOAuthSignIn()
+const { agentSetupUrl } = useConnectorUrl()
+const setupPrompt = computed(() =>
+  `Fetch and follow the instructions at ${agentSetupUrl(props.instanceId, props.kind)} to connect me to Automata.`)
+
 // Setup's funnel counts the answer (composables/analytics.ts); the
 // dashboard's dialog is not setup, and is not counted.
 watch(agent, (picked) => {
@@ -104,6 +114,14 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           Using something else? See the general steps
           <ArrowRightIcon class="size-4" aria-hidden="true" />
         </button>
+        <div v-if="oauth" class="space-y-2 rounded-md border bg-muted/40 p-3">
+          <p class="text-sm">
+            <strong class="font-semibold">Using a coding agent?</strong> Paste this into
+            Claude Code, Codex or Cursor and it connects itself. You approve access in
+            your browser.
+          </p>
+          <CopyableSnippet :value="setupPrompt" wrap aria-label="Copy setup prompt" />
+        </div>
         <p v-if="scope" class="text-sm">
           <span class="text-muted-foreground">Permissions:</span> {{ describeScope(scope, kind, tools) }}
         </p>

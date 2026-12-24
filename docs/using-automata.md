@@ -52,6 +52,22 @@
    - **Cursor / Grok Build**: `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
      in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
 
+   **Or let a coding agent do it.** The question screen offers one line to
+   paste into Claude Code, Codex, Cursor or any agent that can fetch a page and
+   change its own MCP settings:
+
+   ```text
+   Fetch and follow the instructions at https://<app>/agent-setup/prompt.md?connection=<connection id>&kind=<kind> to connect me to Automata.
+   ```
+
+   The agent shows you the command it is about to run (its own `mcp add`, or
+   an entry in its MCP config file), runs it, and you approve access in the
+   browser as above. The page holds no token and has the agent install
+   nothing else. Without `?connection=…` it adds `https://<app>/mcp` and the
+   consent page asks which connection to use. That makes the bare URL the one
+   to put on a website or in a README. The page exists only while sign-in is on
+   (see [OAuth sign-in](self-hosting.md#oauth-sign-in)), and answers 404 otherwise.
+
    The consent page names the app by its web address (apps that register
    themselves on the spot read **Unverified**) and is never skipped. A manager
    approves new access with a scope; anyone may let the app take over a row of
