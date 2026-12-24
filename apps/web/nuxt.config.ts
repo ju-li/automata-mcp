@@ -121,6 +121,15 @@ export default defineNuxtConfig({
     smtpTls: 'false',
     mailFrom: '',
     mailFromName: 'Automata MCP',
+    // Backup SMTP server (e.g. Resend), tried when the one above refuses or
+    // can't be reached. Optional, and used only while smtpHost is set.
+    // mailFromFallback defaults to mailFrom. See server/utils/mailer.ts.
+    smtpFallbackHost: '',
+    smtpFallbackPort: '587',
+    smtpFallbackUsername: '',
+    smtpFallbackPassword: '',
+    smtpFallbackTls: 'false',
+    mailFromFallback: '',
     // Where a WhatsApp reconnect loop on the deployment's own Evolution server
     // is reported, since only whoever runs that service can end it. Optional:
     // empty sends no operator mail. On the hosted offering, setting it is what
