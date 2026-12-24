@@ -4,7 +4,7 @@ import { identifyEvolution } from './evolution-flavour'
 
 /**
  * Whether this deployment's Evolution servers still run stock Evolution API,
- * which Automata 2 no longer supports (`evolution-flavour.ts` says how it is
+ * which upcoming Automata v2.0 will no longer support (`evolution-flavour.ts` says how it is
  * told and why).
  *
  * Deployment servers only. A connection on a server of the user's own already
@@ -75,7 +75,7 @@ async function readIdentity(server: DeploymentEvolutionServer): Promise<Evolutio
     reported.add(server.name)
     console.warn(
       `[evolution] the Evolution server${server.name === 'default' ? '' : ` "${server.name}"`} at ${hostOf(server.url)} runs stock `
-      + `Evolution API${identity.version ? ` ${identity.version}` : ''}. Automata 2 drops support for it and works only with `
+      + `Evolution API${identity.version ? ` ${identity.version}` : ''}. Upcoming Automata v2.0 will drop support for it and work only with `
       + 'Automata WhatsApp Server, our fork: switch the image to ghcr.io/operational-intelligence-inc/automata-whatsapp-server '
       + '(the tag and digest docker-compose.yml pins). Connections keep working until then. On a large message table, follow '
       + 'docs/whatsapp.md "Moving from stock Evolution 2.3.7" first.',

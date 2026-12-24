@@ -31,7 +31,7 @@
  *
  * A WhatsApp connection on one of this deployment's Evolution servers carries
  * `stockEvolution` (with the version, when it reports one) while that server
- * still runs stock Evolution API, which Automata 2 no longer supports. Read
+ * still runs stock Evolution API, which upcoming Automata v2.0 will no longer support. Read
  * from memory only (`stockEvolutionOf`), never waited on: absent until known.
  *
  * A Telegram connection carries it too: linking

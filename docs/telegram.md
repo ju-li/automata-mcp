@@ -375,7 +375,7 @@ when there was a choice.
 
 ## Bring your own bridge (deprecated)
 
-**No new connections, on any deployment; Automata 2 removes the rest**, like a
+**No new connections, on any deployment; the upcoming Automata v2.0 will remove the rest**, like a
 bring-your-own Evolution server. Every Telegram connection is meant to run on
 the bridge the deployment is configured with (`NUXT_TELEGRAM_URL`). Creating a
 connection with a `server` answers 422 and the create form no longer offers it.
@@ -383,7 +383,7 @@ The hosted service never allowed it.
 
 A connection created on a user's own bridge before this keeps working,
 including setting its database URL on a self-hosted deployment. Its dashboard
-says it goes away in Automata 2. To move it, create a new Telegram connection
+says it will go away in Automata v2.0. To move it, create a new Telegram connection
 and link the account by QR code again, connect your AI to the new connection,
 and delete the old one; the old connection's tokens stop working with it. Its
 URL still passes the outbound host guard on every request, this deployment's

@@ -2,7 +2,7 @@
 /**
  * Shown on a WhatsApp dashboard while this deployment's Evolution server runs
  * stock Evolution API (`stockEvolution` on the status answer, decided server
- * side by `deployment-evolution-flavour.ts`). Automata 2 works only with our
+ * side by `deployment-evolution-flavour.ts`). Automata v2.0 will work only with our
  * fork, so this says so while everything still works.
  *
  * The fix belongs to whoever runs the deployment, so the wording is the same
@@ -17,12 +17,12 @@ const guide = 'https://github.com/ju-li/automata-mcp/blob/main/docs/whatsapp.md#
 </script>
 
 <template>
-  <NoticeCard title="Automata 2 drops support for Evolution API">
+  <NoticeCard title="Upcoming Automata v2.0 will drop support for Evolution API">
     <template #description>
       <p class="mt-1 text-sm text-muted-foreground">
         This app's WhatsApp server runs stock {{ version ? `Evolution API ${version}` : 'Evolution API' }}.
         Automata now runs on its own fork, Automata
-        WhatsApp Server, and Automata 2 works only with it. This connection keeps
+        WhatsApp Server, and v2.0 will work only with it. This connection keeps
         working until then.
       </p>
     </template>

@@ -13,13 +13,13 @@ a self-hosted deployment that never switched images, can still be stock
 `evoapicloud/evolution-api` 2.3.7, so the app works with both for now. Where
 this page says "2.3.7", the fork behaves the same unless listed here.
 
-**Stock Evolution API is deprecated: Automata 2 works only with the fork.** The
+**Stock Evolution API is deprecated: the upcoming Automata v2.0 will work only with the fork.** The
 app depends more on what the fork does with each release (below), and keeping
 every rule working on stock as well holds that back. Until then a deployment
 whose Evolution server is still stock keeps working, and says so: at startup
 the web service logs `[evolution] the Evolution server at <host> runs stock
 Evolution API <version>…`, and every WhatsApp dashboard on that server shows
-"Automata 2 drops support for Evolution API". To switch, point the Evolution
+"Upcoming Automata v2.0 will drop support for Evolution API". To switch, point the Evolution
 service at the image and digest `docker-compose.yml` pins; on a large message
 table, follow "Moving from stock Evolution 2.3.7" first. The check reads the
 server's root answer (`GET /`): the fork from 3.6.11 names itself there, and
@@ -1461,7 +1461,7 @@ there was a choice.
 
 ## Bring your own Evolution server (deprecated)
 
-**No new connections, on any deployment; Automata 2 removes the rest.** Every
+**No new connections, on any deployment; the upcoming Automata v2.0 will remove the rest.** Every
 WhatsApp connection is meant to run on the Evolution server the deployment is
 configured with (`NUXT_EVOLUTION_URL`). To run on a server of your own,
 self-host Automata and point that setting at it for the whole deployment.
@@ -1470,7 +1470,7 @@ offers it. The hosted service never allowed it.
 
 A connection created on a user's own Evolution server before this keeps
 working: pairing, reading, sending, alerts, and setting its message database
-URL on a self-hosted deployment. Its dashboard says it goes away in Automata 2.
+URL on a self-hosted deployment. Its dashboard says it will go away in Automata v2.0.
 To move it, create a new WhatsApp connection and scan the QR code again
 (history is imported at pairing, as for any new connection), connect your AI to
 the new connection, and delete the old one. Connector tokens belong to a

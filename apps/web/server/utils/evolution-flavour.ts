@@ -1,7 +1,7 @@
 /**
  * Which Evolution a server is, from its root answer (`GET /`, no auth).
  *
- * Automata 2 works only with our fork, Automata WhatsApp Server, because the
+ * Automata v2.0 will work only with our fork, Automata WhatsApp Server, because the
  * app now depends on what the fork does and stock Evolution API does not (see
  * docs/whatsapp.md "Which Evolution", #308). Until then a deployment still
  * running stock Evolution API keeps working, and is told so: a startup log

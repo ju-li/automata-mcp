@@ -4,7 +4,7 @@ import { assertNever } from '#shared/connection'
 /**
  * Shown on a connection that runs on a server of the user's own — an Evolution
  * server or a Telegram bridge supplied when it was created (`ownServer` on the
- * public instance). New ones are no longer created (#308) and Automata 2
+ * public instance). New ones are no longer created (#308) and Automata v2.0 will
  * removes them, so this says so while the connection still works, and what
  * moving it costs: a new link by QR code and new connector tokens.
  *
@@ -41,12 +41,12 @@ const copy = computed(() => {
 </script>
 
 <template>
-  <NoticeCard :title="`Automata 2 removes connections on your own ${copy.server}`">
+  <NoticeCard :title="`Upcoming Automata v2.0 will remove connections on your own ${copy.server}`">
     <template #description>
       <p class="mt-1 text-sm text-muted-foreground">
         This connection runs on {{ copy.aServer }} supplied when it was created,
-        not the one this app is configured with. It keeps working until Automata 2,
-        which runs every connection on this app's own server.
+        not the one this app is configured with. It keeps working until v2.0,
+        which will run every connection on this app's own server.
       </p>
     </template>
 

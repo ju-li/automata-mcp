@@ -93,7 +93,7 @@ export function assertOwnServersAllowed(what: 'Evolution server' | 'Telegram bri
 export function refuseNewOwnServer(what: 'Evolution server' | 'Telegram bridge', org: string): never {
   console.warn(`[cloud] refused a new connection on a bring-your-own ${what} for org ${org}: no longer supported`)
   const setting = what === 'Evolution server' ? 'NUXT_EVOLUTION_URL' : 'NUXT_TELEGRAM_URL'
-  const message = `New connections on your own ${what} are no longer supported, and Automata 2 removes them. `
+  const message = `New connections on your own ${what} are no longer supported, and upcoming Automata v2.0 will remove the rest. `
     + 'Leave the server out to use the one this app is configured with, or self-host Automata and set '
     + `${setting} to run every connection on a server you choose.`
   throw createError({ statusCode: 422, statusMessage: message, message })

@@ -670,7 +670,7 @@ If the web app is upgraded with `NUXT_BILLING` still set and no `NUXT_CLOUD_URL`
 
 - **Hosted mode turns off bring-your-own Evolution servers and Telegram
   bridges.** Creating one is refused on every deployment now (deprecated, gone
-  in Automata 2); hosted mode also refuses setting a per-connection message
+  in the upcoming Automata v2.0); hosted mode also refuses setting a per-connection message
   database URL on one, which self-hosted still allows for rows created before.
   Every self-signup is an organization admin, and such a server is an address
   they chose that this deployment dials on a schedule (GHSA-g2cf-mx92-xc53).
