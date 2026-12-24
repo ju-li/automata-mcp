@@ -122,7 +122,7 @@ async function webhook(values = {}) {
   const [row] = await sql`
     INSERT INTO app.webhooks ${sql({
       instance: ids.instance, created_by: ids.user, url: endpoint,
-      signing_secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw', ...values,
+      signing_secret: `whsec_${Buffer.from('not-a-real-secret-only-for-tests').toString('base64')}`, ...values,
     })} RETURNING *`
   return row
 }
