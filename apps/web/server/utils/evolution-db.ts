@@ -132,7 +132,7 @@ function messageDbUrlFor(instance: AppInstance): MessageDb | undefined {
  * caller can report, not as an MCP call that never returns.
  */
 /** Background jobs that each read on their own one-connection pool, beside the readers' shared one. */
-export const BACKGROUND_POOLS = ['counts', 'lids', 'names'] as const
+export const BACKGROUND_POOLS = ['counts', 'lids', 'names', 'webhooks'] as const
 
 /**
  * Run a background job's statement on its own one-connection pool, under the
@@ -1655,6 +1655,41 @@ export async function findMessageKeysInChats(
     if (key?.id) keys.set(key.id, key)
   }
   return keys
+}
+
+/**
+ * Messages by WhatsApp id for outgoing webhooks (`webhook-content.ts`), keyed
+ * by that id, each **only if it sits in one of `jids`**. On the webhooks' own
+ * background pool, so sending never takes a slot from anyone's MCP reads.
+ *
+ * Copies of one message collapse as in `listMessagesPage`: `bestNamed` picks
+ * the survivor, so a retry names the same author the first attempt did.
+ */
+export async function readMessagesById(
+  instance: AppInstance,
+  jids: readonly string[],
+  messageIds: readonly string[],
+): Promise<Map<string, MessageRecord>> {
+  if (!messageIds.length) return new Map()
+  const instanceId = await resolveEvolutionInstanceId(instance)
+
+  let rows: MessageRecord[]
+  try {
+    rows = await onBackgroundPool(instance, 'webhooks', async sql => await sql<MessageRecord[]>`
+      SELECT DISTINCT ON (m.key->>'id')
+             m.key, m."pushName", m."messageType", m."messageTimestamp", m.message,
+             m."contextInfo"->'mentionedJid' AS mentioned
+      FROM "Message" m
+      WHERE m."instanceId" = ${instanceId}
+        AND m.key->>'remoteJid' = ANY(${[...jids]}::text[])
+        AND m.key->>'id' = ANY(${[...messageIds]}::text[])
+      ORDER BY m.key->>'id', ${bestNamed(sql)} DESC, m."messageTimestamp" DESC, m.id
+    `)
+  }
+  catch (error) {
+    throw readFailure('[webhooks]', 'Reading the messages is temporarily unavailable', error)
+  }
+  return new Map(rows.flatMap(row => row.key?.id ? [[row.key.id, row] as const] : []))
 }
 
 export interface LidLocalPartOptions {

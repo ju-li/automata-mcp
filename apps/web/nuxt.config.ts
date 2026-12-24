@@ -76,6 +76,10 @@ export default defineNuxtConfig({
      * service to a single instance or give the sweep a lock first.
      */
     scheduledTasks: {
+      // Outgoing webhooks: whatever is due. Each webhook is leased, so replicas
+      // are fine, and a run bounds its own length.
+      '* * * * *': ['webhooks:deliver'],
+      '17 * * * *': ['webhooks:prune'],
       // Every five minutes so an outage that outlasts the 10-minute grace is
       // mailed soon after it does. Webhook re-registration stays hourly.
       '*/5 * * * *': ['alerts:sweep'],

@@ -790,13 +790,7 @@ export async function listMessages(
       text: directory ? applyMentions(draft.text, draft.mentioned, directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
-      ...(draft.media && {
-        hasMedia: true as const,
-        mediaType: draft.media.mediaType,
-        ...(draft.media.mimetype && { mimetype: draft.media.mimetype }),
-        ...(draft.media.fileName && { fileName: draft.media.fileName }),
-        ...(draft.media.fileSize !== undefined && { fileSize: draft.media.fileSize }),
-      }),
+      ...mediaFields(draft.media),
     })),
     // Comes from the query's over-fetch, and is measured on the deduplicated rows
     // it returned — never on `drafts`. Measuring the list after the control
@@ -882,7 +876,28 @@ export async function listAccountMessages(
     terms,
     order,
   })
+  const { messages, protocolMessagesExcluded } = await shapeAccountMessages(instance, records)
 
+  return {
+    messages,
+    hasMore,
+    total,
+    ...(totalAtLeast && { totalAtLeast }),
+    protocolMessagesExcluded,
+    reactionsExcluded: true,
+  }
+}
+
+/**
+ * Stored rows from any mix of chats, as messages: control records dropped and
+ * counted, senders and chats named from the account's warm caches. The
+ * dashboard's table and outgoing webhooks (`webhook-content.ts`) share it, so
+ * the two never read one message differently.
+ */
+export async function shapeAccountMessages(
+  instance: AppInstance,
+  records: MessageRecord[],
+): Promise<{ messages: AccountMessage[], protocolMessagesExcluded: number }> {
   const classified = records.map(row => ({
     row,
     content: classifyContent(row.message, row.messageType ?? undefined),
@@ -901,6 +916,7 @@ export async function listAccountMessages(
       text: previewOf(content.payload),
       editOf: content.editOf,
       unreadable: content.unreadable,
+      media: mediaOfNode(mediaNodeOf(content.payload)),
       mentioned: row.mentioned?.length
         ? mentionedJidsOf(row.mentioned)
         : mentionedJidsOf(nestedContextInfo(content.payload)),
@@ -924,12 +940,21 @@ export async function listAccountMessages(
       text: names.directory ? applyMentions(draft.text, draft.mentioned, names.directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
+      ...mediaFields(draft.media),
     })),
-    hasMore,
-    total,
-    ...(totalAtLeast && { totalAtLeast }),
     protocolMessagesExcluded,
-    reactionsExcluded: true,
+  }
+}
+
+/** A message's file, as the additive keys `ChatMessage` documents. Nothing for a message without one. */
+function mediaFields(media: WhatsappMediaInfo | undefined): Partial<ChatMessage> {
+  if (!media) return {}
+  return {
+    hasMedia: true,
+    mediaType: media.mediaType,
+    ...(media.mimetype && { mimetype: media.mimetype }),
+    ...(media.fileName && { fileName: media.fileName }),
+    ...(media.fileSize !== undefined && { fileSize: media.fileSize }),
   }
 }
 

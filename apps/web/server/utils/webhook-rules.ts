@@ -1,0 +1,199 @@
+import { createHmac, randomBytes } from 'node:crypto'
+
+/**
+ * The rules of outgoing webhooks that need no database and no network: signing,
+ * the custom header, the retry schedule, what an answer means, and the payload.
+ * Imports only node:crypto, so `pnpm test:webhooks` loads it in plain Node.
+ */
+
+// ── signing (Standard Webhooks) ────────────────────────────────────────────
+
+const SECRET_PREFIX = 'whsec_'
+
+export function mintWebhookSecret(): string {
+  return SECRET_PREFIX + randomBytes(32).toString('base64')
+}
+
+/**
+ * The Standard Webhooks headers for one attempt. `id` stays the same on every
+ * retry of an event, which is what receivers deduplicate on; the timestamp, and
+ * so the signature, is the attempt's own.
+ */
+export function signatureHeaders(secret: string, id: string, body: string, at: Date): Record<string, string> {
+  const timestamp = String(Math.floor(at.getTime() / 1000))
+  const key = Buffer.from(secret.slice(SECRET_PREFIX.length), 'base64')
+  const signature = createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')
+  return {
+    'webhook-id': id,
+    'webhook-timestamp': timestamp,
+    'webhook-signature': `v1,${signature}`,
+  }
+}
+
+// ── the custom header ──────────────────────────────────────────────────────
+
+/** Headers the request itself owns: letting one be replaced would break framing or forge a signature. */
+const RESERVED_HEADERS = new Set([
+  'accept-encoding', 'connection', 'content-encoding', 'content-length', 'content-type', 'expect', 'host',
+  'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'user-agent',
+])
+
+export const MAX_HEADER_VALUE = 2000
+
+/** Why a custom header cannot be sent, or `undefined` when it can. */
+export function headerProblem(name: string, value: string): string | undefined {
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$/.test(name)) return 'The header name may only hold letters, digits and dashes.'
+  const lower = name.toLowerCase()
+  if (RESERVED_HEADERS.has(lower) || lower.startsWith('webhook-')) return `The ${name} header is set by Automata. Use another name.`
+  if (!value) return 'The header needs a value.'
+  if (value.length > MAX_HEADER_VALUE) return `The header value is longer than ${MAX_HEADER_VALUE} characters.`
+  if (!/^[\x21-\x7E](?:[\x20-\x7E]*[\x21-\x7E])?$/.test(value)) return 'The header value may only hold plain characters, with no line breaks.'
+  return undefined
+}
+
+/** Why a URL cannot be a webhook's, or `undefined`. Where it points is `net-guard`'s question, asked on every send. */
+export function webhookUrlProblem(raw: string, allowHttp: boolean): string | undefined {
+  if (raw.length > 2000) return 'The URL is longer than 2,000 characters.'
+  let url: URL
+  try {
+    url = new URL(raw)
+  }
+  catch {
+    return 'That is not a valid URL.'
+  }
+  if (url.protocol !== 'https:' && !(allowHttp && url.protocol === 'http:')) return 'The URL must start with https://.'
+  if (url.username || url.password) return 'Put credentials in the custom header, not in the URL.'
+  return undefined
+}
+
+// ── retries ────────────────────────────────────────────────────────────────
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+/** The wait after each failed attempt; about 22 hours in all, so eight attempts. */
+const RETRY_DELAYS = [MINUTE, 5 * MINUTE, 15 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR]
+
+/** A receiver's `Retry-After` is honoured up to here, so it cannot park an event past its schedule. */
+const MAX_RETRY_AFTER = HOUR
+
+/**
+ * How long an endpoint may fail with no success before the webhook is turned
+ * off. Just under the whole schedule, so an event's last attempt can be what
+ * crosses it even when it is the only event there is.
+ */
+export const DISABLE_AFTER_MS = 22 * HOUR
+
+/** An event still unsent this long after it was queued is given up. Past the schedule plus its jitter. */
+export const EVENT_EXPIRES_MS = 25 * HOUR
+
+/**
+ * How long until the next attempt, or `undefined` when there is none left.
+ * Jitter only ever adds: many events failing together must not come back as
+ * one burst.
+ */
+export function retryDelay(attempts: number, retryAfterMs = 0, random = Math.random()): number | undefined {
+  const base = RETRY_DELAYS[attempts - 1]
+  if (base === undefined) return undefined
+  return Math.round(Math.max(base * (1 + 0.05 * random), Math.min(retryAfterMs, MAX_RETRY_AFTER)))
+}
+
+/** `Retry-After` in milliseconds: seconds or an HTTP date. 0 when absent or unreadable. */
+export function parseRetryAfter(value: string | undefined, now: number): number {
+  if (!value) return 0
+  if (/^\d{1,9}$/.test(value.trim())) return Number(value.trim()) * 1000
+  const at = Date.parse(value)
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0
+}
+
+export type WebhookError = 'timeout' | 'unreachable' | 'refused_address'
+
+export interface WebhookAnswer {
+  /** The HTTP status, when the endpoint answered at all. */
+  status?: number
+  error?: WebhookError
+  retryAfterMs?: number
+}
+
+/**
+ * What an answer means:
+ *
+ * - `delivered`: any 2xx.
+ * - `gone`: 410, the receiver's way of saying stop. Turns the webhook off.
+ * - `rejected`: 413, this event is too big and always will be.
+ * - `retry`: everything else, 4xx included. A redirect is not followed. n8n
+ *   answers 404 while a workflow is switched off, and an expired header value
+ *   is a 401, so both are faults someone fixes, not verdicts on the event.
+ */
+export function verdictOf(answer: WebhookAnswer): 'delivered' | 'gone' | 'rejected' | 'retry' {
+  const { status } = answer
+  if (status === undefined) return 'retry'
+  if (status >= 200 && status < 300) return 'delivered'
+  if (status === 410) return 'gone'
+  if (status === 413) return 'rejected'
+  return 'retry'
+}
+
+// ── the payload ────────────────────────────────────────────────────────────
+
+/** A message that reached us this long after it was sent is marked `delayed`. */
+const DELAYED_AFTER_MS = 5 * MINUTE
+
+/** What a kind's reader hands over for one event: ids always, the rest where known. */
+export interface WebhookMessage {
+  /**
+   * A plain text message. Not `!hasMedia`: that says a file can be downloaded,
+   * and is false for a view-once photo too. Never sent.
+   */
+  plainText: boolean
+  chat: { jid: string, name?: string, isGroup: boolean }
+  message: {
+    id: string
+    timestamp?: string
+    authorId?: string
+    author?: string
+    type?: string
+    text?: string
+    /** Set when content exists and cannot be shown; `text` is then absent. */
+    unreadable?: string
+    hasMedia: boolean
+    mediaType?: string
+    mimetype?: string
+    fileName?: string
+    fileSize?: number
+  }
+}
+
+/**
+ * The body posted for one event. The outer fields are the same for every kind.
+ *
+ * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
+ * leaves, so chat and author names and file names go with the text.
+ */
+export function webhookPayload(
+  event: { id: string, event_type: string, occurred_at: string, created: string },
+  connectionId: string,
+  content: WebhookMessage,
+  options: { includeText: boolean },
+) {
+  const { chat, message } = content
+  const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
+  const base = { id: event.id, type: event.event_type, connectionId, ...(delayed && { delayed: true }) }
+  if (options.includeText) return { ...base, chat, message }
+  const { text: _text, author: _author, fileName: _fileName, ...ids } = message
+  return { ...base, chat: { jid: chat.jid, isGroup: chat.isGroup }, message: ids }
+}
+
+/**
+ * Whether a webhook wants this message, by its chat list and "text only"
+ * switch. `sources` are literal ids, like a token's chat list. "Text only"
+ * drops everything else, a captioned file included.
+ */
+export function wantsMessage(
+  webhook: { sources?: string[], text_only: boolean },
+  source: string,
+  content: Pick<WebhookMessage, 'plainText'>,
+): boolean {
+  if (webhook.sources && !webhook.sources.includes(source)) return false
+  return !webhook.text_only || content.plainText
+}

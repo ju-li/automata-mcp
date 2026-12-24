@@ -53,7 +53,7 @@ export async function newOrganizationLimits(db: Db): Promise<OrgLimits & { plan_
   // only obeys them (tool-calls.ts, historyLimited in instances.ts).
   const [defaults] = await db<(OrgLimits & { plan_label?: string, tool_calls_required?: boolean })[]>`
     SELECT max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only,
-           max_tool_calls_per_week, free_tier, max_storage_bytes
+           max_tool_calls_per_week, free_tier, max_storage_bytes, max_webhooks
     FROM app.entitlement_defaults WHERE id = 'new_organization'
   `
   if (!defaults) {

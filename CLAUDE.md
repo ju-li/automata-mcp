@@ -71,6 +71,7 @@ pnpm test:send-file       # file sniffing by magic bytes, send file names, photo
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
+pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue + leases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:agent-setup     # /agent-setup/prompt.md text: URLs, no credential, nothing from the query but id + kind (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
 pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)

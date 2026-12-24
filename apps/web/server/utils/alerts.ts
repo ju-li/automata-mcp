@@ -898,6 +898,11 @@ async function recipientsFor(instance: AppInstance): Promise<AlertRecipient[]> {
     }))
 }
 
+/** The addresses of everyone who manages this connection, for mail only they can act on. */
+export async function managerEmails(instance: AppInstance): Promise<string[]> {
+  return (await recipientsFor(instance)).filter(recipient => recipient.canManage).map(recipient => recipient.email)
+}
+
 /**
  * Resolve the recipients and send. Answers whether the mail reached anyone.
  *
