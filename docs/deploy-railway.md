@@ -173,6 +173,14 @@ NUXT_SMTP_PASSWORD=<password>
 NUXT_SMTP_TLS=false          # false = STARTTLS on 587; true = implicit TLS on 465
 NUXT_MAIL_FROM=<a from address the provider will accept>
 NUXT_MAIL_FROM_NAME=Automata MCP
+# Optional backup SMTP server, tried when the one above fails (Resend:
+# smtp.resend.com, 465 + TLS true, username "resend", password = API key).
+# NUXT_MAIL_FROM_FALLBACK defaults to NUXT_MAIL_FROM.
+NUXT_SMTP_FALLBACK_HOST=
+NUXT_SMTP_FALLBACK_PORT=465
+NUXT_SMTP_FALLBACK_USERNAME=
+NUXT_SMTP_FALLBACK_PASSWORD=
+NUXT_SMTP_FALLBACK_TLS=true
 NUXT_OPS_ALERT_EMAIL=<your address>   # optional; reconnect loops and stuck sessions on the WhatsApp Bridge (alerts.md)
 NUXT_PUBLIC_STATUS_NOTE=               # optional; banner on every page while set (outages, maintenance). Plain text; saving it redeploys
 
