@@ -9,7 +9,7 @@ import { toast } from 'vue-sonner'
 const props = defineProps<{ instanceId: string, kind: InstanceKind }>()
 
 const base = `/api/instances/${props.instanceId}/webhooks`
-const { data, status, error, refresh } = useFetch<{ webhooks: WebhookRow[], included: boolean }>(base, { lazy: true })
+const { data, status, error, refresh } = useFetch<{ webhooks: WebhookRow[], included: boolean, fileLinks: boolean }>(base, { lazy: true })
 handlesErrorItself(error)
 const { busy, run } = useApiAction()
 
@@ -195,6 +195,7 @@ async function confirm() {
       :instance-id="instanceId"
       :kind="kind"
       :webhook="editing.webhook"
+      :file-links="data?.fileLinks ?? false"
       @close="editing = undefined"
       @created="onCreated"
       @saved="editing = undefined; refresh()"

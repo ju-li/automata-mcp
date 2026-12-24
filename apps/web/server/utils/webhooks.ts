@@ -216,7 +216,10 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
           continue
         }
 
-        const body = JSON.stringify(webhookPayload(delivery, webhookConnection(instance), message, { includeText: webhook.include_text }))
+        const body = JSON.stringify(webhookPayload(delivery, webhookConnection(instance), message, {
+          includeText: webhook.include_text,
+          fileLink: file => webhookFileLink(webhook, delivery.id, file),
+        }))
         const answer = await postWebhook(webhook, delivery.id, body)
         if (verdictOf(answer) === 'delivered') {
           await recordSuccess(webhook, delivery, answer)
@@ -241,13 +244,16 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
 }
 
 /**
- * The webhook as it is now, when it may still send; `undefined` when it may not.
- *
- * Pauses it, and tells the managers, when its creator no longer manages the
- * connection: messages must not keep flowing to an address chosen by someone
- * who was removed. A plan that stopped covering it changes nothing on the row.
+ * A webhook with its connection, and whether both its plan and its creator
+ * still stand behind it. Sending and following its file links ask the same.
  */
-async function mayStillSend(webhookId: string, leaseId: string, instance: AppInstance): Promise<AppWebhook | undefined> {
+export async function webhookStanding(webhookId: string): Promise<{
+  webhook: AppWebhook
+  instance: AppInstance
+  withinPlan: boolean
+  managed: boolean
+  allowed: boolean
+} | undefined> {
   const sql = await appDb()
   const [row] = await sql<(AppWebhook & { within_plan: boolean, creator_role?: OrgRole, creator_org?: string, creator_assigned: boolean })[]>`
     SELECT w.*, ${webhookWithinPlan(sql)} AS within_plan, m.role AS creator_role, m.org AS creator_org,
@@ -257,20 +263,33 @@ async function mayStillSend(webhookId: string, leaseId: string, instance: AppIns
     JOIN app.instances i ON i.id = w.instance
     JOIN app.organizations o ON o.id = i.org
     LEFT JOIN app.memberships m ON m.user_id = w.created_by
-    WHERE w.id = ${webhookId} AND w.lease_id = ${leaseId} AND w.status = 'active'
+    WHERE w.id = ${webhookId}
   `
-  if (!row || !row.within_plan) return undefined
+  const instance = row && await getRow<AppInstance>('instances', row.instance)
+  if (!instance) return undefined
 
   const { created_by: userId, creator_role: role, creator_org: orgId } = row
-  const manages = Boolean(userId && role && orgId)
+  const managed = Boolean(userId && role && orgId)
     && managesInstance(
       { role: role!, userId: userId! },
       instance,
       authorizesInstance({ role: role!, orgId: orgId! }, instance.org, row.creator_assigned),
     )
-  if (manages) return row
+  return { webhook: row, instance, withinPlan: row.within_plan, managed, allowed: row.within_plan && managed }
+}
 
-  await stopWebhook(instance, row, 'creator_lost_access')
+/**
+ * The webhook as it is now, when it may still send; `undefined` when it may not.
+ *
+ * Pauses it, and tells the managers, when its creator no longer manages the
+ * connection: messages must not keep flowing to an address chosen by someone
+ * who was removed. A plan that stopped covering it changes nothing on the row.
+ */
+async function mayStillSend(webhookId: string, leaseId: string, instance: AppInstance): Promise<AppWebhook | undefined> {
+  const standing = await webhookStanding(webhookId)
+  if (!standing || standing.webhook.lease_id !== leaseId || standing.webhook.status !== 'active') return undefined
+  if (standing.allowed) return standing.webhook
+  if (standing.withinPlan && !standing.managed) await stopWebhook(instance, standing.webhook, 'creator_lost_access')
   return undefined
 }
 

@@ -23,8 +23,7 @@ let content
 before(async () => {
   Object.assign(globalThis, await import('../server/utils/lookup-cache.ts'))
   Object.assign(globalThis, await import('../server/utils/chats.ts'))
-  // media.ts has syntax plain Node cannot strip; these two only tidy a string.
-  Object.assign(globalThis, { cleanMimeType: raw => raw, cleanFileName: raw => raw })
+  Object.assign(globalThis, await import('../server/utils/media.ts'))
   globalThis.instanceKind = row => row.kind
   content = await import('../server/utils/webhook-content.ts')
 })

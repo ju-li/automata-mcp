@@ -28,6 +28,7 @@ let registered = []
 let sent = []
 let readable = true
 let answer = 200
+let linkBlocker
 const ids = {}
 let instance, actor
 
@@ -48,6 +49,7 @@ before(async () => {
     deploymentTelegramBridges: () => [],
     PRIMARY_BACKEND: 'default',
     canReadMessages: () => readable,
+    mediaLinkBlocker: () => linkBlocker,
     registerConnectionWebhook: async ({ id }) => { registered.push(id) },
   })
   for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'pinned-fetch', 'entitlements', 'webhook-request', 'org']) {
@@ -83,7 +85,7 @@ after(async () => {
 
 beforeEach(async () => {
   if (!url) return
-  received = []; registered = []; sent = []; readable = true; answer = 200
+  received = []; registered = []; sent = []; readable = true; answer = 200; linkBlocker = undefined
   await sql`DELETE FROM app.instances`
   await sql`DELETE FROM app.organizations`
   await sql`DELETE FROM app.users`
@@ -118,6 +120,18 @@ test('creating answers the signing secret once and never the header value', opti
   assert.equal(webhook.withinPlan, true)
   assert.ok(!JSON.stringify([listed, webhook]).includes('k-value'))
   assert.ok(!JSON.stringify([listed, webhook]).includes(secret))
+})
+
+test('file links: off by default, up to 24 hours, refused where the server cannot make them', options, async () => {
+  const { webhook } = await create()
+  assert.equal(webhook.fileUrlHours, null)
+  assert.equal((await update(webhook.id, { fileUrlHours: 6 })).fileUrlHours, 6)
+  assert.equal((await update(webhook.id, { textOnly: true })).fileUrlHours, 6)
+  assert.throws(() => settings.webhookPatchSchema.parse({ fileUrlHours: 25 }))
+  linkBlocker = 'NUXT_PUBLIC_APP_URL'
+  await assert.rejects(create({ fileUrlHours: 1 }), status(422))
+  assert.equal((await update(webhook.id, { fileUrlHours: null })).fileUrlHours, null)
+  assert.equal((await settings.listWebhooks(instance)).fileLinks, false)
 })
 
 test('refuses bad input', options, async () => {

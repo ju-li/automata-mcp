@@ -30,6 +30,8 @@ const settings = {
   sources: z.array(z.string().trim().min(3).max(200).regex(/@/, 'not a chat id')).min(1, 'choose at least one chat').max(1000).nullable(),
   textOnly: z.boolean(),
   includeText: z.boolean(),
+  /** Hours a file's download link works; `null` = no links. */
+  fileUrlHours: z.number().int().min(1).max(24).nullable(),
   /** `null` = none. A missing `value` keeps the stored one. */
   header: z.object({ name: z.string().trim(), value: z.string().trim().optional() }).nullable(),
 }
@@ -39,6 +41,7 @@ export const webhookCreateSchema = z.object({
   sources: settings.sources.default(null),
   textOnly: settings.textOnly.default(false),
   includeText: settings.includeText.default(true),
+  fileUrlHours: settings.fileUrlHours.default(null),
   header: settings.header.default(null),
 })
 export const webhookPatchSchema = z.object({ ...settings, status: z.enum(['active', 'paused']) }).partial()
@@ -49,6 +52,7 @@ export interface PublicWebhook {
   sources: string[] | null
   textOnly: boolean
   includeText: boolean
+  fileUrlHours: number | null
   /** The value is never answered. */
   headerName?: string
   status: AppWebhook['status']
@@ -69,6 +73,7 @@ function toPublicWebhook(row: WebhookRow): PublicWebhook {
     sources: row.sources ?? null,
     textOnly: row.text_only,
     includeText: row.include_text,
+    fileUrlHours: row.file_url_hours ?? null,
     headerName: row.header_name,
     status: row.status,
     statusReason: row.status_reason,
@@ -116,11 +121,16 @@ function assertUsableHeader(name: string, value: string | undefined): void {
   if (problem) throw refused(problem)
 }
 
-/** `included`: whether the organization's plan allows any at all. */
-export async function listWebhooks(instance: AppInstance): Promise<{ webhooks: PublicWebhook[], included: boolean }> {
+function assertFileLinksPossible(hours: number | null | undefined): void {
+  const missing = hours ? mediaLinkBlocker() : undefined
+  if (missing) throw refused(`This server cannot make download links: its operator has not set ${missing}.`)
+}
+
+/** `included`: whether the organization's plan allows any at all. `fileLinks`: whether this server can make download links. */
+export async function listWebhooks(instance: AppInstance): Promise<{ webhooks: PublicWebhook[], included: boolean, fileLinks: boolean }> {
   const sql = await appDb()
   const [rows, limits] = await Promise.all([readWebhooks(sql, instance.id), loadOrgLimits(sql, instance.org)])
-  return { webhooks: rows.map(toPublicWebhook), included: limits?.max_webhooks !== 0 }
+  return { webhooks: rows.map(toPublicWebhook), included: limits?.max_webhooks !== 0, fileLinks: !mediaLinkBlocker() }
 }
 
 export async function createWebhook(
@@ -132,6 +142,7 @@ export async function createWebhook(
     throw refused('This account\'s messages cannot be read here yet. Set its message database URL first.')
   }
   if (input.header) assertUsableHeader(input.header.name, input.header.value)
+  assertFileLinksPossible(input.fileUrlHours)
   await assertUsableUrl(input.url)
 
   const secret = mintWebhookSecret()
@@ -151,6 +162,7 @@ export async function createWebhook(
         sources: input.sources && [...new Set(input.sources)],
         text_only: input.textOnly,
         include_text: input.includeText,
+        file_url_hours: input.fileUrlHours,
         signing_secret: secret,
         header_name: input.header?.name ?? null,
         header_value: input.header?.value ?? null,
@@ -169,6 +181,7 @@ export async function updateWebhook(
   webhookId: string | undefined,
   patch: z.output<typeof webhookPatchSchema>,
 ): Promise<PublicWebhook> {
+  assertFileLinksPossible(patch.fileUrlHours)
   if (patch.url !== undefined) await assertUsableUrl(patch.url)
 
   const sql = await appDb()
@@ -204,6 +217,7 @@ export async function updateWebhook(
         sources = ${sources},
         text_only = ${patch.textOnly ?? before.text_only},
         include_text = ${patch.includeText ?? before.include_text},
+        file_url_hours = ${patch.fileUrlHours === undefined ? before.file_url_hours ?? null : patch.fileUrlHours},
         header_name = ${header?.name ?? null},
         header_value = ${header ? header.value ?? before.header_value ?? null : null},
         created_by = ${urlChanged || resumed ? actor.user.id : before.created_by ?? null},

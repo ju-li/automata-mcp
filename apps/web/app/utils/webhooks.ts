@@ -5,6 +5,8 @@ export interface WebhookRow {
   sources: string[] | null
   textOnly: boolean
   includeText: boolean
+  /** Hours a file's download link works; `null` = no links. */
+  fileUrlHours: number | null
   headerName?: string
   status: 'active' | 'paused' | 'disabled'
   statusReason?: 'user' | 'creator_lost_access' | 'failing' | 'gone'

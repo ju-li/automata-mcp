@@ -15,11 +15,16 @@ admin can do this, or the member who created the connection.
 - **URL.** Must be `https://`. Self-hosted with `ALLOW_PRIVATE_TARGETS=true`,
   plain `http://` and private addresses work too.
 - **Chats.** All of them, or only the ones you pick.
+- **Header.** An optional name and value sent with every request, so your URL can
+  refuse everyone else.
+
+Under **Advanced Options**:
+
 - **Text messages only.** Leaves out photos, voice notes, files and polls.
 - **Send IDs only.** Leaves out message text, contact and chat names, and file names. Your AI or
   server then reads the message by its chat and ID.
-- **Header.** An optional name and value sent with every request, so your URL can
-  refuse everyone else.
+- **Include File Download URL.** Adds a download link to photos, voice notes and
+  files. See [Downloading files](#downloading-files).
 
 After saving, a **signing secret** is shown once. **Send test** in the row's menu
 posts a sample with the type `webhook.test`.
@@ -81,10 +86,12 @@ empty list. New fields may be added, so ignore ones you do not know.
 | `message.attachments[].name` | | The file's name * |
 | `message.attachments[].mimeType` | | As the sender's phone reported it |
 | `message.attachments[].size` | | In bytes, as the sender's phone reported it |
+| `message.attachments[].url` | | Where to download the file, with **Include File Download URL** on. Left out when the file is known to be too large to download |
+| `message.attachments[].urlExpiresAt` | | When that link stops working, in UTC |
 
 \* Left out with **Send IDs only**.
 
-- Attachments describe the file. The file itself is never sent.
+- Attachments describe the file. The file itself is never in the payload.
 - A `chat.id` ending in `@lid` is WhatsApp's private alias for a person, and
   `message.sender.id` can be one too. Their digits are not a phone number.
 
@@ -94,6 +101,36 @@ status updates.
 A photo or video sent in HD reaches WhatsApp as two messages, a standard copy and
 an HD one. Only the standard copy is sent to your URL. Photos sent together as an
 album are one delivery each.
+
+## Downloading files
+
+Turn on **Include File Download URL** and choose how long links work: 1 hour
+unless you change it, up to 24. Each attachment then has a `url`. A plain `GET`
+on it answers with the file.
+
+- **With a header set on the webhook, the download must send the same header.**
+  Without one, anyone who has the link can download that file until it expires.
+  In n8n, use an **HTTP Request** node with the same Header Auth credential as
+  the Webhook node, and set **Response Format** to **File**.
+- **Download soon.** Automata keeps no copy and fetches the file from WhatsApp
+  each time. Old files expire there.
+- **Links end early** when you turn the option off, delete the webhook or take
+  the chat off its list, or when your plan stops covering webhooks. Changing the
+  header changes what a download must send.
+- Files over 25 MB (`MEDIA_MAX_BYTES` when self-hosted) and view-once photos
+  cannot be downloaded.
+
+| Answer | What it means |
+| --- | --- |
+| 401 | The header is missing or wrong |
+| 404 | The link is not valid any more, or the message is gone |
+| 410 | The link has expired |
+| 413 | The file is too large |
+| 422 | WhatsApp no longer has the file |
+| 429 | Too many downloads at once. Try again after `Retry-After` seconds |
+| 503 | WhatsApp could not be reached. Try again |
+
+Downloads on one connection run one at a time, so several at once take longer.
 
 ## What to expect
 
@@ -177,5 +214,8 @@ most languages. Checking a secret header is enough for most setups.
 - On an Evolution database with many messages, check that
   `message_instance_ts_idx` exists; see [whatsapp.md](whatsapp.md). The search
   for new messages uses it every minute.
+- Download links need `NUXT_PUBLIC_APP_URL`. Set `NUXT_MEDIA_URL_SECRET` too, or
+  links stop working when the server restarts. Behind a proxy that only forwards
+  some paths, forward `/mcp-media/`.
 - The signing secret and the header value are stored in clear, like the other
   connection credentials.

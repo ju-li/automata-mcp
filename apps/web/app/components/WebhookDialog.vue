@@ -8,6 +8,8 @@ const props = defineProps<{
   kind: InstanceKind
   /** Absent when creating. */
   webhook?: WebhookRow
+  /** Whether this server can make download links. */
+  fileLinks: boolean
 }>()
 const emit = defineEmits<{ close: [], created: [secret: string], saved: [] }>()
 
@@ -18,6 +20,10 @@ const allChats = ref(!props.webhook?.sources)
 const sources = ref<string[]>(props.webhook?.sources ?? [])
 const textOnly = ref(props.webhook?.textOnly ?? false)
 const idsOnly = ref(props.webhook ? !props.webhook.includeText : false)
+const fileUrls = ref(Boolean(props.webhook?.fileUrlHours))
+/** A string, as the select wants it. */
+const fileUrlHours = ref(String(props.webhook?.fileUrlHours ?? 1))
+const expiryChoices = [...new Set([1, 3, 6, 12, 24, Number(fileUrlHours.value)])].sort((a, b) => a - b)
 const headerName = ref(props.webhook?.headerName ?? '')
 const headerValue = ref('')
 
@@ -49,6 +55,7 @@ async function save() {
     sources: allChats.value ? null : sources.value,
     textOnly: textOnly.value,
     includeText: !idsOnly.value,
+    fileUrlHours: fileUrls.value ? Number(fileUrlHours.value) : null,
     header: headerBody(),
   }
   const base = `/api/instances/${props.instanceId}/webhooks`
@@ -101,9 +108,28 @@ async function save() {
           </div>
         </div>
 
+        <div class="space-y-2">
+          <p class="text-sm font-medium">
+            Header <span class="font-normal text-muted-foreground">(optional)</span>
+          </p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <Input v-model="headerName" aria-label="Header name" placeholder="X-Api-Key" autocomplete="off" />
+            <Input
+              v-model="headerValue"
+              type="password"
+              aria-label="Header value"
+              :placeholder="storedHeader ? 'Leave empty to keep the value' : 'Value'"
+              autocomplete="new-password"
+            />
+          </div>
+          <p class="text-xs text-muted-foreground">
+            Sent with every request, so your URL can refuse everyone else.
+          </p>
+        </div>
+
         <div class="space-y-3">
           <p class="text-sm font-medium">
-            Filters <span class="font-normal text-muted-foreground">(optional)</span>
+            Advanced Options
           </p>
           <div class="flex items-start gap-3">
             <Checkbox id="webhook-text-only" v-model="textOnly" class="mt-0.5" />
@@ -124,25 +150,36 @@ async function save() {
               </p>
             </div>
           </div>
-        </div>
-
-        <div class="space-y-2">
-          <p class="text-sm font-medium">
-            Header <span class="font-normal text-muted-foreground">(optional)</span>
-          </p>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <Input v-model="headerName" aria-label="Header name" placeholder="X-Api-Key" autocomplete="off" />
-            <Input
-              v-model="headerValue"
-              type="password"
-              aria-label="Header value"
-              :placeholder="storedHeader ? 'Leave empty to keep the value' : 'Value'"
-              autocomplete="new-password"
-            />
+          <div class="flex items-start gap-3">
+            <Checkbox id="webhook-file-links" v-model="fileUrls" class="mt-0.5" :disabled="!fileLinks" />
+            <div class="min-w-0 flex-1">
+              <Label for="webhook-file-links" class="font-normal">Include File Download URL</Label>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                <template v-if="!fileLinks">
+                  Not available: this server has no address set for download links.
+                </template>
+                <template v-else-if="headerName.trim()">
+                  Downloads must send the header above.
+                </template>
+                <template v-else>
+                  Set a header above to additionally secure the download link.
+                </template>
+              </p>
+              <div v-if="fileUrls" class="mt-2 flex items-center gap-2">
+                <Label for="webhook-file-expiry" class="text-xs font-normal">Link expires after</Label>
+                <Select v-model="fileUrlHours">
+                  <SelectTrigger id="webhook-file-expiry" size="sm" class="w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="hours in expiryChoices" :key="hours" :value="String(hours)">
+                      {{ hours === 1 ? '1 hour' : `${hours} hours` }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </div>
-          <p class="text-xs text-muted-foreground">
-            Sent with every request, so your URL can refuse everyone else.
-          </p>
         </div>
       </form>
 

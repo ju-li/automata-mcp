@@ -146,6 +146,9 @@ export interface WebhookAttachment {
   name?: string
   mimeType?: string
   size?: number
+  /** Where to download it, when the webhook asks for links. Added at sending (`webhook-files.ts`). */
+  url?: string
+  urlExpiresAt?: string
 }
 
 /**
@@ -190,15 +193,20 @@ export interface WebhookConnection {
  *
  * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
  * leaves, so chat and sender names and file names go with the text. The connection's
- * name stays: it is the owner's label, and says which account to look at.
+ * name stays: it is the owner's label, and says which account to look at. So does
+ * a file's link, which has a switch of its own.
  */
 export function webhookPayload(
   event: { id: string, event_type: string, occurred_at: string, created: string },
   connection: WebhookConnection,
   content: WebhookMessage,
-  options: { includeText: boolean },
+  options: { includeText: boolean, fileLink?: (file: WebhookAttachment) => Pick<WebhookAttachment, 'url' | 'urlExpiresAt'> | undefined },
 ) {
-  const { chat, message } = content
+  const { chat } = content
+  const message = {
+    ...content.message,
+    attachments: content.message.attachments.map(file => ({ ...file, ...options.fileLink?.(file) })),
+  }
   const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
   const base = { id: event.id, type: event.event_type, connection, ...(delayed && { delayed: true }) }
   if (options.includeText) return { ...base, chat, message }

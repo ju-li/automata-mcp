@@ -1,4 +1,3 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
@@ -458,8 +457,13 @@ export function cappedBodyBytes(maxBytes: number): number {
 
 /** Shape of an HTTP failure as `httpStatusOf` and `relayBridgeError` read it (like ofetch's). */
 export class MediaFetchError extends Error {
-  constructor(public status: number, public data: unknown) {
+  status: number
+  data: unknown
+
+  constructor(status: number, data: unknown) {
     super(`media fetch answered ${status}`)
+    this.status = status
+    this.data = data
     this.name = 'MediaFetchError'
   }
 }
@@ -574,26 +578,11 @@ export interface MediaRef {
   e: number
 }
 
-/** Used when NUXT_MEDIA_URL_SECRET is unset: links then die with the process. */
-const processKey = randomBytes(32)
-
-/**
- * The key that seals media URLs. From `NUXT_MEDIA_URL_SECRET` when set (needed
- * for links to survive a restart or work across replicas), else a random key
- * per process. Never derived from the webhook secret: that one is handed to
- * every Evolution server and bridge, bring-your-own ones included.
- */
-function sealingKey(): Buffer {
-  const secret = String(useRuntimeConfig().mediaUrlSecret ?? '')
-  return secret ? createHmac('sha256', secret).update('automata:media-url:v1').digest() : processKey
-}
+const MEDIA_URL_PURPOSE = 'automata:media-url:v1'
 
 /**
  * An absolute signed URL for one message's media, or undefined when this
  * deployment cannot issue links (`mediaLinkBlocker`).
- *
- * The claim is **encrypted**, not only signed (AES-256-GCM): the chat id is a
- * phone number, and proxies log paths this app cannot redact.
  */
 export function signMediaUrl(ref: Omit<MediaRef, 'v' | 'e'>, now = Date.now()): { url: string, expiresAt: Date } | undefined {
   if (mediaLinkBlocker()) return undefined
@@ -601,11 +590,7 @@ export function signMediaUrl(ref: Omit<MediaRef, 'v' | 'e'>, now = Date.now()): 
 
   const expiresAt = new Date(now + MEDIA_URL_TTL_SECONDS * 1000)
   const full: MediaRef = { v: 2, ...ref, e: Math.floor(expiresAt.getTime() / 1000) }
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', sealingKey(), iv)
-  const sealed = Buffer.concat([cipher.update(JSON.stringify(full), 'utf8'), cipher.final()])
-  const blob = Buffer.concat([iv, sealed, cipher.getAuthTag()]).toString('base64url')
-  return { url: `${appUrl}${MEDIA_ROUTE_PREFIX}${blob}`, expiresAt }
+  return { url: `${appUrl}${MEDIA_ROUTE_PREFIX}${sealRef(MEDIA_URL_PURPOSE, full)}`, expiresAt }
 }
 
 export type MediaRefCheck =
@@ -616,20 +601,7 @@ export type MediaRefCheck =
 
 /** Open a sealed blob: authenticated decryption, then shape, then expiry. */
 export function verifyMediaRef(blob: string | undefined, now = Date.now()): MediaRefCheck {
-  if (!blob || blob.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(blob)) return { ok: false, reason: 'invalid' }
-  const raw = Buffer.from(blob, 'base64url')
-  if (raw.length < 12 + 16 + 2) return { ok: false, reason: 'invalid' }
-
-  let ref: MediaRef
-  try {
-    const decipher = createDecipheriv('aes-256-gcm', sealingKey(), raw.subarray(0, 12))
-    decipher.setAuthTag(raw.subarray(raw.length - 16))
-    const plain = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()])
-    ref = JSON.parse(plain.toString('utf8')) as MediaRef
-  }
-  catch {
-    return { ok: false, reason: 'invalid' }
-  }
+  const ref = openRef(MEDIA_URL_PURPOSE, blob) as MediaRef | undefined
   if (ref?.v !== 2 || (ref.k !== 'whatsapp' && ref.k !== 'telegram')
     || typeof ref.i !== 'string' || typeof ref.t !== 'string' || typeof ref.s !== 'string'
     || typeof ref.c !== 'string'
@@ -640,8 +612,21 @@ export function verifyMediaRef(blob: string | undefined, now = Date.now()): Medi
   return { ok: true, ref }
 }
 
+/** Headers for a file sent to a caller: always a download, never rendered or cached. */
+export function setMediaHeaders(event: H3Event, mimeType: string, fileName: string | undefined, length?: number): void {
+  setResponseHeaders(event, {
+    'content-type': mimeType,
+    ...(length !== undefined && { 'content-length': length }),
+    'content-disposition': attachmentDisposition(fileName),
+    'cache-control': 'no-store, private',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': 'default-src \'none\'; sandbox',
+    'referrer-policy': 'no-referrer',
+  })
+}
+
 /** `Content-Disposition` for a download, with the name in both plain and RFC 5987 form. */
-export function attachmentDisposition(fileName: string | undefined): string {
+function attachmentDisposition(fileName: string | undefined): string {
   if (!fileName) return 'attachment'
   const ascii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
   return `attachment; filename="${ascii}"; filename*=UTF-8''${rfc5987(fileName)}`
