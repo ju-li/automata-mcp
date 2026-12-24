@@ -88,6 +88,8 @@ album are one delivery each.
   after your plan stopped covering it. Messages from in between are not sent.
 - **A message that reaches Automata more than three days after it was sent is not
   sent on.**
+- **A message is given up after about a day of waiting to be sent**, whether your
+  URL or Automata was down.
 
 ## When your URL fails
 
@@ -107,6 +109,31 @@ connection. Fix the cause, then choose **Turn on**.
 
 **Recent deliveries** in the row's menu lists the last 50 with the answer your
 URL gave. The log is kept for a week and holds no message text.
+
+## Catching up after an outage
+
+**If Automata was down**, there is normally nothing to do. It looks for what it
+missed and sends it, with `delayed: true` on messages more than five minutes old.
+The limits under [What to expect](#what-to-expect) apply.
+
+**If your URL was down for less than about 22 hours**, there is nothing to do
+either. The first delivery that works also releases the messages still waiting.
+
+**If the webhook was turned off**, messages from the gap are not sent. Your AI can
+fetch them instead:
+
+1. Fix the cause and choose **Turn on**, so new messages arrive again.
+2. In **Recent deliveries**, find when messages stopped being delivered. The log
+   goes back a week.
+3. Ask an AI connected to this WhatsApp connection to read the missed messages.
+   It needs access to the same chats as the webhook. For example:
+
+   > Read all messages received in my Orders chat from December 28, 9:00 to
+   > December 29, 14:00 UTC. Read every page, and list each message's ID, time,
+   > sender and text.
+
+4. Skip what you already have by comparing `message.id`. The event `id` exists
+   only on webhook deliveries.
 
 ## Checking the signature
 
