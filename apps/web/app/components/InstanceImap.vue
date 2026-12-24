@@ -337,6 +337,7 @@ async function syncNow() {
     <McpTokens
       :instance-id="id"
       kind="imap"
+      :connection-label="data?.instance.label"
       :connected="connected"
       :can-manage="canManage"
     />

@@ -1047,6 +1047,7 @@ const importHistory = () => backToPairing(
     <McpTokens
       :instance-id="id"
       kind="whatsapp"
+      :connection-label="data?.instance.label"
       :connected="connected"
       :can-manage="canManage"
     />

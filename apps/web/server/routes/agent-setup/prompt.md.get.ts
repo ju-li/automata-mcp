@@ -1,4 +1,5 @@
 import { parseInstanceKind } from '#shared/connection'
+import { connectorServerName, isConnectorServerName } from '#shared/connector-name'
 
 /**
  * Setup instructions for an AI agent: the user pastes "Fetch and follow the
@@ -8,10 +9,13 @@ import { parseInstanceKind } from '#shared/connection'
  *
  * Public and identical for everyone: no session, no database. The host in
  * the text is `oauthIssuer()` (from `NUXT_PUBLIC_APP_URL`), never the request's
- * Host. `?connection=<id>&kind=<kind>` (the "Connect an AI" dialog's link)
- * points the agent at that connection's URL; the id is never looked up, so the
- * answer says nothing about whether it exists. Anything malformed is refused
- * with a fixed message, never echoed: an agent executes this page.
+ * Host. `?connection=<id>&kind=<kind>&name=<server name>` (the "Connect an
+ * AI" dialog's link) points the agent at that connection's URL under the name
+ * the dialog's own steps use (`connectorServerName`, a slug of the
+ * connection's name). The id is never looked up, so the answer says nothing
+ * about whether it exists, and the name arrives as a slug only: the
+ * connection's name itself is user text, and this page is instructions.
+ * Anything malformed is refused with a fixed message, never echoed.
  *
  * Only while OAuth is on: without it there is no sign-in to start, and the
  * token steps in the dialog are the way in.
@@ -29,16 +33,20 @@ export default defineEventHandler((event) => {
   }
 
   const query = getQuery(event)
-  // A repeated parameter arrives as an array, which neither check accepts.
+  // A repeated parameter arrives as an array, which none of the checks accepts.
   const connection = query.connection === undefined
     ? undefined
     : (typeof query.connection === 'string' && looksLikeConnectionId(query.connection) ? query.connection : null)
   const kind = query.kind === undefined ? undefined : (parseInstanceKind(query.kind) ?? null)
-  if (connection === null || kind === null) {
+  const name = query.name === undefined ? undefined : (isConnectorServerName(query.name) ? query.name : null)
+  if (connection === null || kind === null || name === null) {
     setResponseStatus(event, 400)
     return 'This setup link is malformed. Ask the user to copy it again from the "Connect an AI" dialog in Automata.\n'
   }
 
   setResponseHeader(event, 'cache-control', 'public, max-age=300')
-  return agentSetupPrompt({ origin, connection, kind })
+  // A link without a name (or the general one) still names a connection's
+  // server uniquely, from its id.
+  const serverName = name ?? (connection ? connectorServerName({ kind, id: connection }) : undefined)
+  return agentSetupPrompt({ origin, connection, kind, name: serverName })
 })

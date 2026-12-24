@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue'
 import { createReusableTemplate } from '@vueuse/core'
+import { connectorServerName } from '#shared/connector-name'
 
 /**
  * "Which AI do you use?", then that assistant's steps alone, with a way back
@@ -21,8 +22,10 @@ const props = defineProps<{
   kind: InstanceKind
   /** The connection the token is bound to; part of the connector URL. */
   instanceId: string
-  /** The connection's name, so the dialog says which one it is describing. */
+  /** The AI connection's (token row's) name, so the dialog says which one it is describing. */
   label?: string
+  /** The connection's own name: names the server in the user's AI (`connectorServerName`). */
+  connectionLabel?: string
   scope?: TokenScope
   /** The connection's tool catalogue, so the permissions line accounts for opt-in actions. */
   tools?: readonly McpToolInfo[]
@@ -51,8 +54,10 @@ const agent = ref<ConnectAgent | null>(null)
  */
 const oauth = useOAuthSignIn()
 const { agentSetupUrl } = useConnectorUrl()
-const setupPrompt = computed(() =>
-  `Fetch and follow the instructions at ${agentSetupUrl(props.instanceId, props.kind)} to connect me to Automata.`)
+const setupPrompt = computed(() => {
+  const name = connectorServerName({ label: props.connectionLabel, kind: props.kind, id: props.instanceId })
+  return `Fetch and follow the instructions at ${agentSetupUrl(props.instanceId, props.kind, name)} to connect me to Automata.`
+})
 
 // Setup's funnel counts the answer (composables/analytics.ts); the
 // dashboard's dialog is not setup, and is not counted.
@@ -147,6 +152,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
         <ConnectInstructions
           :kind="kind"
           :instance-id="instanceId"
+          :connection-label="connectionLabel"
           :agent="agent"
           :token="token"
           :generate-block="generateBlock"

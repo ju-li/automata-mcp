@@ -57,7 +57,7 @@
    when that doesn't work:
 
    ```text
-   Fetch and follow the instructions at https://<app>/agent-setup/prompt.md?connection=<connection id>&kind=<kind> to connect me to Automata.
+   Fetch and follow the instructions at https://<app>/agent-setup/prompt.md?connection=<connection id>&kind=<kind>&name=automata-<connection name> to connect me to Automata.
    ```
 
    An agent that can change its own settings (Claude Code, Codex, Cursor)
@@ -65,9 +65,17 @@
    its MCP config file), runs it, and you approve access in the browser as
    above. A chat app (Claude, ChatGPT, Grok) can't add a connector itself, so
    it tells you where to click, with the URL filled in. The page holds no
-   token and has the agent install nothing else. Without `?connection=…` it adds `https://<app>/mcp` and the
+   token and has the agent install nothing else.
+
+   **Each connection is its own server in your AI**, named after the
+   connection: "Sales WhatsApp" is `automata-sales-whatsapp` in Claude Code,
+   Codex and Cursor, and "Automata – Sales WhatsApp" in Claude and ChatGPT
+   (`automata-<kind>-<six characters of the id>` when the name has no letters
+   or digits to use). Connecting a second connection adds a second server
+   beside the first; neither the steps nor the agent replace one. Without `?connection=…` it adds `https://<app>/mcp` and the
    consent page asks which connection to use. That makes the bare URL the one
-   to put on a website or in a README. The page exists only while sign-in is on
+   to put on a website or in a README. It adds only the first connection: an
+   agent that already has Automata sends you to the connection's own line. The page exists only while sign-in is on
    (see [OAuth sign-in](self-hosting.md#oauth-sign-in)), and answers 404 otherwise.
 
    The consent page names the app by its web address (apps that register

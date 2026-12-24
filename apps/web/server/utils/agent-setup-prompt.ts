@@ -21,7 +21,10 @@ import type { InstanceKind } from '#shared/connection'
  *   no package installs, no scripts. Every command is shown to the user first.
  * - Chat apps (Claude.ai, ChatGPT, grok.com) cannot add connectors themselves,
  *   so they relay click-through steps. Those restate ConnectInstructions.vue's
- *   sign-in steps and connector names: change both.
+ *   sign-in steps: change both.
+ * - Server names come from `connectorServerName`, the dialog's own rule, and
+ *   the page never replaces an existing server: one organization holds
+ *   several connections, each its own server in the user's AI.
  */
 
 export interface AgentSetupInput {
@@ -29,20 +32,22 @@ export interface AgentSetupInput {
   origin: string
   /** A connection id, checked by the route with `looksLikeConnectionId`. */
   connection?: string
-  /** That connection's kind, from `parseInstanceKind`. Names the server and picks the status tool. */
+  /** That connection's kind, from `parseInstanceKind`. Picks the status tool. */
   kind?: InstanceKind
+  /**
+   * The server name, from `connectorServerName` (`#shared/connector-name`):
+   * the route takes the dialog's `name` once `isConnectorServerName` passes,
+   * else makes the id-based one. Unset without a connection: `automata`.
+   */
+  name?: string
 }
 
-/**
- * Per kind: the read-only status tool that proves the connection works, and
- * the connector's display name in chat apps (the same names ConnectInstructions
- * gives them).
- */
-const KINDS: Record<InstanceKind, { label: string, tool: string, connectorName: string }> = {
-  whatsapp: { label: 'WhatsApp', tool: 'get-connection-status', connectorName: 'Automata WhatsApp' },
-  telegram: { label: 'Telegram', tool: 'get-telegram-status', connectorName: 'Automata Telegram' },
-  imap: { label: 'Email', tool: 'get-mailbox-status', connectorName: 'Automata Mail' },
-  postgres: { label: 'PostgreSQL', tool: 'get-database-info', connectorName: 'Automata Postgres' },
+/** Per kind: the read-only status tool that proves the connection works. */
+const KINDS: Record<InstanceKind, { label: string, tool: string }> = {
+  whatsapp: { label: 'WhatsApp', tool: 'get-connection-status' },
+  telegram: { label: 'Telegram', tool: 'get-telegram-status' },
+  imap: { label: 'Email', tool: 'get-mailbox-status' },
+  postgres: { label: 'PostgreSQL', tool: 'get-database-info' },
 }
 
 /** Characters a value may carry into the text. The route checks shape; this only refuses anything else. */
@@ -62,13 +67,8 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
   if (kind !== undefined && !Object.hasOwn(KINDS, kind)) throw new Error('agent setup: unknown kind')
 
   const url = connection ? `${origin}/mcp/${connection}` : `${origin}/mcp`
-  // The same name the dialog's own commands use (`claude mcp add … <kind>`),
-  // so following both leaves one server, not two.
-  const name = kind ?? 'automata'
+  const name = safe(input.name, 'server name') ?? 'automata'
   const status = kind ? [KINDS[kind]] : Object.values(KINDS)
-  const connectorName = kind ? KINDS[kind].connectorName : 'Automata'
-  // grok.com's Name field suggests a slug, as in ConnectInstructions.
-  const grokName = kind ? `automata-${kind}` : 'automata'
 
   const lines: string[] = [
     '# Connect this AI agent to Automata',
@@ -93,6 +93,8 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
   else {
     lines.push(
       `Ask the user whether they already have a connection in Automata. If not, tell them to sign up at ${origin}/signup, create a connection there, and then ask you again. Stop here: you cannot create one for them (WhatsApp and Telegram are linked by scanning a QR code with their phone).`,
+      '',
+      `Then look at your MCP servers (\`claude mcp list\`, \`codex mcp list\`, or \`~/.cursor/mcp.json\`). If one already points at \`${origin}/mcp\` or anything under it, the user has connected Automata before, and this general link can only add their first connection. Stop, and tell them to open the connection they want on ${origin}, press **Connect an AI**, and paste the setup line from there: it is made for that one connection. Chat apps cannot see their connectors; carry on.`,
     )
   }
 
@@ -104,7 +106,11 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
     `- Server name: \`${name}\``,
     '- Transport: streamable HTTP, sign-in with OAuth, no headers',
     '',
-    `If your MCP configuration already has a server named \`${name}\` with this URL, it is already added: go to step 3. If the name is taken by a different URL, use \`${name}-2\` (or the next free number) wherever \`${name}\` appears below.`,
+    `First look at the servers you already have (\`claude mcp list\`, \`codex mcp list\`, or \`~/.cursor/mcp.json\`). The user may have several Automata connections, each its own server with its own URL. Then:`,
+    '',
+    `- A server with exactly this URL is this connection, already added: go to step 3.`,
+    `- A server named \`${name}\` with any other URL is something else, possibly another of the user's connections: use \`${name}-2\` (or the next free number) wherever \`${name}\` appears below.`,
+    '- Never replace, rename or remove a server that is already there.',
     '',
     '### Claude Code',
     '',
@@ -124,7 +130,7 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
     '',
     '### Cursor (Grok Build)',
     '',
-    `Add this entry under \`mcpServers\` in \`~/.cursor/mcp.json\`, keeping every server already there:`,
+    `Add this entry under \`mcpServers\` in \`~/.cursor/mcp.json\`. Keep every entry already there; never overwrite one:`,
     '',
     '```json',
     JSON.stringify({ [name]: { url } }, null, 2),
@@ -140,9 +146,9 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
     '',
     'You cannot add a connector from inside a chat. Give the user the steps for the app they are using, with the URL as written here:',
     '',
-    `- **Claude.ai or Claude Desktop:** click your profile at the bottom left → **Settings** → **Plugins** → **Find and add more plugins** → **Add → Add custom connector**. Paste \`${url}\` as the Server URL and name it **${connectorName}** on the next step.`,
-    `- **ChatGPT** (chatgpt.com, not the mobile app): click your profile at the bottom left → **Settings** → **Plugins** → **Browse Directory** → **Add → Add Custom MCP Server**. Name it **${connectorName}**, paste \`${url}\` as the server URL, set authentication to **OAuth**, tick **I understand and want to continue**, then **Create as a plugin**. In a new chat, type \`@\` and pick the plugin.`,
-    `- **Grok** (grok.com): click your profile → **Connect Apps** → **Add a custom connector** at the bottom of the list. Name it **${grokName}**, paste \`${url}\` as the Server URL, leave **Headers** empty, and click **Add MCP**.`,
+    `- **Claude.ai or Claude Desktop:** click your profile at the bottom left → **Settings** → **Plugins** → **Find and add more plugins** → **Add → Add custom connector**. Paste \`${url}\` as the Server URL and name it **${name}** on the next step.`,
+    `- **ChatGPT** (chatgpt.com, not the mobile app): click your profile at the bottom left → **Settings** → **Plugins** → **Browse Directory** → **Add → Add Custom MCP Server**. Name it **${name}**, paste \`${url}\` as the server URL, set authentication to **OAuth**, tick **I understand and want to continue**, then **Create as a plugin**. In a new chat, type \`@\` and pick the plugin.`,
+    `- **Grok** (grok.com): click your profile → **Connect Apps** → **Add a custom connector** at the bottom of the list. Name it **${name}**, paste \`${url}\` as the Server URL, leave **Headers** empty, and click **Add MCP**.`,
     '',
     connection
       ? `If their app is not listed, or a step does not match what they see, send them to ${origin}/instances/${connection}: **Connect an AI** there shows each app's steps.`
