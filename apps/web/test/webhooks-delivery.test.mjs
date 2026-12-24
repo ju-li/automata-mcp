@@ -65,6 +65,8 @@ before(async () => {
   Object.assign(globalThis, { ...rules, ...deadline, ...guard, ...appDb })
   Object.assign(globalThis, { managesInstance: org.managesInstance, authorizesInstance: org.authorizesInstance })
   Object.assign(globalThis, await import('../server/utils/pinned-fetch.ts'))
+  const { webhookConnection } = await import('../server/utils/webhook-content.ts')
+  Object.assign(globalThis, { webhookConnection, instanceKind: row => row.kind })
   request = await import('../server/utils/webhook-request.ts')
   Object.assign(globalThis, request, {
     managerEmails: async () => managers,
@@ -74,7 +76,7 @@ before(async () => {
       await onRead?.()
       return new Map(deliveries.filter(d => !missing.has(d.message_id)).map(d => [d.id, {
         plainText: true,
-        chat: { jid: d.source, name: 'Invoices', isGroup: true },
+        chat: { id: d.source, name: 'Invoices', isGroup: true },
         message: { id: d.message_id, text: `text of ${d.message_id}`, hasMedia: false },
       }]))
     },
@@ -145,7 +147,7 @@ test('sends each event once, signed, with the custom header; queueing again adds
   const payload = JSON.parse(first.body)
   assert.equal(first.headers['x-key'], 'k1')
   assert.equal(first.headers['webhook-id'], payload.id)
-  assert.equal(payload.connectionId, ids.instance)
+  assert.deepEqual(payload.connection, { id: ids.instance, type: 'whatsapp', name: 'Sales' })
   const at = new Date(Number(first.headers['webhook-timestamp']) * 1000)
   assert.equal(first.headers['webhook-signature'], signatureHeaders(hook.signing_secret, payload.id, first.body, at)['webhook-signature'])
   assert.equal((await reload(hook.id)).lease_id, undefined)

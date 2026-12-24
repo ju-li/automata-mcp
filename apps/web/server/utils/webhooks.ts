@@ -216,7 +216,7 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
           continue
         }
 
-        const body = JSON.stringify(webhookPayload(delivery, instance.id, message, { includeText: webhook.include_text }))
+        const body = JSON.stringify(webhookPayload(delivery, webhookConnection(instance), message, { includeText: webhook.include_text }))
         const answer = await postWebhook(webhook, delivery.id, body)
         if (verdictOf(answer) === 'delivered') {
           await recordSuccess(webhook, delivery, answer)

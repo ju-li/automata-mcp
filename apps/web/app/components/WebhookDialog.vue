@@ -119,7 +119,7 @@ async function save() {
             <div>
               <Label for="webhook-ids-only" class="font-normal">Send IDs only</Label>
               <p class="mt-0.5 text-xs text-muted-foreground">
-                Leaves out message text, names and file names. Your AI can read
+                Leaves out message text, contact and chat names, and file names. Your AI can read
                 the message by its chat and ID.
               </p>
             </div>

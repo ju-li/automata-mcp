@@ -146,7 +146,8 @@ export interface WebhookMessage {
    * and is false for a view-once photo too. Never sent.
    */
   plainText: boolean
-  chat: { jid: string, name?: string, isGroup: boolean }
+  /** `id` is what the kind calls it: a WhatsApp jid. One name for every kind. */
+  chat: { id: string, name?: string, isGroup: boolean }
   message: {
     id: string
     timestamp?: string
@@ -164,24 +165,32 @@ export interface WebhookMessage {
   }
 }
 
+/** The connection an event came from. `name` is the owner's own label for it, absent when blank. */
+export interface WebhookConnection {
+  id: string
+  type: string
+  name?: string
+}
+
 /**
  * The body posted for one event. The outer fields are the same for every kind.
  *
  * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
- * leaves, so chat and author names and file names go with the text.
+ * leaves, so chat and author names and file names go with the text. The connection's
+ * name stays: it is the owner's label, and says which account to look at.
  */
 export function webhookPayload(
   event: { id: string, event_type: string, occurred_at: string, created: string },
-  connectionId: string,
+  connection: WebhookConnection,
   content: WebhookMessage,
   options: { includeText: boolean },
 ) {
   const { chat, message } = content
   const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
-  const base = { id: event.id, type: event.event_type, connectionId, ...(delayed && { delayed: true }) }
+  const base = { id: event.id, type: event.event_type, connection, ...(delayed && { delayed: true }) }
   if (options.includeText) return { ...base, chat, message }
   const { text: _text, author: _author, fileName: _fileName, ...ids } = message
-  return { ...base, chat: { jid: chat.jid, isGroup: chat.isGroup }, message: ids }
+  return { ...base, chat: { id: chat.id, isGroup: chat.isGroup }, message: ids }
 }
 
 /**

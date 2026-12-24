@@ -16,7 +16,7 @@ admin can do this, or the member who created the connection.
   plain `http://` and private addresses work too.
 - **Chats.** All of them, or only the ones you pick.
 - **Text messages only.** Leaves out photos, voice notes, files and polls.
-- **Send IDs only.** Leaves out message text, names and file names. Your AI or
+- **Send IDs only.** Leaves out message text, contact and chat names, and file names. Your AI or
   server then reads the message by its chat and ID.
 - **Header.** An optional name and value sent with every request, so your URL can
   refuse everyone else.
@@ -43,8 +43,8 @@ and a slow workflow that answers at the end is taken for a failure and sent agai
 {
   "id": "evt_4f1c…",
   "type": "message.received",
-  "connectionId": "0b9d…",
-  "chat": { "jid": "12025550123@s.whatsapp.net", "name": "Maria", "isGroup": false },
+  "connection": { "id": "0b9d…", "type": "whatsapp", "name": "Sales phone" },
+  "chat": { "id": "12025550123@s.whatsapp.net", "name": "Maria", "isGroup": false },
   "message": {
     "id": "3EB0…",
     "timestamp": "2026-12-28T09:30:00.000Z",
@@ -56,13 +56,17 @@ and a slow workflow that answers at the end is taken for a failure and sent agai
 }
 ```
 
+- `connection` says which connection the message came from. `type` is always
+  `whatsapp` for now. `name` is the name you gave it in Automata: it can change,
+  so match on `connection.id`. It is sent with **Send IDs only** too.
+- `chat.id` is the chat's `jid`, as Automata's WhatsApp tools call it.
 - In a group, `message.authorId` says who wrote it: the same value is the same
   person, even when `author` has no name.
 - `delayed: true` is added when the message reached Automata more than five
   minutes after it was sent, for example after the phone was offline.
 - A file has `hasMedia`, `mediaType`, `mimetype`, `fileName` and `fileSize`, never
   the file itself.
-- A `jid` ending in `@lid` is WhatsApp's private alias for a person. Its digits
+- A `chat.id` ending in `@lid` is WhatsApp's private alias for a person. Its digits
   are not a phone number.
 
 Not sent: messages from the account itself, edits, reactions, deletions and

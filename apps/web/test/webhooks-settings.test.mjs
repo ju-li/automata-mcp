@@ -53,6 +53,8 @@ before(async () => {
   for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'pinned-fetch', 'entitlements', 'webhook-request', 'org']) {
     Object.assign(globalThis, await load(name))
   }
+  const { webhookConnection } = await load('webhook-content')
+  Object.assign(globalThis, { webhookConnection, instanceKind: row => row.kind })
   webhooks = await load('webhooks')
   Object.assign(globalThis, webhooks, { sendSoon: id => sent.push(id) })
   settings = await load('webhook-settings')
@@ -209,6 +211,7 @@ test('a test posts a sample, signed, and says what came back', options, async ()
   assert.deepEqual(await settings.testWebhook(instance, webhook.id), { ok: true, status: 200, error: undefined })
   assert.equal(received[0].body.type, 'webhook.test')
   assert.equal(received[0].body.message.text, undefined)
+  assert.deepEqual(received[0].body.connection, { id: instance.id, type: 'whatsapp' }, 'an unnamed connection has no name')
   assert.equal(received[0].headers['x-key'], 'k-value')
   assert.ok(received[0].headers['webhook-signature'])
   await assert.rejects(settings.testWebhook(instance, webhook.id), status(429))

@@ -255,7 +255,7 @@ const lastTested = new Map<string, number>()
 /** Fixed, so a test never shows a real conversation to an address nobody has checked yet. */
 const SAMPLE: WebhookMessage = {
   plainText: true,
-  chat: { jid: '12025550123@s.whatsapp.net', name: 'Test contact', isGroup: false },
+  chat: { id: '12025550123@s.whatsapp.net', name: 'Test contact', isGroup: false },
   message: {
     id: 'TEST',
     author: 'Test contact',
@@ -281,7 +281,7 @@ export async function testWebhook(instance: AppInstance, webhookId: string | und
   const id = `evt_test_${randomUUID().replaceAll('-', '')}`
   const body = webhookPayload(
     { id, event_type: 'webhook.test', occurred_at: at, created: at },
-    instance.id,
+    webhookConnection(instance),
     { ...SAMPLE, message: { ...SAMPLE.message, timestamp: at } },
     { includeText: webhook.include_text },
   )

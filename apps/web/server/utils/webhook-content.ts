@@ -1,6 +1,12 @@
 import type { AppInstance, AppWebhookDelivery } from './app-db'
-import type { WebhookMessage } from './webhook-rules'
+import type { WebhookConnection, WebhookMessage } from './webhook-rules'
 import { assertNever } from '#shared/connection'
+
+/** How a payload names the connection. Read when sending, so a renamed connection shows its new name. */
+export function webhookConnection(instance: AppInstance): WebhookConnection {
+  const name = instance.label?.trim()
+  return { id: instance.id, type: instanceKind(instance), ...(name && { name }) }
+}
 
 /**
  * What queued events say, read when they are about to be sent: the queue holds
@@ -52,9 +58,9 @@ async function readWhatsappContent(
     content.set(delivery.id, {
       plainText: plainTextOf(payload) !== undefined,
       chat: {
-        jid: message.chatJid,
+        id: message.chatJid,
         // An unnamed chat is labelled with an id's digits, which a receiver
-        // would take for a phone number. The jid says it better.
+        // would take for a phone number. The id says it better.
         ...(!/^[\d-]+$/.test(message.chatName) && { name: message.chatName }),
         isGroup: message.chatJid.endsWith('@g.us'),
       },
