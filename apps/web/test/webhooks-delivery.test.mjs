@@ -76,8 +76,8 @@ before(async () => {
       await onRead?.()
       return new Map(deliveries.filter(d => !missing.has(d.message_id)).map(d => [d.id, {
         plainText: true,
-        chat: { id: d.source, name: 'Invoices', isGroup: true },
-        message: { id: d.message_id, text: `text of ${d.message_id}`, hasMedia: false },
+        chat: { id: d.source, name: 'Invoices', type: 'group' },
+        message: { id: d.message_id, text: `text of ${d.message_id}`, attachments: [] },
       }]))
     },
   })

@@ -444,6 +444,7 @@ New messages posted to user's URL. WhatsApp only so far; user docs `docs/webhook
 - **`starts_at` keeps history imports out.** Re-enabling webhook, adding chats, **upgrade after lapse** all move it to now, else hourly read sends up to 3 days of old messages. Upgrade case: `restartLapsedWebhooks()` keeps it at now every minute **while** plan doesn't cover webhook, so cloud knows nothing about webhooks but number.
 - **Secrets one way**: signing secret answered once (create, rotate); header value never, and refused (422) on move to another origin without retyping — else second manager reads it on own server. `created_by` moves to whoever changes URL or turns it on, since sending stops when that person stops managing.
 - **Plan**: `max_webhooks` (Free 0, Pro and self-hosted NULL), 402 on create, resume and test; 20 per connection for everyone.
+- **Payload = one shape for every kind** (`WebhookMessage`, `docs/webhooks.md` field table = contract): add fields, never rename or remove; nothing named after one service. Kind's extras = own block beside `message`; `connection.type` = `PUBLIC_KIND`, never internal kind (`imap` → `email`). `text` = what sender wrote, never `[image]` placeholder; message has text, attachment or `unreadable`.
 - Queue holds ids, never text. Plan, creator's access, chats, pause re-checked before every send.
 - Scans on own background pool (`webhook-scan`), never MCP readers' pool.
 

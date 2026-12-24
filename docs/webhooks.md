@@ -44,30 +44,49 @@ and a slow workflow that answers at the end is taken for a failure and sent agai
   "id": "evt_4f1c…",
   "type": "message.received",
   "connection": { "id": "0b9d…", "type": "whatsapp", "name": "Sales phone" },
-  "chat": { "id": "12025550123@s.whatsapp.net", "name": "Maria", "isGroup": false },
+  "chat": { "id": "120363…@g.us", "name": "Orders", "type": "group" },
   "message": {
     "id": "3EB0…",
     "timestamp": "2026-12-28T09:30:00.000Z",
-    "author": "Maria",
-    "type": "conversation",
-    "text": "Is the order ready?",
-    "hasMedia": false
+    "sender": { "id": "7997…", "name": "Maria" },
+    "text": "Here is the invoice",
+    "attachments": [
+      { "type": "document", "name": "invoice.pdf", "mimeType": "application/pdf", "size": 84211 }
+    ]
   }
 }
 ```
 
-- `connection` says which connection the message came from. `type` is always
-  `whatsapp` for now. `name` is the name you gave it in Automata: it can change,
-  so match on `connection.id`. It is sent with **Send IDs only** too.
-- `chat.id` is the chat's `jid`, as Automata's WhatsApp tools call it.
-- In a group, `message.authorId` says who wrote it: the same value is the same
-  person, even when `author` has no name.
-- `delayed: true` is added when the message reached Automata more than five
-  minutes after it was sent, for example after the phone was offline.
-- A file has `hasMedia`, `mediaType`, `mimetype`, `fileName` and `fileSize`, never
-  the file itself.
-- A `chat.id` ending in `@lid` is WhatsApp's private alias for a person. Its digits
-  are not a phone number.
+A field with nothing to say is left out, except `attachments`, which is then an
+empty list. New fields may be added, so ignore ones you do not know.
+
+| Field | Always there | What it is |
+| --- | --- | --- |
+| `id` | yes | The event. A message sent to your URL twice has the same one |
+| `type` | yes | `message.received`, or `webhook.test` for **Send test** |
+| `delayed` | | `true` when the message reached Automata more than five minutes after it was sent, for example after the phone was offline |
+| `connection.id` | yes | The connection the message came from. Match on this, since the name can change |
+| `connection.type` | yes | `whatsapp` for now |
+| `connection.name` | | The name you gave the connection in Automata |
+| `chat.id` | yes | The chat's `jid`, as Automata's WhatsApp tools call it |
+| `chat.name` | | The contact's or group's name * |
+| `chat.type` | yes | `direct`, `group` or `channel` |
+| `message.id` | yes | The message's ID. Unique within its chat, so compare it together with `chat.id` |
+| `message.timestamp` | | When it was sent, in UTC |
+| `message.sender.id` | | Who wrote it, in a group: the same value is the same person, even without a name. In a direct chat, `chat.id` says who it is |
+| `message.sender.name` | | The sender's name * |
+| `message.text` | | The text, or a file's caption * |
+| `message.unreadable` | | Why there is no text and no attachment: `unsupported` for content webhooks do not carry, such as polls, locations and view-once photos, or `encrypted-content` |
+| `message.attachments[].type` | yes | `image`, `video`, `video-note`, `audio`, `voice`, `document` or `sticker` |
+| `message.attachments[].name` | | The file's name * |
+| `message.attachments[].mimeType` | | As the sender's phone reported it |
+| `message.attachments[].size` | | In bytes, as the sender's phone reported it |
+
+\* Left out with **Send IDs only**.
+
+- Attachments describe the file. The file itself is never sent.
+- A `chat.id` ending in `@lid` is WhatsApp's private alias for a person, and
+  `message.sender.id` can be one too. Their digits are not a phone number.
 
 Not sent: messages from the account itself, edits, reactions, deletions and
 status updates.
@@ -132,8 +151,8 @@ fetch them instead:
    > December 29, 14:00 UTC. Read every page, and list each message's ID, time,
    > sender and text.
 
-4. Skip what you already have by comparing `message.id`. The event `id` exists
-   only on webhook deliveries.
+4. Skip what you already have by comparing `chat.id` and `message.id` together.
+   The event `id` exists only on webhook deliveries.
 
 ## Checking the signature
 

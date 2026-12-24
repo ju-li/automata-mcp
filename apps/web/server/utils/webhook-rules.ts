@@ -139,29 +139,42 @@ export function verdictOf(answer: WebhookAnswer): 'delivered' | 'gone' | 'reject
 /** A message that reached us this long after it was sent is marked `delayed`. */
 const DELAYED_AFTER_MS = 5 * MINUTE
 
-/** What a kind's reader hands over for one event: ids always, the rest where known. */
+/** A file on a message: what it is, never the bytes. */
+export interface WebhookAttachment {
+  /** `image`, `video`, `video-note`, `audio`, `voice`, `document` or `sticker`, whatever the kind calls them. */
+  type: string
+  name?: string
+  mimeType?: string
+  size?: number
+}
+
+/**
+ * What a kind's reader hands over for one event: ids always, the rest where
+ * known. One shape for every kind, so nothing here may be named after one
+ * service. A kind with more to say (an email's subject and recipients) adds a
+ * block of its own beside `message`; one without chats leaves `chat` out.
+ *
+ * A message always has `text`, an attachment or `unreadable`: an empty one
+ * would read as a fault.
+ */
 export interface WebhookMessage {
   /**
-   * A plain text message. Not `!hasMedia`: that says a file can be downloaded,
-   * and is false for a view-once photo too. Never sent.
+   * A plain text message. Not "no attachments": those are files that can be
+   * downloaded, and a view-once photo is not one. Never sent.
    */
   plainText: boolean
-  /** `id` is what the kind calls it: a WhatsApp jid. One name for every kind. */
-  chat: { id: string, name?: string, isGroup: boolean }
+  /** `id` is what the kind calls it: a WhatsApp jid. */
+  chat: { id: string, name?: string, type: 'direct' | 'group' | 'channel' }
   message: {
     id: string
     timestamp?: string
-    authorId?: string
-    author?: string
-    type?: string
+    /** No `id` in a direct chat, where the chat's says who it is. */
+    sender?: { id?: string, name?: string }
+    /** What the sender wrote, a file's caption included. Never a placeholder of ours. */
     text?: string
-    /** Set when content exists and cannot be shown; `text` is then absent. */
+    /** Why there is nothing to show: content that exists and is not in `text` or `attachments`. */
     unreadable?: string
-    hasMedia: boolean
-    mediaType?: string
-    mimetype?: string
-    fileName?: string
-    fileSize?: number
+    attachments: WebhookAttachment[]
   }
 }
 
@@ -176,7 +189,7 @@ export interface WebhookConnection {
  * The body posted for one event. The outer fields are the same for every kind.
  *
  * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
- * leaves, so chat and author names and file names go with the text. The connection's
+ * leaves, so chat and sender names and file names go with the text. The connection's
  * name stays: it is the owner's label, and says which account to look at.
  */
 export function webhookPayload(
@@ -189,8 +202,16 @@ export function webhookPayload(
   const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
   const base = { id: event.id, type: event.event_type, connection, ...(delayed && { delayed: true }) }
   if (options.includeText) return { ...base, chat, message }
-  const { text: _text, author: _author, fileName: _fileName, ...ids } = message
-  return { ...base, chat: { id: chat.id, isGroup: chat.isGroup }, message: ids }
+  const { text: _text, sender, attachments, ...ids } = message
+  return {
+    ...base,
+    chat: { id: chat.id, type: chat.type },
+    message: {
+      ...ids,
+      ...(sender?.id && { sender: { id: sender.id } }),
+      attachments: attachments.map(({ name: _name, ...file }) => file),
+    },
+  }
 }
 
 /**

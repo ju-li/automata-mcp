@@ -1,11 +1,19 @@
 import type { AppInstance, AppWebhookDelivery } from './app-db'
 import type { WebhookConnection, WebhookMessage } from './webhook-rules'
-import { assertNever } from '#shared/connection'
+import { assertNever, type InstanceKind } from '#shared/connection'
+
+/** A kind's name outside this app. A receiver matches on it, so never change one. */
+const PUBLIC_KIND: Record<InstanceKind, string> = {
+  whatsapp: 'whatsapp',
+  telegram: 'telegram',
+  imap: 'email',
+  postgres: 'postgres',
+}
 
 /** How a payload names the connection. Read when sending, so a renamed connection shows its new name. */
 export function webhookConnection(instance: AppInstance): WebhookConnection {
   const name = instance.label?.trim()
-  return { id: instance.id, type: instanceKind(instance), ...(name && { name }) }
+  return { id: instance.id, type: PUBLIC_KIND[instanceKind(instance)], ...(name && { name }) }
 }
 
 /**
@@ -55,6 +63,11 @@ async function readWhatsappContent(
     if (!message?.id || message.chatJid !== delivery.source) continue
     const payload = records.get(message.id)?.message as { reactionMessage?: unknown } | null | undefined
     if (message.fromMe || message.editOf || message.unreadable === 'encrypted-edit' || payload?.reactionMessage) continue
+    // `text` describes a file ("[image]"); a receiver gets what the sender wrote.
+    const text = whatsappMediaOf(payload).node ? message.caption : message.text
+    const attachments = message.mediaType
+      ? [{ type: message.mediaType, name: message.fileName, mimeType: message.mimetype, size: message.fileSize }]
+      : []
     content.set(delivery.id, {
       plainText: plainTextOf(payload) !== undefined,
       chat: {
@@ -62,23 +75,22 @@ async function readWhatsappContent(
         // An unnamed chat is labelled with an id's digits, which a receiver
         // would take for a phone number. The id says it better.
         ...(!/^[\d-]+$/.test(message.chatName) && { name: message.chatName }),
-        isGroup: message.chatJid.endsWith('@g.us'),
+        type: chatTypeOf(message.chatJid),
       },
       message: {
         id: message.id,
         timestamp: message.timestamp,
-        authorId: message.authorId,
-        author: message.author,
-        type: message.type,
-        text: message.text,
-        unreadable: message.unreadable,
-        hasMedia: message.hasMedia === true,
-        mediaType: message.mediaType,
-        mimetype: message.mimetype,
-        fileName: message.fileName,
-        fileSize: message.fileSize,
+        ...((message.authorId || message.author) && { sender: { id: message.authorId, name: message.author } }),
+        ...(text && { text }),
+        ...(!text && !attachments.length && { unreadable: message.unreadable ?? 'unsupported' }),
+        attachments,
       },
     })
   }
   return content
+}
+
+function chatTypeOf(jid: string): WebhookMessage['chat']['type'] {
+  if (jid.endsWith('@g.us')) return 'group'
+  return jid.endsWith('@newsletter') ? 'channel' : 'direct'
 }

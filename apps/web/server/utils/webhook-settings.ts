@@ -255,13 +255,12 @@ const lastTested = new Map<string, number>()
 /** Fixed, so a test never shows a real conversation to an address nobody has checked yet. */
 const SAMPLE: WebhookMessage = {
   plainText: true,
-  chat: { id: '12025550123@s.whatsapp.net', name: 'Test contact', isGroup: false },
+  chat: { id: '12025550123@s.whatsapp.net', name: 'Test contact', type: 'direct' },
   message: {
     id: 'TEST',
-    author: 'Test contact',
-    type: 'conversation',
+    sender: { name: 'Test contact' },
     text: 'This is a test from Automata.',
-    hasMedia: false,
+    attachments: [],
   },
 }
 
