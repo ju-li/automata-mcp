@@ -103,7 +103,7 @@ async function save() {
 
         <div class="space-y-3">
           <p class="text-sm font-medium">
-            Messages
+            Filters <span class="font-normal text-muted-foreground">(optional)</span>
           </p>
           <div class="flex items-start gap-3">
             <Checkbox id="webhook-text-only" v-model="textOnly" class="mt-0.5" />
