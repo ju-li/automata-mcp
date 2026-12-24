@@ -2,8 +2,9 @@
 // An agent follows it as instructions, so what may reach the text is pinned.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
 import { agentSetupPrompt } from '../server/utils/agent-setup-prompt.ts'
-import { connectorDisplayName, connectorServerName, connectorSlug, isConnectorServerName } from '../shared/connector-name.ts'
+import { connectorDisplayName, connectorServerName, connectorSlug, isConnectorServerName, MAX_SERVER_NAME } from '../shared/connector-name.ts'
 
 const origin = 'https://mcp.example.com'
 const id = '0b5c1f8e-1a2b-4c3d-8e9f-0123456789ab'
@@ -19,11 +20,11 @@ test('generic page: bare /mcp, sends someone without a connection to sign up', (
 })
 
 test('connection page: that connection\'s URL, under the name the dialog gives it', () => {
-  const text = agentSetupPrompt({ origin, connection: id, kind: 'whatsapp', name: 'automata-sales-whatsapp' })
+  const text = agentSetupPrompt({ origin, connection: id, kind: 'whatsapp', name: 'automata-wa-sales' })
   const url = `${origin}/mcp/${id}`
-  assert.ok(text.includes(`claude mcp add --transport http --scope user automata-sales-whatsapp ${url}\n`))
-  assert.ok(text.includes(`codex mcp add automata-sales-whatsapp --url ${url}\n`))
-  assert.ok(text.includes(JSON.stringify({ 'automata-sales-whatsapp': { url } }, null, 2)))
+  assert.ok(text.includes(`claude mcp add --transport http --scope user automata-wa-sales ${url}\n`))
+  assert.ok(text.includes(`codex mcp add automata-wa-sales --url ${url}\n`))
+  assert.ok(text.includes(JSON.stringify({ 'automata-wa-sales': { url } }, null, 2)))
   assert.match(text, /Never replace, rename or remove a server that is already there/)
   assert.ok(text.includes(`${origin}/instances/${id}`))
   assert.ok(text.includes('get-connection-status'))
@@ -53,8 +54,8 @@ test('refuses anything that could write text into the page', () => {
 
 test('chat apps relay where to click, with the URL and the server name', () => {
   const url = `${origin}/mcp/${id}`
-  const text = agentSetupPrompt({ origin, connection: id, kind: 'imap', name: 'automata-support-inbox' })
-  assert.ok(text.includes(`Paste \`${url}\` as the Server URL and name it **automata-support-inbox**`))
+  const text = agentSetupPrompt({ origin, connection: id, kind: 'imap', name: 'automata-mail-support' })
+  assert.ok(text.includes(`Paste \`${url}\` as the Server URL and name it **automata-mail-support**`))
   assert.ok(text.includes('Add Custom MCP Server'))
   const generic = agentSetupPrompt({ origin })
   assert.ok(generic.includes('name it **automata** on the next step'))
@@ -65,22 +66,36 @@ test('generic page stops when Automata is already connected: it can only add the
   assert.doesNotMatch(agentSetupPrompt({ origin, connection: id, kind: 'whatsapp', name: 'automata-x' }), /general link/)
 })
 
-test('server name: slug of the connection\'s name, else kind and id', () => {
-  assert.equal(connectorServerName({ label: 'Sales WhatsApp', kind: 'whatsapp', id }), 'automata-sales-whatsapp')
-  assert.equal(connectorServerName({ label: 'Café Résumé — Ops!', kind: 'imap', id }), 'automata-cafe-resume-ops')
-  assert.equal(connectorServerName({ label: 'Automata Mail', kind: 'imap', id }), 'automata-mail')
-  assert.equal(connectorServerName({ label: '客服 📱', kind: 'telegram', id }), 'automata-telegram-0b5c1f')
-  assert.equal(connectorServerName({ label: 'Automata', kind: 'postgres', id }), 'automata-postgres-0b5c1f')
-  assert.equal(connectorServerName({ kind: 'whatsapp', id }), 'automata-whatsapp-0b5c1f')
+test('server name: kind word, then the connection\'s name, else the id', () => {
+  const name = label => connectorServerName({ label, kind: 'whatsapp', id })
+  assert.equal(name('Sales Chats'), 'automata-wa-sales-chats')
+  assert.equal(name('Sales WhatsApp'), 'automata-wa-sales')
+  assert.equal(name('WhatsApp'), 'automata-wa-0b5c1f')
+  assert.equal(name('Café Résumé'), 'automata-wa-cafe-resume')
+  assert.equal(name('客服 📱'), 'automata-wa-0b5c1f')
+  assert.equal(name(undefined), 'automata-wa-0b5c1f')
+  assert.equal(connectorServerName({ label: 'Support Email', kind: 'imap', id }), 'automata-mail-support')
+  assert.equal(connectorServerName({ label: 'Automata Mail', kind: 'imap', id }), 'automata-mail-0b5c1f')
+  assert.equal(connectorServerName({ label: 'Prod PostgreSQL', kind: 'postgres', id }), 'automata-pg-prod')
+  assert.equal(connectorServerName({ label: 'Team', kind: 'telegram', id }), 'automata-tg-team')
+  assert.equal(connectorServerName({ label: 'Main PG', kind: 'postgres', id }), 'automata-pg-main')
+  assert.equal(connectorServerName({ label: 'Sales', id }), 'automata-sales')
   assert.equal(connectorServerName({ id }), 'automata-0b5c1f')
-  const long = connectorServerName({ label: 'a very long connection name that keeps on going and going', kind: 'imap', id })
-  assert.ok(long.length <= 40 && !long.endsWith('-'), long)
-  for (const label of ['Sales WhatsApp', '客服', 'a very long connection name that keeps on going and going', '--x--'])
-    assert.ok(isConnectorServerName(connectorServerName({ label, kind: 'imap', id })), label)
+})
+
+test('server name fits the 64-character tool name with the longest tool, cut at a word', () => {
+  assert.equal(MAX_SERVER_NAME, 64 - 'mcp__'.length - '__'.length - 'get-whatsapp-profile-picture'.length)
+  assert.equal(connectorServerName({ label: 'Customer Support Team', kind: 'whatsapp', id }), 'automata-wa-customer-support')
+  assert.equal(connectorServerName({ label: 'Supercalifragilistic', kind: 'whatsapp', id }), 'automata-wa-supercalifragilis')
+  for (const label of ['Customer Support Team', 'Supercalifragilistic', 'a b c d e f g h i j k l m n o p', 'Sales Chats'])
+    for (const kind of ['whatsapp', 'telegram', 'imap', 'postgres', undefined]) {
+      const made = connectorServerName({ label, kind, id })
+      assert.ok(made.length <= MAX_SERVER_NAME && !made.endsWith('-') && isConnectorServerName(made), made)
+    }
 })
 
 test('server name check refuses anything the rule could not have made', () => {
-  for (const bad of ['whatsapp', 'automata', 'automata-', 'automata--x', 'Automata-x', 'automata-x y', 'automata-x\nrm', `automata-${'x'.repeat(40)}`, ['automata-x'], undefined])
+  for (const bad of ['whatsapp', 'automata', 'automata-', 'automata--x', 'Automata-x', 'automata-x y', 'automata-x\nrm', `automata-${'x'.repeat(21)}`, ['automata-x'], undefined])
     assert.equal(isConnectorServerName(bad), false, String(bad))
   assert.equal(connectorSlug(''), '')
 })
@@ -88,4 +103,13 @@ test('server name check refuses anything the rule could not have made', () => {
 test('display name carries the connection\'s name as typed', () => {
   assert.equal(connectorDisplayName(' Sales WhatsApp '), 'Automata – Sales WhatsApp')
   assert.equal(connectorDisplayName('  '), undefined)
+})
+
+test('every tool still fits beside the longest server name', () => {
+  // Tool names come from file basenames (CLAUDE.md, MCP wiring).
+  const dir = new URL('../server/mcp/tools/', import.meta.url)
+  const tools = readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.ts')).map(f => f.split('/').pop().slice(0, -3))
+  assert.ok(tools.length > 30)
+  for (const tool of tools)
+    assert.ok(`mcp__${'x'.repeat(MAX_SERVER_NAME)}__${tool}`.length <= 64, `${tool}: lower MAX_SERVER_NAME`)
 })
