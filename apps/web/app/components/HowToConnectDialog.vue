@@ -4,7 +4,9 @@ import { createReusableTemplate } from '@vueuse/core'
 import { connectorServerName } from '#shared/connector-name'
 
 /**
- * "Which AI do you use?", then that assistant's steps alone, with a way back
+ * "Connect your AI" (sign-in on: the paste line, then the picker as "Or follow
+ * the steps for your AI"; sign-in off: "Which AI do you use?" and the picker
+ * alone), then that assistant's steps alone, with a way back
  * to the list. Opened right after a connection is created and from its row's
  * How to.
  *
@@ -22,9 +24,9 @@ const props = defineProps<{
   kind: InstanceKind
   /** The connection the token is bound to; part of the connector URL. */
   instanceId: string
-  /** The AI connection's (token row's) name, so the dialog says which one it is describing. */
+  /** The AI connection's (token row's) name: the "is ready" title while sign-in is off. */
   label?: string
-  /** The connection's own name: names the server in the user's AI (`connectorServerName`). */
+  /** The connection's own name: the titles, and the server's name in the user's AI (`connectorServerName`). */
   connectionLabel?: string
   scope?: TokenScope
   /** The connection's tool catalogue, so the permissions line accounts for opt-in actions. */
@@ -71,17 +73,25 @@ watch(() => props.open, (open) => {
   if (open) agent.value = null
 }, { immediate: true })
 
+/**
+ * Titles name the connection, not the AI connection (token row) being set up:
+ * that is what the AI will reach. Inline (setup) leaves it out, since the page
+ * around it already says which connection it is.
+ */
 const title = computed(() => {
-  // Inline (setup) leaves the name out: it is a default nobody chose there.
-  const named = props.label && !props.inline
-  if (agent.value) return `Connect ${CONNECT_AGENT_LABELS[agent.value]}${named ? ` to “${props.label}”` : ''}`
+  const connection = props.inline ? undefined : props.connectionLabel?.trim()
+  const to = connection ? ` to “${connection}”` : ''
+  if (agent.value) return `Connect ${CONNECT_AGENT_LABELS[agent.value]}${to}`
+  // With sign-in on, the screen leads with the paste line and the question is
+  // the fallback, so the title says what the screen is for.
+  if (oauth.value) return `Connect your AI${to}`
   if (props.justCreated && !props.inline) return `${props.label ? `“${props.label}” is ready.` : 'Ready.'} Which AI do you use?`
   return 'Which AI do you use?'
 })
 const description = computed(() => agent.value
   ? `Do this once. Your AI then reaches this ${describeKind(props.kind)}, with the permissions you chose.`
   : oauth.value
-    ? 'The quickest way is to let your AI set itself up.'
+    ? 'Paste this into your AI and it does the rest. You approve access in your browser.'
     : 'Pick yours to see how to connect it. The steps differ for each.')
 
 /** Everything under the header, written once for the dialog and the inline card. */
@@ -96,15 +106,14 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
       </p>
 
       <template v-if="!agent">
-        <div v-if="oauth" class="space-y-2 rounded-md border bg-muted/40 p-3">
-          <p class="text-sm">
-            Paste this into your AI. It connects itself, or tells you where to click,
-            and you approve access in your browser.
-          </p>
+        <div v-if="oauth" class="space-y-2">
           <CopyableSnippet :value="setupPrompt" wrap aria-label="Copy setup prompt" />
+          <p v-if="scope" class="text-xs text-muted-foreground">
+            Access: {{ describeScope(scope, kind, tools) }}
+          </p>
         </div>
         <p v-if="oauth" class="text-sm text-muted-foreground">
-          Didn't work? Pick your AI for step-by-step instructions:
+          Or follow the steps for your AI:
         </p>
         <div v-for="group in CONNECT_AGENT_GROUPS" :key="group.title" class="space-y-2">
           <h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -133,7 +142,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           Using something else? See the general steps
           <ArrowRightIcon class="size-4" aria-hidden="true" />
         </button>
-        <p v-if="scope" class="text-sm">
+        <p v-if="scope && !oauth" class="text-sm">
           <span class="text-muted-foreground">Permissions:</span> {{ describeScope(scope, kind, tools) }}
         </p>
       </template>
@@ -147,7 +156,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           @click="agent = null"
         >
           <ArrowLeftIcon class="size-4" />
-          Choose a different AI
+          Back
         </button>
         <ConnectInstructions
           :kind="kind"

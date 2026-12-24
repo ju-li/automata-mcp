@@ -31,8 +31,9 @@
    tables it reaches, the send disclaimer (when it can send), then a review of
    all of it. Members on a connection they don't manage press **Ask to connect
    an AI** instead (see [Organizations and roles](#organizations-and-roles)).
-5. **Which AI do you use?** Pick it, and the dialog shows that AI's steps only
-   (**How to** on the row opens them again). Most AI apps **sign in** with
+5. **Connect your AI** (titled **Which AI do you use?** while sign-in is
+   off). Pick your AI, and the dialog shows that AI's steps only (**How to**
+   on the row opens them again). Most AI apps **sign in** with
    OAuth: you add the connection's URL, `https://<app>/mcp/<connection id>`, as
    a custom connector, a page on Automata opens, and you press **Allow access**.
    Nothing is copied; the AI holds a one-hour access token it refreshes by
