@@ -122,7 +122,7 @@ deployment settings (`NUXT_MCP_RATE_*`; see
 [self-hosting.md](self-hosting.md#mcp-rate-limits)). They are not plan rules:
 `plans.ts` writes no number for them. The copy on both plans says "Unlimited
 requests*", with the fine print "\* Subject to generous rate limits. Rate limits
-are to protect our servers from abuse." under the plan cards in `signup.vue` and
+are to protect our servers from abuse." under the plan table in `signup.vue` and
 under the Pro list in `billing.vue`. Keep the asterisk and the fine print
 together. If the budgets ever differ by plan,
 they become `max_*`-style columns written by the cloud service, like the
