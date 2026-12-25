@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { rememberBounded } from './lookup-cache'
 import { pairingRefusalOf } from './pairing-number'
 import type { PairingRefusal } from './pairing-number'
-import { LOGOUT_CODES, logoutReasonOf } from './whatsapp-logout'
+import { LOGOUT_CODES, logoutReasonOf, openIsFromBeforeLogout } from './whatsapp-logout'
 import type { LogoutReason } from './whatsapp-logout'
 import { durationWords } from '../emails/layout'
 import type { AppInstance } from './app-db'
@@ -875,7 +875,8 @@ async function storePaired(instance: AppInstance): Promise<void> {
  *
  * **Only on live `open`, never on `ownerJid`.** Evolution keeps `ownerJid`
  * through a logout, so it says nothing about whether the account came back;
- * the in-memory state is what says a socket is linked now.
+ * the in-memory state is what says a socket is linked now. Callers first rule
+ * out an `open` left over from the logout itself (`openIsFromBeforeLogout`).
  *
  * Conditional on the value this row was read with, so a read that started
  * before a newer logout cannot clear that logout's stamp (written to the
@@ -1337,7 +1338,10 @@ async function readStatus(
     viaSql && (options.counts || instance.socket_dead_seen_at) ? cachedLastInbound(instance) : undefined,
   ])
 
-  const live = liveRead?.state
+  // Our own logout, which Evolution accepted but has not acted on yet: the
+  // account is on its way to a QR code, neither linked nor stuck nor lost.
+  const signingOut = liveRead?.state === 'open' && openIsFromBeforeLogout(instance.logged_out_at, rowWrittenAt)
+  const live = signingOut ? 'connecting' : liveRead?.state
   let row: EvolutionInstanceRecord | undefined = record
   let stats = sqlCounts?.stats
   // No SQL counts at all (no message database, counts not asked for) or a
@@ -1383,7 +1387,7 @@ async function readStatus(
     lastInboundAt: lastInbound?.at,
   })
   if (socket.spent && instance.socket_dead_seen_at) forgetSocketEvidence(instance.id, instance.socket_dead_seen_at)
-  const sessionLost = isSessionLost(row, live, retryableClose)
+  const sessionLost = !signingOut && isSessionLost(row, live, retryableClose)
   const logoutReason = viaSql && !fromApi
     ? await closedByWhatsapp(instance, { row, live, reasonCode })
     : undefined
@@ -1391,7 +1395,8 @@ async function readStatus(
   // Evolution's own report, when the server has one (#306). Compared with the
   // app's signals on every read; it decides only in `use` mode
   // (`evolutionHealthMode`), and never `sessionLost` — see `healthSignals`.
-  const health = liveRead?.health
+  // Not while signing out: the report describes the socket being closed.
+  const health = signingOut ? undefined : liveRead?.health
   const signals = health && healthSignals(health)
   if (health && signals) {
     noteHealthComparison(instance.id, { flapping, stalled: socket.stalled && !flapping, sessionLost }, health, signals)
@@ -2187,7 +2192,9 @@ async function releaseConnectHold(instance: AppInstance): Promise<void> {
  * what it does depends on Evolution's in-memory state:
  *
  *   open        answers a state object. We do not call it: the state read
- *               already said so. Recorded as paired.
+ *               already said so. Recorded as paired — unless it is left over
+ *               from our own logout (`openIsFromBeforeLogout`), which answers
+ *               `connecting` with no QR until Evolution closes it.
  *   connecting  returns the cached QR and does nothing else — safe, and the
  *               only way to get the QR, so it is called.
  *   close       builds a new socket. Called only through `claimConnect`: at the
@@ -2212,6 +2219,14 @@ export async function getInstanceQr(
   const before = await liveConnectionState(evolution, instance)
   if (before === 'unknown') return { state: before }
   if (before === 'open') {
+    // Still the session we logged out: the page keeps waiting for a code. No
+    // hold is taken, so the `close` that follows gets its connect at once.
+    if (
+      instance.logged_out_at && canReadMessages(instance)
+      && openIsFromBeforeLogout(instance.logged_out_at, await sqlRowWrittenAt(instance))
+    ) {
+      return { state: 'connecting' }
+    }
     await extendConnectHold(instance)
     // The pairing page's poll is the first thing to see a scan land.
     notePaired(instance)
