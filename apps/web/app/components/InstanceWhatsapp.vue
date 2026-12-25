@@ -1052,6 +1052,8 @@ const importHistory = () => backToPairing(
       :can-manage="canManage"
     />
 
+    <InstanceWebhooks v-if="canManage" :instance-id="id" kind="whatsapp" />
+
     <template v-if="canManage">
       <Separator />
 

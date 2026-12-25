@@ -139,49 +139,87 @@ export function verdictOf(answer: WebhookAnswer): 'delivered' | 'gone' | 'reject
 /** A message that reached us this long after it was sent is marked `delayed`. */
 const DELAYED_AFTER_MS = 5 * MINUTE
 
-/** What a kind's reader hands over for one event: ids always, the rest where known. */
+/** A file on a message: what it is, never the bytes. */
+export interface WebhookAttachment {
+  /** `image`, `video`, `video-note`, `audio`, `voice`, `document` or `sticker`, whatever the kind calls them. */
+  type: string
+  name?: string
+  mimeType?: string
+  size?: number
+  /** Where to download it, when the webhook asks for links. Added at sending (`webhook-files.ts`). */
+  url?: string
+  urlExpiresAt?: string
+}
+
+/**
+ * What a kind's reader hands over for one event: ids always, the rest where
+ * known. One shape for every kind, so nothing here may be named after one
+ * service. A kind with more to say (an email's subject and recipients) adds a
+ * block of its own beside `message`; one without chats leaves `chat` out.
+ *
+ * A message always has `text`, an attachment or `unreadable`: an empty one
+ * would read as a fault.
+ */
 export interface WebhookMessage {
   /**
-   * A plain text message. Not `!hasMedia`: that says a file can be downloaded,
-   * and is false for a view-once photo too. Never sent.
+   * A plain text message. Not "no attachments": those are files that can be
+   * downloaded, and a view-once photo is not one. Never sent.
    */
   plainText: boolean
-  chat: { jid: string, name?: string, isGroup: boolean }
+  /** `id` is what the kind calls it: a WhatsApp jid. */
+  chat: { id: string, name?: string, type: 'direct' | 'group' | 'channel' }
   message: {
     id: string
     timestamp?: string
-    authorId?: string
-    author?: string
-    type?: string
+    /** No `id` in a direct chat, where the chat's says who it is. */
+    sender?: { id?: string, name?: string }
+    /** What the sender wrote, a file's caption included. Never a placeholder of ours. */
     text?: string
-    /** Set when content exists and cannot be shown; `text` is then absent. */
+    /** Why there is nothing to show: content that exists and is not in `text` or `attachments`. */
     unreadable?: string
-    hasMedia: boolean
-    mediaType?: string
-    mimetype?: string
-    fileName?: string
-    fileSize?: number
+    attachments: WebhookAttachment[]
   }
+}
+
+/** The connection an event came from. `name` is the owner's own label for it, absent when blank. */
+export interface WebhookConnection {
+  id: string
+  type: string
+  name?: string
 }
 
 /**
  * The body posted for one event. The outer fields are the same for every kind.
  *
  * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
- * leaves, so chat and author names and file names go with the text.
+ * leaves, so chat and sender names and file names go with the text. The connection's
+ * name stays: it is the owner's label, and says which account to look at. So does
+ * a file's link, which has a switch of its own.
  */
 export function webhookPayload(
   event: { id: string, event_type: string, occurred_at: string, created: string },
-  connectionId: string,
+  connection: WebhookConnection,
   content: WebhookMessage,
-  options: { includeText: boolean },
+  options: { includeText: boolean, fileLink?: (file: WebhookAttachment) => Pick<WebhookAttachment, 'url' | 'urlExpiresAt'> | undefined },
 ) {
-  const { chat, message } = content
+  const { chat } = content
+  const message = {
+    ...content.message,
+    attachments: content.message.attachments.map(file => ({ ...file, ...options.fileLink?.(file) })),
+  }
   const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
-  const base = { id: event.id, type: event.event_type, connectionId, ...(delayed && { delayed: true }) }
+  const base = { id: event.id, type: event.event_type, connection, ...(delayed && { delayed: true }) }
   if (options.includeText) return { ...base, chat, message }
-  const { text: _text, author: _author, fileName: _fileName, ...ids } = message
-  return { ...base, chat: { jid: chat.jid, isGroup: chat.isGroup }, message: ids }
+  const { text: _text, sender, attachments, ...ids } = message
+  return {
+    ...base,
+    chat: { id: chat.id, type: chat.type },
+    message: {
+      ...ids,
+      ...(sender?.id && { sender: { id: sender.id } }),
+      attachments: attachments.map(({ name: _name, ...file }) => file),
+    },
+  }
 }
 
 /**
@@ -196,4 +234,45 @@ export function wantsMessage(
 ): boolean {
   if (webhook.sources && !webhook.sources.includes(source)) return false
   return !webhook.text_only || content.plainText
+}
+
+// ── detection ──────────────────────────────────────────────────────────────
+
+/**
+ * How long after it was sent a message can still be found. Must stay below the
+ * delivery log's retention (webhooks.ts): the log is what stops a second send.
+ */
+export const SCAN_LOOKBACK_MS = 72 * HOUR
+
+/**
+ * Re-read on every pass, since a message is stored a little after it was sent
+ * and rows are found by send time only.
+ */
+export const SCAN_OVERLAP_MS = 10 * MINUTE
+
+/** How often the whole look-back is read again, for late messages whose hint was lost. */
+const DEEP_SCAN_EVERY_MS = HOUR
+
+/** Where a sweep starts reading (epoch ms), and whether it covers the whole look-back. */
+export function scanStart(scan: { scanned_to: string, deep_at: string }, now: number): { since: number, deep: boolean } {
+  const oldest = now - SCAN_LOOKBACK_MS
+  if (now - Date.parse(scan.deep_at) >= DEEP_SCAN_EVERY_MS) return { since: oldest, deep: true }
+  return { since: Math.max(oldest, Math.min(now, Date.parse(scan.scanned_to)) - SCAN_OVERLAP_MS), deep: false }
+}
+
+/**
+ * When the message in a `messages.upsert` delivery was sent (epoch ms), or
+ * `undefined` when it cannot be one we want. The delivery is unsigned, so this
+ * only decides how far back to look, within the look-back: what is sent comes
+ * from the database.
+ */
+export function hintedAt(data: unknown, now: number): number | undefined {
+  const { key, messageTimestamp } = (data && typeof data === 'object' ? data : {}) as {
+    key?: { fromMe?: unknown, remoteJid?: unknown }
+    messageTimestamp?: unknown
+  }
+  if (!key || key.fromMe === true || key.remoteJid === 'status@broadcast') return undefined
+  const at = Number(messageTimestamp) * 1000
+  if (!Number.isFinite(at) || at <= 0) return now
+  return Math.min(now, Math.max(at, now - SCAN_LOOKBACK_MS))
 }

@@ -20,7 +20,7 @@ Connection = row in `instances` with `kind`; connector token bound to exactly on
 
 App's own data (users, sessions, organizations, connections + credentials, tokens) in Postgres, `app` schema migrated at boot — `NUXT_DATABASE_URL`, required. Same Postgres Evolution writes into (`public`) and Telegram bridge uses (`telegram`); that Postgres = only compose service not behind profile. Evolution API + its Redis needed **only for WhatsApp connections** — behind `whatsapp` compose profile; `NUXT_EVOLUTION_*` vars optional.
 
-`README.md` = public landing page (logo, links, screenshots, features, quick start) — keep short. Operator manual in `docs/`: `self-hosting.md` (root `docker-compose.yml` + `.env.selfhost.example`, published images), `deploy-railway.md`, `development.md` (local setup, networking tables, Linux firewall rule), `whatsapp.md`, `telegram.md`, `postgres.md`, `imap.md`, `encryption.md`, `alerts.md`, `two-factor.md`, `using-automata.md`, `releases.md`, `billing.md`; `docs/README.md` indexes them. Code-level rules too long for this file live in `docs/internals/` (alerts, billing, encryption, imap, media, postgres-guard, evolution-fork, whatsapp-reads, whatsapp-state, whatsapp-identity, telegram-app) and in `apps/cloud/CLAUDE.md` + `apps/telegram-bridge/CLAUDE.md`; this file keeps a digest + "read before touching" pointer under each original heading. Read before anything involving Docker or local stack; this file covers code. Two compose files: `docker-compose.dev.yml` = services only for dev; `docker-compose.yml` = full self-host stack, separate project name `automata`. Third self-host path: `docker/aio/` = all-in-one image, everything in one container — see "All-in-one image".
+`README.md` = public landing page (logo, links, screenshots, features, quick start) — keep short. Operator manual in `docs/`: `self-hosting.md` (root `docker-compose.yml` + `.env.selfhost.example`, published images), `deploy-railway.md`, `development.md` (local setup, networking tables, Linux firewall rule), `whatsapp.md`, `telegram.md`, `postgres.md`, `imap.md`, `encryption.md`, `webhooks.md`, `alerts.md`, `two-factor.md`, `using-automata.md`, `releases.md`, `billing.md`; `docs/README.md` indexes them. Code-level rules too long for this file live in `docs/internals/` (alerts, billing, encryption, imap, media, postgres-guard, evolution-fork, whatsapp-reads, whatsapp-state, whatsapp-identity, telegram-app) and in `apps/cloud/CLAUDE.md` + `apps/telegram-bridge/CLAUDE.md`; this file keeps a digest + "read before touching" pointer under each original heading. Read before anything involving Docker or local stack; this file covers code. Two compose files: `docker-compose.dev.yml` = services only for dev; `docker-compose.yml` = full self-host stack, separate project name `automata`. Third self-host path: `docker/aio/` = all-in-one image, everything in one container — see "All-in-one image".
 
 **Status:** product loop works end to end for all four kinds — sign up (creates organization), invite colleagues, create connection, pair by QR (importing number's WhatsApp history as it connects), link Telegram by QR, or paste DSN, per-connection dashboard, assign connections to members, connector token provisioning with per-chat, per-folder or per-table scoping. Forty MCP tools, gated by kind:
 
@@ -71,7 +71,7 @@ pnpm test:send-file       # file sniffing by magic bytes, send file names, photo
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
-pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue + leases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:agent-setup     # /agent-setup/prompt.md text: URLs, no credential, nothing from the query but id + kind (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
 pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)
@@ -426,7 +426,7 @@ Full rules: `docs/internals/whatsapp-identity.md`. **Read before touching** `men
 
 ## Webhooks are registered per instance, and the global one is off
 
-`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); **`/webhook/set` 400 → retried with `CONNECTION_UPDATE` alone** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and automata-whatsapp-server ≤ 3.6.6 (3.6.7 accepts it), so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
+`registerConnectionWebhook()` in `instances.ts` does it, at provision and from hourly `alerts:register-webhooks` task. Events `CONNECTION_UPDATE` + `GROUPS_UPDATE` (renames → `requestGroupRefresh`); `MESSAGES_UPSERT` only while connection has active outgoing webhook (hint for `webhook-detect.ts`; else every message posted here for nothing). **`/webhook/set` 400 → retried without `GROUPS_UPDATE`** — Evolution's validator lists `GROUP_UPDATE` (emitted by nothing) not `GROUPS_UPDATE` (what `groups.update` matched against) in stock 2.3.7 and automata-whatsapp-server ≤ 3.6.6 (3.6.7 accepts it), so unknown event there would otherwise lose disconnect alerts too. `WEBHOOK_GLOBAL_ENABLED` is `false` in `docker-compose.dev.yml` and `docker-compose.yml` and `docs/deploy-railway.md`; turning back on delivers everything twice.
 
 Two independent reasons per-instance route works:
 
@@ -434,6 +434,20 @@ Two independent reasons per-instance route works:
 - **Bring-your-own Evolution server has no `WEBHOOK_GLOBAL_URL` pointing here**, no reason to. Global-only = those connections deliver nothing.
 
 Global path had second gate worth remembering if re-enabled: `WEBHOOK_GLOBAL_ENABLED` + `WEBHOOK_GLOBAL_URL` deliver nothing alone, since Evolution also checks matching `WEBHOOK_EVENTS_<EVENT>` flag, all default false.
+
+## Outgoing webhooks (#272)
+
+New messages posted to user's URL. WhatsApp only so far; user docs `docs/webhooks.md`. `webhook-settings.ts` = manager's side (create, edit, pause, test; routes `api/instances/[id]/webhooks/`, managers only), `webhook-detect.ts` queues, `webhooks.ts` sends, `webhook-content.ts` reads text, `webhook-rules.ts` = pure rules. Rules easy to undo:
+
+- **Event = hint, message DB = fact.** Hint payload gives only send time (how far back to look). `"Message"` has no stored-at column, only send time, so three reads: hint (from its send time; finds late messages), minute sweep (from `scanned_to` − 10 min), hourly whole look-back (`SCAN_LOOKBACK_MS` 72 h).
+- **Look-back < delivery log retention** (`LOG_DAYS` 7): log's unique `(webhook, event_key)` = only thing stopping second send.
+- **`starts_at` keeps history imports out.** Re-enabling webhook, adding chats, **upgrade after lapse** all move it to now, else hourly read sends up to 3 days of old messages. Upgrade case: `restartLapsedWebhooks()` keeps it at now every minute **while** plan doesn't cover webhook, so cloud knows nothing about webhooks but number.
+- **Secrets one way**: signing secret answered once (create, rotate); header value never, and refused (422) on move to another origin without retyping — else second manager reads it on own server. `created_by` moves to whoever changes URL or turns it on, since sending stops when that person stops managing.
+- **Plan**: `max_webhooks` (Free 0, Pro and self-hosted NULL), 402 on create, resume and test; 20 per connection for everyone.
+- **Payload = one shape for every kind** (`WebhookMessage`, `docs/webhooks.md` field table = contract): add fields, never rename or remove; nothing named after one service. Kind's extras = own block beside `message`; `connection.type` = `PUBLIC_KIND`, never internal kind (`imap` → `email`). `text` = what sender wrote, never `[image]` placeholder; message has text, attachment or `unreadable`.
+- **File links** (`webhook-files.ts`, route `mcp-media/webhook/[blob]`, `file_url_hours` 1–24, NULL = off): sealed claim names delivery id only (log 7 days > 24 h), own seal purpose (`sealed-ref.ts`), minted per attempt. Following re-asks `webhookStanding` (plan, creator), option on, chat chosen. Webhook has header → download must send it; claim's `h` keeps old links shut after header removed. `whf:<webhook>` 60/min charged **before** header check = guess bound. Waits for media slot (album = parallel downloads), unlike MCP.
+- Queue holds ids, never text. Plan, creator's access, chats, pause re-checked before every send.
+- Scans on own background pool (`webhook-scan`), never MCP readers' pool.
 
 ## Disconnect alerts
 
@@ -607,6 +621,8 @@ cd apps/web && pnpx shadcn-vue@latest add <component>
 **Two messaging panels share markup.** `InstanceWhatsapp.vue` and `InstanceTelegram.vue` keep only genuine differences — pairing flow, mode logic, per-kind copy — render rest through `InstanceHeader` (all four panels), `MessagingOverview` (one-row Profile → Messages → Chats → Contacts strip and its dialogs; Contacts only when `stats.contacts` set, which Telegram never sets), `SessionLostNotice`, `DbUrlNotice`, `NoticeCard`, `ConfirmAction`, `QrFrame` and `useReconnect()` / `useSetupGone()` (setup's `gone`) composables. Change layout there, not in panel, or they drift again.
 
 **Token setup = steps (`TokenSetupFlow.vue`).** Basics (dialog's own slot) → Actions → Chats/Folders/Tables → Sending (only while `allowsSending`) → Review; edit opens on Review. Shared by create, request, edit, approve. `TokenScopeFields` renders one `section`, kept mounted across steps (fetches + hand-added chats live in it); `TokenScopeReview` = review. Actions grouped by each tool's `category` (`shared/tool-category.ts`, served by `mcp-tools.get.ts` via `toolListing()`), never browser-side list. Presets (`presetsFor` / `presetOf` / `applyPreset` in `useTokenScope.ts`): Read only, Read and send (only when tool `sends`), Everything (= `all_tools`), Custom — **no preset ticks opt-in or deprecated tool**, held opt-in names survive; unticking under Everything = custom with every other ordinary tool. Deprecated aliases listed only while `tool_names` names them. Each step checks what `scopeSchema` would refuse, beside answer.
+
+**Chat picker = `useChatPicker()` + `ChatPicker.vue`**, shared by token setup and webhook dialog; state stays with caller, since token setup unmounts picker between steps.
 
 **Scope picker fetches only axis kind has.** `TokenScopeFields.vue` sets `immediate` per kind: asking WhatsApp connection for tables answers 404, and console 404 on every dialog open reads as bug. New Postgres token starts read-only, read tools pre-checked from server's own catalogue.
 

@@ -595,6 +595,8 @@ export interface AppWebhook {
   sources?: string[]
   text_only: boolean
   include_text: boolean
+  /** How long file links in the payload work; absent = no links. */
+  file_url_hours?: number
   signing_secret: string
   header_name?: string
   header_value?: string

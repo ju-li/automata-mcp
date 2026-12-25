@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DISABLE_AFTER_MS, EVENT_EXPIRES_MS, headerProblem, mintWebhookSecret, parseRetryAfter, retryDelay,
   signatureHeaders, verdictOf, wantsMessage, webhookPayload, webhookUrlProblem,
+  SCAN_LOOKBACK_MS, SCAN_OVERLAP_MS, hintedAt, scanStart,
 } from '../server/utils/webhook-rules.ts'
 
 const HOUR = 3_600_000
@@ -78,25 +79,27 @@ test('answers', () => {
 const event = { id: 'evt_1', event_type: 'message.received', occurred_at: '2026-12-24T10:00:00Z', created: '2026-12-24T10:00:02Z' }
 const content = {
   plainText: true,
-  chat: { jid: '120363@g.us', name: 'Invoices', isGroup: true },
-  message: { id: 'ABC', timestamp: '2026-12-24T10:00:00Z', authorId: '7997', author: 'Sam', type: 'conversation', text: 'Invoice 12', hasMedia: false },
+  chat: { id: '120363@g.us', name: 'Invoices', type: 'group' },
+  message: { id: 'ABC', timestamp: '2026-12-24T10:00:00Z', sender: { id: '7997', name: 'Sam' }, text: 'Invoice 12', attachments: [] },
 }
 
+const conn = { id: 'conn', type: 'whatsapp', name: 'Sales phone' }
+
 test('payload: full by default', () => {
-  assert.deepEqual(webhookPayload(event, 'conn', content, { includeText: true }), {
-    id: 'evt_1', type: 'message.received', connectionId: 'conn', chat: content.chat, message: content.message,
+  assert.deepEqual(webhookPayload(event, conn, content, { includeText: true }), {
+    id: 'evt_1', type: 'message.received', connection: conn, chat: content.chat, message: content.message,
   })
 })
 
 test('payload: IDs only carries nothing anybody wrote or is called', () => {
-  const file = { ...content, message: { ...content.message, hasMedia: true, mediaType: 'document', fileName: 'Acme invoice.pdf' } }
-  const sent = JSON.stringify(webhookPayload(event, 'conn', file, { includeText: false }))
+  const file = { ...content, message: { ...content.message, attachments: [{ type: 'document', name: 'Acme invoice.pdf', size: 1234 }] } }
+  const sent = JSON.stringify(webhookPayload(event, conn, file, { includeText: false }))
   for (const leak of ['Invoice 12', 'Invoices', 'Sam', 'Acme']) assert.ok(!sent.includes(leak), leak)
-  for (const kept of ['120363@g.us', 'ABC', 'evt_1', '7997', 'document']) assert.ok(sent.includes(kept), kept)
+  for (const kept of ['120363@g.us', 'ABC', 'evt_1', '7997', 'document', '1234', 'Sales phone']) assert.ok(sent.includes(kept), kept)
 })
 
 test('payload: a message that reached us late says so', () => {
-  assert.equal(webhookPayload({ ...event, created: '2026-12-24T12:00:00Z' }, 'conn', content, { includeText: true }).delayed, true)
+  assert.equal(webhookPayload({ ...event, created: '2026-12-24T12:00:00Z' }, conn, content, { includeText: true }).delayed, true)
 })
 
 test('filters: chosen chats, literal ids; text only drops everything else', () => {
@@ -107,4 +110,25 @@ test('filters: chosen chats, literal ids; text only drops everything else', () =
   assert.ok(!wantsMessage({ sources: [], text_only: false }, 'a@g.us', text))
   assert.ok(!wantsMessage({ text_only: true }, 'a@g.us', { plainText: false }))
   assert.ok(wantsMessage({ text_only: false }, 'a@g.us', { plainText: false }))
+})
+
+test('a sweep goes on from the last one, overlapping, and looks all the way back once an hour', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z')
+  const at = ms => new Date(now - ms).toISOString()
+  assert.deepEqual(scanStart({ scanned_to: at(60_000), deep_at: at(60_000) }, now), { since: now - 60_000 - SCAN_OVERLAP_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(500 * HOUR), deep_at: at(0) }, now), { since: now - SCAN_LOOKBACK_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(-HOUR), deep_at: at(0) }, now), { since: now - SCAN_OVERLAP_MS, deep: false })
+  assert.deepEqual(scanStart({ scanned_to: at(0), deep_at: at(HOUR) }, now), { since: now - SCAN_LOOKBACK_MS, deep: true })
+})
+
+test('a message event only says how far back to look, within bounds', () => {
+  const now = 1_800_000_000_000
+  const hint = (messageTimestamp, key = { fromMe: false }) => hintedAt({ key, messageTimestamp }, now)
+  assert.equal(hint(now / 1000 - 90), now - 90_000)
+  assert.equal(hint(1), now - SCAN_LOOKBACK_MS)
+  assert.equal(hint(now), now)
+  assert.equal(hint('nonsense'), now)
+  assert.equal(hint(now / 1000, { fromMe: true }), undefined)
+  assert.equal(hint(now / 1000, { remoteJid: 'status@broadcast' }), undefined)
+  for (const data of [undefined, null, 'x', [], {}]) assert.equal(hintedAt(data, now), undefined)
 })
