@@ -745,6 +745,8 @@ export class SessionManager {
       throw new HttpError(409, `This group was upgraded to a supergroup. Send to ${chat.migrated_to} instead.`)
     }
 
+    // A minute early, for a clock that disagrees with Telegram's.
+    const since = Date.now() - 60_000
     // Undefined when teleproto can't map Telegram's reply back to the message (#471).
     let message: Api.Message | undefined
     try {
@@ -753,9 +755,15 @@ export class SessionManager {
     catch (error) {
       throw toHttpError(error)
     }
-    // Without the message there is nothing to store: live sync brings it.
-    if (message) await rt.sync?.saveMessages([message])
-    else console.warn(`[sessions] ${id}: Telegram accepted a send but its answer did not name the message; answering it as sent, id unknown`)
+    if (message) {
+      await rt.sync?.saveMessages([message])
+    }
+    else {
+      console.warn(`[sessions] ${id}: Telegram accepted a send but its answer did not name the message; answering it as sent, id unknown`)
+      // Live sync won't bring it. Not awaited: the send is done, and must neither
+      // wait for this nor fail with it.
+      void rt.sync?.refetchSince(chatId, peer, since).catch(() => {})
+    }
     return sentAnswer(chatId, message)
   }
 

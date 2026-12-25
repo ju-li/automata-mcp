@@ -54,4 +54,6 @@ Node runs `src/*.ts` directly (type stripping, Node ≥ 22.18), no build step, `
 
 **One session's data belongs to one Telegram account.** `sessions.data_user_id` records whose; pairing different account wipes it, logout wipes it, revocation keeps it, since likeliest next step = same person scanning again.
 
+**Send with no message back = sent, id unknown (#471).** teleproto resolves to `undefined` when it can't map Telegram's answer; `sendTo` answers `messageId: null`, never an error (caller would resend). Live sync doesn't bring that message — teleproto marks a request's own updates `_noDispatch` — so `refetchSince` stores newest history page by date (not from `maxMessageId`: reply may be stored above it), in background; nothing of ours found or fetch failed → `gap_since`.
+
 **Sending never parses formatting** (`parseMode: false`), so model-written text goes out verbatim, not reinterpreted as Markdown; group upgraded to supergroup answers 409 naming new id rather than sending into dead chat. `/qr` returns `tg://login` URL beside PNG; exactly as sensitive as image.
