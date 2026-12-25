@@ -5,6 +5,7 @@ import type { SharedPool } from './pg-pool'
 import { staleWhileFailing } from './lookup-cache'
 import { meaningfulName, mentionedJidsOf } from './mentions'
 import { evolutionServerDatabaseSetting, evolutionServerPoolKey } from './evolution-servers'
+import { mediaVersionOf } from './whatsapp-versions'
 
 /**
  * Read-only access to Evolution's own Postgres — every message this app reads.
@@ -1802,6 +1803,66 @@ export async function listInboundMessageRefs(
   catch (error) {
     throw readFailure('[webhooks]', 'Looking for new messages is temporarily unavailable', error)
   }
+}
+
+/**
+ * How far from its original an HD copy may be timestamped. Production, 7 days:
+ * from 3 s before to 70 min after.
+ */
+const HD_COPY_BEFORE_S = 5 * 60
+const HD_COPY_AFTER_S = 24 * 60 * 60
+
+/**
+ * The HD copies of the given photos and videos, as original id → HD copy's id,
+ * **only from `jids`** — the chats already scope-checked for this read.
+ *
+ * The original does not name its HD copy, so the copy has to be looked for. No
+ * index covers the parent id inside the payload; the chat and a time range
+ * around the originals do the narrowing, off the chat index. Without that index
+ * this would read the whole account a second time per page, so it answers empty
+ * instead: the link is still there from the HD copy's side.
+ *
+ * The payload is authority for the association type; `messageType` only spares
+ * opening every other row's payload, and a wrapped row is typed by its wrapper.
+ */
+export async function hdCopiesOf(
+  instance: AppInstance,
+  jids: readonly string[],
+  originals: ReadonlyArray<{ id: string, ts: number }>,
+): Promise<Map<string, string>> {
+  if (!jids.length || !originals.length) return new Map()
+
+  const { query } = await evolutionDbFor(instance)
+  const [instanceId, indexed] = await Promise.all([
+    resolveEvolutionInstanceId(instance),
+    chatTimestampIndexPresent(instance, query),
+  ])
+  if (!indexed) return new Map()
+
+  const stamps = originals.map(({ ts }) => ts)
+  const rows = await query(sql => sql<Array<{ id: string, message: unknown }>>`
+    SELECT m.key->>'id' AS id,
+           -- Only the association: the caller's own reader decides what it means.
+           jsonb_build_object('messageContextInfo', jsonb_build_object(
+             'messageAssociation', m.message->'messageContextInfo'->'messageAssociation')) AS message
+    FROM "Message" m
+    WHERE m."instanceId" = ${instanceId}
+      AND m.key->>'remoteJid' = ANY(${[...jids]}::text[])
+      AND m."messageTimestamp" >= ${Math.min(...stamps) - HD_COPY_BEFORE_S}
+      AND m."messageTimestamp" <= ${Math.max(...stamps) + HD_COPY_AFTER_S}
+      AND m."messageType" = 'associatedChildMessage'
+      AND m.message->'messageContextInfo'->'messageAssociation'->'parentMessageKey'->>'id'
+          = ANY(${originals.map(({ id }) => id)}::text[])
+      AND NOT ${isDeleted(sql)}
+    ORDER BY m."messageTimestamp", m.id
+  `)
+
+  const copies = new Map<string, string>()
+  for (const row of rows) {
+    const version = mediaVersionOf(row.message)
+    if (version?.hd && row.id) copies.set(version.versionOf, row.id)
+  }
+  return copies
 }
 
 export interface LidLocalPartOptions {

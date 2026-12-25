@@ -182,7 +182,7 @@ comes back.
 | `send-whatsapp-media` | WhatsApp | **write** | Send 1–5 files in order to the same recipients as `send-text-message`, with an optional caption (and `mentions`) under the first. Each file is a `fileUrl` (a public link Automata downloads — never handed to Evolution), `fileBase64`, or an `uploadId` from `create-upload-link`. Photos: JPEG/PNG ≤ 5 MB; documents: PDF, Word, Excel, PowerPoint, plain text/CSV/Markdown ≤ 16 MB; 32 MB per call. The type is read from the file's bytes, never its name or `content-type`. If a later file fails, the result lists what was sent (`partial`) |
 | `forward-whatsapp-message` | WhatsApp | **write** | Forward a stored message by its `sourceJid` and `messageId` to `targetJid`, media included (≤ 16 MB); both chats must be in the token's scope |
 | `send-whatsapp-image` | WhatsApp | **write**, replaced | One JPEG or PNG (≤ 5 MB) with an optional caption, from `imageUrl`, `imageBase64` or `uploadId`. Kept so tokens naming it keep working; offered only to a token that already has it — use `send-whatsapp-media` |
-| `download-whatsapp-media` | WhatsApp | read, **opt-in** | The file a message carries — photo, video, voice note, audio, document, sticker — by `jid` and message `id` from `read-messages` (which marks such messages `hasMedia`, with `mediaType`, `mimetype`, `fileName`, `fileSize`). Up to 5 MiB inline (images as images, other files embedded), up to 25 MiB as a 10-minute download link (no header needed; dies if the token is revoked or rotated); never included in "All actions", ticked separately |
+| `download-whatsapp-media` | WhatsApp | read, **opt-in** | The file a message carries — photo, video, voice note, audio, document, sticker — by `jid` and message `id` from `read-messages` (which marks such messages `hasMedia`, with `mediaType`, `mimetype`, `fileName`, `fileSize`, `durationSeconds`, `width`, `height`). Up to 5 MiB inline (images as images, other files embedded), up to 25 MiB as a 10-minute download link (no header needed; dies if the token is revoked or rotated); never included in "All actions", ticked separately |
 | `get-whatsapp-group-info` | WhatsApp | read | A group's subject, description, owner, creation date, whether only admins can send or edit settings, and every member with their admin role and name where the account knows it; live from WhatsApp, so the account must be `open` |
 | `get-whatsapp-profile-picture` | WhatsApp | read | A person's or group's current profile picture as an image, or `found: false` when privacy settings hide it; fetched only from WhatsApp's own CDN |
 | `send-whatsapp-reaction` | WhatsApp | **write** | React to a message by `jid` and message `id` from `read-messages` with one emoji, or remove the reaction with an empty string; the message is looked up inside the token's chats only |
@@ -234,6 +234,8 @@ Limits and options worth knowing:
 - `read-messages` leaves out messages deleted for everyone and counts them in
   `deletedExcluded`. `includeDeleted: true` returns them as placeholders, never
   with their text. `search-messages` never finds them.
+- A WhatsApp photo or video sent in HD is two messages, linked by `versionOf`
+  and `hdVersion`. See [whatsapp.md](whatsapp.md#photos-and-videos-sent-in-hd).
 - `read-telegram-messages` leaves deleted and service messages (joins, pins,
   title changes) out unless called with `includeDeleted: true` or
   `includeService: true`, and counts what it left out as `deletedExcluded` and

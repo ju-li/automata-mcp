@@ -2,7 +2,7 @@
 
 Moved out of root `CLAUDE.md` to keep it under the size limit; root keeps a digest under the same heading. Every rule here still binds.
 
-`download-whatsapp-media` (WhatsApp) and `download-telegram-media` fetch file message carries; `read-messages` marks such messages `hasMedia` + `mediaType`/`mimetype`/`fileName`/`fileSize` (additive keys, absent otherwise; `whatsappMediaOf()` in `chats.ts`, same unwrapping as `classifyContent` plus one `ephemeralMessage` level, never `viewOnceMessage*`). `media.ts` = caps, signed URLs, result shape; `whatsapp-media.ts` = find + download; route `server/routes/mcp-media/[blob].get.ts`. Never stored, like IMAP attachments.
+`download-whatsapp-media` (WhatsApp) and `download-telegram-media` fetch file message carries; `read-messages` marks such messages `hasMedia` + `mediaType`/`mimetype`/`fileName`/`fileSize`/`durationSeconds`/`width`/`height` (additive keys, absent otherwise; `whatsappMediaOf()` in `chats.ts`, same unwrapping as `classifyContent` plus one `ephemeralMessage` level, never `viewOnceMessage*`). `media.ts` = caps, signed URLs, result shape; `whatsapp-media.ts` = find + download; route `server/routes/mcp-media/[blob].get.ts`. Never stored, like IMAP attachments.
 
 Rules easy to undo:
 

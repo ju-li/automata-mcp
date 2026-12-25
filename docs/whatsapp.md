@@ -899,13 +899,30 @@ On Railway, Evolution's Postgres is its own service — use its private URL, and
 note the port there is whatever that service actually listens on (see [Pin the
 ports](deploy-railway.md#pin-the-ports)).
 
+### Photos and videos sent in HD
+
+WhatsApp sends a photo or video chosen as HD twice, as two messages with their
+own ids and files: a compressed copy, then an HD copy that can arrive minutes
+later, sometimes more than an hour. `read-messages` returns both and links them:
+
+- the HD copy carries `hd: true` and `versionOf`, the `id` of the first copy;
+- the first copy carries `hdVersion`, the `id` of the HD one, once it has
+  arrived. This direction needs the [chat index](#indexes-on-evolutions-tables)
+  when the two are on different pages.
+
+A file without `hd` is not necessarily low quality, so compare `width` and
+`height`. The same video in another encoding (HEVC, AV1) carries `versionOf`
+without `hd`.
+
 ## Downloading media
 
 `read-messages` marks a message that carries a file with `hasMedia: true`,
 `mediaType` (`image`, `video`, `video-note`, `audio`, `voice`, `document` or
-`sticker`), `mimetype`, and — when the sender's device said — `fileName` and
-`fileSize`. These keys are additive: a message without a file carries none of
-them. `download-whatsapp-media` fetches the file by the chat's `jid` and the message `id`.
+`sticker`), `mimetype`, and — when the sender's device said — `fileName`,
+`fileSize`, `durationSeconds` (video and audio), `width` and `height`. These keys
+are additive: a message without a file carries none of them. They come back for
+files of any size, including ones too large to download.
+`download-whatsapp-media` fetches the file by the chat's `jid` and the message `id`.
 
 - **Opt-in per token.** Not included in *Everything* or ticked by a preset, so
   no existing token gains it on an upgrade: tick it in the *Files and media*
