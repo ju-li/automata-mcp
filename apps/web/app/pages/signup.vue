@@ -226,7 +226,7 @@ async function submit() {
         Get the code on
         <a href="https://github.com/ju-li/automata-mcp" target="_blank" rel="noopener noreferrer" class="text-foreground underline underline-offset-4">GitHub</a>
         or deploy it in one click with the
-        <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp" target="_blank" rel="noopener noreferrer" class="text-foreground underline underline-offset-4">Railway template</a>.
+        <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic" target="_blank" rel="noopener noreferrer" class="text-foreground underline underline-offset-4">Railway template</a>.
       </p>
     </div>
 
