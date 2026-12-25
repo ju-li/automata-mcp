@@ -137,7 +137,7 @@ export async function sendAppEmail(mail: AppEmail): Promise<boolean> {
         html: mail.html || undefined,
       })
       if (route.name === 'primary') primaryFailedAt = 0
-      else if (routes.length > 1) console.warn(`[mailer] sent "${mail.subject}" through the backup SMTP server.`)
+      else console.warn(`[mailer] sent "${mail.subject}" through the backup SMTP server.`)
       return true
     }
     catch (error) {

@@ -244,19 +244,25 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
 }
 
 /**
- * A webhook with its connection, and whether both its plan and its creator
- * still stand behind it. Sending and following its file links ask the same.
+ * A webhook, and whether both its plan and its creator still stand behind it.
+ * Sending and following its file links ask the same.
  */
 export async function webhookStanding(webhookId: string): Promise<{
   webhook: AppWebhook
-  instance: AppInstance
   withinPlan: boolean
-  managed: boolean
   allowed: boolean
 } | undefined> {
   const sql = await appDb()
-  const [row] = await sql<(AppWebhook & { within_plan: boolean, creator_role?: OrgRole, creator_org?: string, creator_assigned: boolean })[]>`
-    SELECT w.*, ${webhookWithinPlan(sql)} AS within_plan, m.role AS creator_role, m.org AS creator_org,
+  const [row] = await sql<(AppWebhook & {
+    within_plan: boolean
+    instance_org: string
+    instance_created_by?: string
+    creator_role?: OrgRole
+    creator_org?: string
+    creator_assigned: boolean
+  })[]>`
+    SELECT w.*, ${webhookWithinPlan(sql)} AS within_plan, i.org AS instance_org, i.created_by AS instance_created_by,
+           m.role AS creator_role, m.org AS creator_org,
            EXISTS (SELECT 1 FROM app.instance_assignments a
                    WHERE a.instance = w.instance AND a.user_id = w.created_by) AS creator_assigned
     FROM app.webhooks w
@@ -265,17 +271,16 @@ export async function webhookStanding(webhookId: string): Promise<{
     LEFT JOIN app.memberships m ON m.user_id = w.created_by
     WHERE w.id = ${webhookId}
   `
-  const instance = row && await getRow<AppInstance>('instances', row.instance)
-  if (!instance) return undefined
+  if (!row) return undefined
 
   const { created_by: userId, creator_role: role, creator_org: orgId } = row
   const managed = Boolean(userId && role && orgId)
     && managesInstance(
       { role: role!, userId: userId! },
-      instance,
-      authorizesInstance({ role: role!, orgId: orgId! }, instance.org, row.creator_assigned),
+      { created_by: row.instance_created_by },
+      authorizesInstance({ role: role!, orgId: orgId! }, row.instance_org, row.creator_assigned),
     )
-  return { webhook: row, instance, withinPlan: row.within_plan, managed, allowed: row.within_plan && managed }
+  return { webhook: row, withinPlan: row.within_plan, allowed: row.within_plan && managed }
 }
 
 /**
@@ -289,7 +294,8 @@ async function mayStillSend(webhookId: string, leaseId: string, instance: AppIns
   const standing = await webhookStanding(webhookId)
   if (!standing || standing.webhook.lease_id !== leaseId || standing.webhook.status !== 'active') return undefined
   if (standing.allowed) return standing.webhook
-  if (standing.withinPlan && !standing.managed) await stopWebhook(instance, standing.webhook, 'creator_lost_access')
+  // Within the plan and still not allowed: its creator no longer manages the connection.
+  if (standing.withinPlan) await stopWebhook(instance, standing.webhook, 'creator_lost_access')
   return undefined
 }
 

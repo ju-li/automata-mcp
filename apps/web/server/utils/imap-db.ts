@@ -4,7 +4,7 @@ import type { MailAttachment } from './imap-client'
 import type { McpScope } from './mcp-scope'
 import type { AccountKeys, TokenField } from './message-crypto'
 import { blindQuery, blindTokens, ContentCryptoError, equalityKey, openJson, sealJson } from './message-crypto'
-import { bodyStoreHorizon, capBodyTokens, storedBodyBytes } from './imap-body-store'
+import { bodyStoreHorizon, capBodyTokens, storedBodyBytes, type BodyStoreUsage } from './imap-body-store'
 
 /**
  * Reads over what the IMAP sync stored: folders, headers, sync state.
@@ -378,15 +378,10 @@ export function sameMessageSql(sql: Awaited<ReturnType<typeof appDb>>, alias: 'm
  */
 export async function mailBodyUsage(
   instance: Pick<AppInstance, 'id' | 'org'>,
-  options: { allowed?: string[], folder?: string, enabled?: boolean } = {},
+  options: { enabled: boolean, allowed?: string[], folder?: string },
 ): Promise<MailBodyUsage> {
   const sql = await appDb()
-  let enabled = options.enabled
-  if (enabled === undefined) {
-    const [state] = await sql<Array<{ store_bodies: boolean }>>`
-      SELECT store_bodies FROM app.mail_sync_state WHERE instance_id = ${instance.id}`
-    enabled = state?.store_bodies ?? false
-  }
+  const { enabled } = options
   const none = [{ emails: '0', stored: '0', no_text: '0', dropped: '0', bytes: '0' }]
   const [counts, org] = await Promise.all([
     !enabled ? none : sql<Array<{ emails: string, stored: string, no_text: string, dropped: string, bytes: string }>>`
@@ -457,26 +452,30 @@ export interface OrgStorage {
  * stores by.
  */
 export async function orgStorage(orgId: string): Promise<OrgStorage> {
+  const usage = await orgBodyUsage(orgId)
+  const plan = bodyStoreHorizon(usage)
+  return {
+    usedBytes: usage.used,
+    ...(usage.limit !== undefined && { limitBytes: usage.limit }),
+    ...(plan.store && plan.horizon && { storedSince: plan.horizon }),
+  }
+}
+
+/** The organization's stored text against its limit, as `bodyStoreHorizon` takes it: one query for the sync and the meters. */
+export async function orgBodyUsage(orgId: string): Promise<BodyStoreUsage> {
   const sql = await appDb()
-  const [totals] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
+  const [row] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
     SELECT COALESCE(sum(b.body_bytes), 0) AS used,
            (SELECT max_storage_bytes FROM app.organizations WHERE id = ${orgId}) AS limit_bytes,
            min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
            COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
     FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id
     WHERE i.org = ${orgId}`
-  const usedBytes = Number(totals?.used ?? 0)
-  const limitBytes = totals?.limit_bytes != null ? Number(totals.limit_bytes) : undefined
-  const { horizon } = bodyStoreHorizon({
-    used: usedBytes,
-    ...(limitBytes !== undefined && { limit: limitBytes }),
-    ...(totals?.oldest && { oldestStored: totals.oldest }),
-    evicted: totals?.evicted ?? false,
-  }) as { horizon?: string }
   return {
-    usedBytes,
-    ...(limitBytes !== undefined && { limitBytes }),
-    ...(horizon && { storedSince: horizon }),
+    used: Number(row?.used ?? 0),
+    ...(row?.limit_bytes != null && { limit: Number(row.limit_bytes) }),
+    ...(row?.oldest && { oldestStored: row.oldest }),
+    evicted: row?.evicted ?? false,
   }
 }
 

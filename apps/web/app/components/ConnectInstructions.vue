@@ -119,24 +119,19 @@ const codexToml = computed(() => [
  * proves it works — each kind's status tool.
  */
 const kindCopy = computed(() => {
-  const named = (fallback: string) => connectorDisplayName(props.connectionLabel) ?? fallback
+  const copy = (fallback: string, task: string) => {
+    const name = connectorDisplayName(props.connectionLabel) ?? fallback
+    return { name, tryPrompt: `Use ${name} to ${task}.` }
+  }
   switch (props.kind) {
-    case 'whatsapp': {
-      const name = named('Automata WhatsApp')
-      return { name, tryPrompt: `Use ${name} to check the WhatsApp connection status.` }
-    }
-    case 'telegram': {
-      const name = named('Automata Telegram')
-      return { name, tryPrompt: `Use ${name} to check the Telegram connection status.` }
-    }
-    case 'postgres': {
-      const name = named('Automata Postgres')
-      return { name, tryPrompt: `Use ${name} to list the tables you can see.` }
-    }
-    case 'imap': {
-      const name = named('Automata Mail')
-      return { name, tryPrompt: `Use ${name} to check the mailbox status.` }
-    }
+    case 'whatsapp':
+      return copy('Automata WhatsApp', 'check the WhatsApp connection status')
+    case 'telegram':
+      return copy('Automata Telegram', 'check the Telegram connection status')
+    case 'postgres':
+      return copy('Automata Postgres', 'list the tables you can see')
+    case 'imap':
+      return copy('Automata Mail', 'check the mailbox status')
     default:
       return assertNever(props.kind, 'connection kind')
   }

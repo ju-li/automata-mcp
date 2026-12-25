@@ -87,10 +87,6 @@ const bodySearchUnsupported = computed(() => mailbox.value?.sync?.bodySearch?.ve
 /** Email text storage (#331): on, `text` searches what is stored here and the server's search no longer matters. */
 const bodies = computed(() => mailbox.value?.bodies)
 const storingText = computed(() => bodies.value?.enabled ?? false)
-const storageShare = computed(() => {
-  const limit = bodies.value?.limitBytes
-  return limit ? Math.min(100, Math.round((bodies.value!.orgBytes / limit) * 100)) : 0
-})
 /** How far storing has got, one line. */
 const storedLine = computed(() => {
   const usage = bodies.value
@@ -400,9 +396,7 @@ async function syncNow() {
             {{ storedLine }}
           </p>
           <template v-if="bodies.limitBytes">
-            <div class="h-2 overflow-hidden rounded-full bg-muted">
-              <div class="h-full rounded-full bg-primary" :style="{ width: `${storageShare}%` }" />
-            </div>
+            <StorageBar :used="bodies.orgBytes" :limit="bodies.limitBytes" />
             <p class="text-xs text-muted-foreground tabular-nums">
               {{ formatSize(bodies.orgBytes) }} of {{ formatSize(bodies.limitBytes) }} used by your organization.
               <template v-if="bodies.storedSince">

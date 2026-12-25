@@ -3,10 +3,10 @@ import type { Sql } from 'postgres'
 import type { AppInstance } from './app-db'
 import { bodySearchDue } from './imap-body-search'
 import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
-import { bodyStoreHorizon, clipBodyText, type BodyStoreUsage } from './imap-body-store'
+import { bodyStoreHorizon, clipBodyText } from './imap-body-store'
 import type { BodyProbeCandidate, ImapTarget } from './imap-client'
 import type { MailBody, MailHeaders, SealedBodyColumns, SealedHeaderColumns } from './imap-db'
-import { headerAddressWords, openMailBody, openMailHeaders, sameMessageSql, sealMailBody, sealMailHeaders } from './imap-db'
+import { headerAddressWords, openMailBody, openMailHeaders, orgBodyUsage, sameMessageSql, sealMailBody, sealMailHeaders } from './imap-db'
 import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-crypto'
 
 /**
@@ -742,10 +742,10 @@ async function storeBodies(instance: AppInstance, client: ImapFlow, keys: Accoun
   let attempted = 0
   try {
     while (attempted < BODY_RUN_MAX && Date.now() < deadline && client.usable) {
-      let usage = await orgBodyUsage(instance)
+      let usage = await orgBodyUsage(instance.org)
       if (usage.limit !== undefined && usage.used > usage.limit) {
         await evictBodies(instance.org, usage.limit)
-        usage = await orgBodyUsage(instance)
+        usage = await orgBodyUsage(instance.org)
       }
       const plan = bodyStoreHorizon(usage)
       if (!plan.store) break
@@ -755,7 +755,10 @@ async function storeBodies(instance: AppInstance, client: ImapFlow, keys: Accoun
       const rows = await fetchBodies(instance, client, keys, candidates, skip, deadline)
       for (const row of rows) counts[row.state]++
       await insertBodies(instance, rows)
-      if (usage.limit !== undefined) await evictBodies(instance.org, usage.limit)
+      // The scan behind an eviction is skipped while the batch still fits. Another
+      // mailbox filling the same store meanwhile is caught by the next read of `usage`.
+      const added = rows.reduce((sum, row) => sum + row.body_bytes, 0)
+      if (usage.limit !== undefined && usage.used + added > usage.limit) await evictBodies(instance.org, usage.limit)
     }
   }
   catch (cause) {
@@ -766,24 +769,6 @@ async function storeBodies(instance: AppInstance, client: ImapFlow, keys: Accoun
   if (counts.stored || counts.empty || counts.failed) {
     console.info(`[imap-sync] connection ${instance.id}: email text stored for ${counts.stored} message(s)`
       + `, ${counts.empty} without text, ${counts.failed} not handed over`)
-  }
-}
-
-/** The organization's stored text against its limit (imap-body-store.ts). */
-async function orgBodyUsage(instance: AppInstance): Promise<BodyStoreUsage> {
-  const sql = await appDb()
-  const [row] = await sql<Array<{ used: string, limit_bytes?: string, oldest?: string, evicted: boolean }>>`
-    SELECT COALESCE(sum(b.body_bytes), 0) AS used,
-           (SELECT max_storage_bytes FROM app.organizations WHERE id = ${instance.org}) AS limit_bytes,
-           min(b.received_at) FILTER (WHERE b.state = 'stored') AS oldest,
-           COALESCE(bool_or(b.state = 'evicted'), false) AS evicted
-    FROM app.mail_bodies b JOIN app.instances i ON i.id = b.instance_id
-    WHERE i.org = ${instance.org}`
-  return {
-    used: Number(row?.used ?? 0),
-    ...(row?.limit_bytes != null && { limit: Number(row.limit_bytes) }),
-    ...(row?.oldest && { oldestStored: row.oldest }),
-    evicted: row?.evicted ?? false,
   }
 }
 
@@ -867,7 +852,7 @@ async function fetchBodies(
     try {
       // Renumbered since the header sync: its UIDs may name other messages.
       // The next header sync resets the folder, and its rows with it.
-      const uidvalidity = client.mailbox ? String(client.mailbox.uidValidity) : undefined
+      const uidvalidity = uidValidityOf(client.mailbox)
       if (inFolder.some(candidate => candidate.uidvalidity !== uidvalidity)) {
         skip.add(path)
         continue
@@ -889,18 +874,12 @@ async function fetchBodies(
       for (const [index, candidate] of inFolder.entries()) {
         if (Date.now() > deadline) break
         const request = requests[index]!
-        let downloaded: { text: string } | undefined = batch.get(request.uid)
-        if (!downloaded) {
-          try {
-            downloaded = await downloadTextPart(client, candidate.uid, request.part, request.source, BODY_DOWNLOAD_MAX)
-          }
-          catch (cause) {
+        const downloaded = batch.get(request.uid)
+          ?? await downloadTextPart(client, candidate.uid, request.part, request.source, BODY_DOWNLOAD_MAX).catch((cause: unknown) => {
             // The server refused this one message; a dropped connection ends the phase.
             if (!client.usable) throw cause
-            rows.push(row(candidate, 'failed'))
-            continue
-          }
-        }
+            return undefined
+          })
         if (!downloaded) {
           rows.push(row(candidate, 'failed'))
           continue
@@ -919,7 +898,7 @@ async function fetchBodies(
           // row, and the text is stored after it.
           continue
         }
-        rows.push(row(candidate, 'stored', sealMailBody(keys, subject, { text: clipped.text, clipped: clipped.clipped })))
+        rows.push(row(candidate, 'stored', sealMailBody(keys, subject, clipped)))
       }
     }
     finally {

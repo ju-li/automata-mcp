@@ -621,10 +621,13 @@ export async function downloadTextPart(
   const download = await client.download(String(uid), part, { uid: true, maxBytes })
   if (!download.content) return undefined
   const { buffer, cut } = await collect(download.content, maxBytes)
-  const raw = buffer.toString('utf8')
-  // Synchronous on the shared event loop: html-text.ts keeps it linear.
+  return { text: partText(buffer.toString('utf8'), source), cut }
+}
+
+/** A decoded part as plain text. Synchronous on the shared event loop: html-text.ts keeps it linear. */
+function partText(raw: string, source: 'text' | 'html'): string {
   const text = source === 'html' ? htmlToText(raw) : raw
-  return { text: text.replace(/\0/g, '').replace(/\r\n/g, '\n'), cut }
+  return text.replace(/\0/g, '').replace(/\r\n/g, '\n')
 }
 
 /** One message's text part to fetch, for `downloadTextParts`. */
@@ -659,8 +662,8 @@ export async function downloadTextParts(
   client: ImapFlow,
   requests: TextPartRequest[],
   maxBytes: number,
-): Promise<Map<number, { text: string, cut: boolean }>> {
-  const out = new Map<number, { text: string, cut: boolean }>()
+): Promise<Map<number, { text: string }>> {
+  const out = new Map<number, { text: string }>()
   if (!requests.length) return out
   const byUid = new Map(requests.map(request => [request.uid, request]))
 
@@ -686,11 +689,8 @@ export async function downloadTextParts(
       const part = meta.get(message.uid)
       const raw = message.bodyParts?.get(section)
       if (!request || !part || !raw) continue
-      const cut = raw.length >= maxBytes
       const decoded = decodeCharset(decodeTransferEncoding(raw.subarray(0, maxBytes), part.encoding), part.charset)
-      // Synchronous on the shared event loop: html-text.ts keeps it linear.
-      const text = request.source === 'html' ? htmlToText(decoded) : decoded
-      out.set(message.uid, { text: text.replace(/\0/g, '').replace(/\r\n/g, '\n'), cut })
+      out.set(message.uid, { text: partText(decoded, request.source) })
     }
   }
   return out

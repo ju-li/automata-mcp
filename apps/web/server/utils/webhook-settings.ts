@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { H3Event } from 'h3'
 import type { AppInstance, AppWebhook, AppWebhookDelivery, Db } from './app-db'
 import type { Actor } from './org'
 import type { WebhookAnswer, WebhookMessage } from './webhook-rules'
@@ -61,7 +62,6 @@ export interface PublicWebhook {
   withinPlan: boolean
   failingSince?: string
   lastDeliveredAt?: string
-  created: string
 }
 
 type WebhookRow = AppWebhook & { within_plan: boolean }
@@ -80,7 +80,6 @@ function toPublicWebhook(row: WebhookRow): PublicWebhook {
     withinPlan: row.within_plan,
     failingSince: row.failing_since,
     lastDeliveredAt: row.last_delivered_at,
-    created: row.created,
   }
 }
 
@@ -93,6 +92,11 @@ async function readWebhooks(db: Db, instanceId: string, webhookId?: string): Pro
     WHERE w.instance = ${instanceId} ${webhookId === undefined ? db`` : db`AND w.id = ${webhookId}`}
     ORDER BY w.created, w.id
   `
+}
+
+/** The connection of a webhook route. WhatsApp only so far (#272), and managers only. */
+export async function requireWebhookInstance(event: H3Event) {
+  return await requireManagedInstanceOfKind(event, getRouterParam(event, 'id'), 'whatsapp')
 }
 
 function notFound() {
@@ -308,7 +312,6 @@ export interface PublicDelivery {
   attempts: number
   /** When the message was sent. */
   occurredAt: string
-  deliveredAt?: string
   /** Only while it is still waiting. */
   nextAttemptAt?: string
   lastStatus?: number
@@ -327,7 +330,6 @@ export async function listWebhookDeliveries(instance: AppInstance, webhookId: st
     status: row.status,
     attempts: row.attempts,
     occurredAt: row.occurred_at,
-    deliveredAt: row.delivered_at,
     nextAttemptAt: row.status === 'pending' ? row.next_attempt_at : undefined,
     lastStatus: row.last_status,
     lastError: row.last_error,

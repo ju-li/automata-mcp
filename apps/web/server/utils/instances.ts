@@ -308,10 +308,11 @@ export async function provisionWhatsappInstance(
   const name = generateInstanceName()
 
   // The first server that creates the instance gets the connection. One of ours
-  // that cannot is logged and the next is tried, never one of weight 0. When none can, the first one's error is the answer: it is the
-  // server the plan wanted, and the only one there was before several. A create
-  // whose answer was lost (a timeout after Evolution made the instance) leaves
-  // that instance there, as a failed create always could.
+  // that cannot is logged and the next is tried, never one of weight 0. When
+  // none can, the first one's error is the answer: it is the server the plan
+  // wanted, and the only one there was before several. A create whose answer was
+  // lost (a timeout after Evolution made the instance) leaves that instance
+  // there, as a failed create always could.
   let created: { creds: EvolutionCredentials, where: string, admin: EvolutionClient, apiKey: string, instanceId: string } | undefined
   let firstError: unknown
   for (const [index, { creds, where }] of candidates.entries()) {
@@ -360,12 +361,12 @@ export async function provisionWhatsappInstance(
     throw error
   }
 
+  if (plan?.why) console.log(`[instances] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
+
   // Deliberately non-fatal, and deliberately outside the compensating-delete
   // block rather than inside it. A connection that exists in both systems is a
   // working connection; tearing down a real Evolution instance over a missing
   // alert subscription would be the wrong trade. The hourly sweep re-asserts it.
-  if (plan?.why) console.log(`[instances] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
-
   await registerConnectionWebhook(record).catch((error) => {
     console.error(`[instances] could not register the webhook for ${record.id} (${record.name}):`, error)
   })

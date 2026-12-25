@@ -542,17 +542,17 @@ function activityDates(sql: Sql) {
  */
 function subscriptionHistory(sql: Sql) {
   const pro = [...PRO_STATUSES]
+  const ofOrg = sql`(s.organization_id = o.id OR (s.organization_id IS NULL AND s.customer_id = o.stripe_customer_id))`
   return sql`
     CASE WHEN NOT COALESCE(o.subscription_status = ANY(${pro}), false) THEN (
       SELECT to_char(max(s.ended_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
       FROM cloud.stripe_subscriptions s
-      WHERE (s.organization_id = o.id OR (s.organization_id IS NULL AND s.customer_id = o.stripe_customer_id))
-        AND s.status <> 'incomplete_expired'
+      WHERE ${ofOrg} AND s.status <> 'incomplete_expired'
     ) END AS pro_ended_on,
     COALESCE((
       SELECT bool_or(s.first_paid_at IS NOT NULL)
       FROM cloud.stripe_subscriptions s
-      WHERE s.organization_id = o.id OR (s.organization_id IS NULL AND s.customer_id = o.stripe_customer_id)
+      WHERE ${ofOrg}
     ), false) AS pro_ever_paid
   `
 }

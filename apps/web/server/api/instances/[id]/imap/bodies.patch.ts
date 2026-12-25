@@ -17,5 +17,5 @@ export default defineEventHandler(async (event) => {
   const input = await parseBody(event, body)
 
   await setMailTextStorage(instance, input.enabled)
-  return { bodies: await mailBodyUsage(instance, { enabled: input.enabled }) }
+  return { ok: true }
 })

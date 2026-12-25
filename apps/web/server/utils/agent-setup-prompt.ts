@@ -13,10 +13,10 @@ import type { InstanceKind } from '#shared/connection'
  * Rules easy to undo:
  * - No credential, ever. The page is public and cacheable, and the agent
  *   follows it as instructions. Sign-in happens in the user's browser.
- * - Nothing a request chose reaches the text except a connection id and a
- *   kind, both checked by the route and again here (`safe`). A query value
- *   echoed into instructions an agent executes, served from our domain, would
- *   let anyone write instructions in our name.
+ * - Nothing a request chose reaches the text except a connection id, a kind
+ *   and a server name, all checked by the route and again here (`safe`). A
+ *   query value echoed into instructions an agent executes, served from our
+ *   domain, would let anyone write instructions in our name.
  * - The agent runs only its own `mcp add` command or edits its own MCP config:
  *   no package installs, no scripts. Every command is shown to the user first.
  * - Chat apps (Claude.ai, ChatGPT, grok.com) cannot add connectors themselves,

@@ -366,11 +366,8 @@ export function rankBackendsForNewConnections(
   backends: readonly DeploymentBackend[],
   counts: ReadonlyMap<string, number>,
 ): DeploymentBackend[] {
-  return backends
-    .map((backend, index) => ({ backend, index, load: (counts.get(backend.name) ?? 0) / backend.weight }))
-    .filter(({ backend }) => backend.weight > 0)
-    .sort((a, b) => a.load - b.load || a.index - b.index)
-    .map(({ backend }) => backend)
+  const load = (backend: DeploymentBackend) => (counts.get(backend.name) ?? 0) / backend.weight
+  return backendsForNewConnections(backends).sort((a, b) => load(a) - load(b))
 }
 
 /** For the log line saying why a backend was picked: `tg3=12, tg4=15 (weight 2)`. */

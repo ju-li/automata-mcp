@@ -80,7 +80,8 @@ const MAX_RETRY_AFTER = HOUR
 /**
  * How long an endpoint may fail with no success before the webhook is turned
  * off. Just under the whole schedule, so an event's last attempt can be what
- * crosses it even when it is the only event there is.
+ * crosses it even when it is the only event there is. The UI names the number
+ * (`webhookState` in app/utils/webhooks.ts): change both.
  */
 export const DISABLE_AFTER_MS = 22 * HOUR
 

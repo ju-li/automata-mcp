@@ -177,7 +177,8 @@ const storage = computed(() => {
   return {
     used: formatSize(s.usedBytes),
     limit: formatSize(s.limitBytes),
-    share: s.limitBytes > 0 ? Math.min(100, Math.round((s.usedBytes / s.limitBytes) * 100)) : 100,
+    usedBytes: s.usedBytes,
+    limitBytes: s.limitBytes,
     fullSince: s.storedSince ? new Date(s.storedSince).toLocaleDateString() : undefined,
   }
 })
@@ -274,9 +275,7 @@ const storage = computed(() => {
               <p class="mt-1 text-lg font-medium tabular-nums">
                 {{ storage.used }}<span class="text-sm text-muted-foreground"> / {{ storage.limit }}</span>
               </p>
-              <div class="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-                <div class="h-full rounded-full bg-primary" :style="{ width: `${storage.share}%` }" />
-              </div>
+              <StorageBar class="mt-2" :used="storage.usedBytes" :limit="storage.limitBytes" />
               <p class="mt-2 text-xs text-muted-foreground">
                 Used by the email text of mailboxes with Store email text on server turned on.
                 <template v-if="storage.fullSince">

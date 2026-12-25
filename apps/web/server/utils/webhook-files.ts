@@ -44,9 +44,8 @@ export function webhookFileLink(
   if (file.size !== undefined && file.size > mediaMaxBytes()) return undefined
   const expires = Math.floor(now / 1000) + webhook.file_url_hours * 3600
   const claim: WebhookFileRef = { v: 1, d: deliveryId, h: Boolean(webhook.header_name), e: expires }
-  const appUrl = String(useRuntimeConfig().public.appUrl).trim().replace(/\/+$/, '')
   return {
-    url: `${appUrl}${MEDIA_ROUTE_PREFIX}webhook/${sealRef(PURPOSE, claim)}`,
+    url: mediaLinkUrl(`webhook/${sealRef(PURPOSE, claim)}`),
     urlExpiresAt: new Date(expires * 1000).toISOString(),
   }
 }
@@ -78,7 +77,7 @@ export async function resolveWebhookFile(
 
   const standing = await webhookStanding(delivery.webhook)
   if (!standing?.allowed) throw notFound()
-  const { webhook, instance } = standing
+  const { webhook } = standing
   if (!webhook.file_url_hours || (webhook.sources && !webhook.sources.includes(delivery.source))) throw notFound()
 
   if (ref.h || webhook.header_name) {
@@ -87,6 +86,8 @@ export async function resolveWebhookFile(
       throw createError({ statusCode: 401, statusMessage: 'This download needs the header set on the webhook.' })
     }
   }
+  const instance = await getRow<AppInstance>('instances', webhook.instance)
+  if (!instance) throw notFound()
   return { instance, chat: delivery.source, messageId: delivery.message_id }
 }
 
@@ -96,28 +97,6 @@ export function fileBudgetError(retryAfterMs: number) {
     createError({ statusCode: 429, statusMessage: `Too many downloads. Try again in ${seconds} seconds.` }),
     { retryAfter: seconds },
   )
-}
-
-const SLOT_WAIT_MS = 25_000
-const SLOT_POLL_MS = 250
-
-/**
- * A media slot, waited for. MCP callers are refused at once, but an album is
- * several deliveries within a second, whose receivers all download together,
- * and one connection has one slot. A waiting request holds no file, and
- * `REQUESTS_PER_MINUTE` bounds how many wait.
- */
-export async function waitForMediaSlot(connectionId: string, signal: AbortSignal): Promise<() => void> {
-  const until = Date.now() + SLOT_WAIT_MS
-  for (;;) {
-    try {
-      return acquireMediaSlot(connectionId)
-    }
-    catch (error) {
-      if ((error as { statusCode?: number }).statusCode !== 429 || signal.aborted || Date.now() >= until) throw error
-    }
-    await new Promise(resolve => setTimeout(resolve, SLOT_POLL_MS))
-  }
 }
 
 function sameText(a: string, b: string): boolean {

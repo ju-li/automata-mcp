@@ -102,7 +102,6 @@ async function storeText() {
       </p>
       <MailTextStorageInfo
         :lead="false"
-        unsupported
         :limit-bytes="bodies?.limitBytes"
         :org-bytes="bodies?.orgBytes"
       />

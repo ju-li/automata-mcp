@@ -238,9 +238,8 @@ export async function resolveMcpAuth(event: H3Event): Promise<McpAuth | undefine
       : sql`t.token_hash = ${hash} AND t.oauth_client_id IS NULL`,
     matched: oauth ? sql`ot.hash` : sql`t.token_hash`,
   }))
-  const { record, instance } = found ?? {}
-
-  if (!record) return undefined
+  if (!found) return undefined
+  const { record, instance } = found
 
   // Defence in depth: the lookup above already proves equality, but compare the
   // stored hash explicitly so a future change to the query cannot weaken this.
