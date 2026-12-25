@@ -1700,13 +1700,27 @@ export interface InboundMessageRef {
 }
 
 /**
+ * `messageAssociation.associationType` of a second copy of the message it names:
+ * WhatsApp sends an HD photo or video as a standard file, then the better one as
+ * a message of its own, and a motion photo's clip the same way. Not here:
+ * `MEDIA_ALBUM` (1), whose members are different pictures.
+ *
+ * HD_VIDEO 5, HD_IMAGE 10, MOTION_PHOTO 12, HEVC_VIDEO 19, AV1_VIDEO 21,
+ * STREAMED_HD_VIDEO 22, ORIGINAL_VIDEO 23 (WAProto `AssociationType`).
+ */
+const SECOND_COPY_TYPES = ['5', '10', '12', '19', '21', '22', '23']
+
+/**
  * Received messages sent at or after `since`, oldest first, after `cursor`.
  * For `webhook-detect.ts`, on a pool of its own so a slow scan never holds up
  * the reads that sending waits for.
  *
  * By send time because `"Message"` has no other: nothing records when a row was
  * stored. Own messages, status posts, control records and reactions are left
- * out here; edits and the rest are the content reader's to judge.
+ * out here; edits and the rest are the content reader's to judge. Also left out:
+ * the second copy of an HD photo or video, while the first is stored (one
+ * whose first copy never arrived is all there is), and an `albumMessage`, which
+ * only announces pictures that follow as messages of their own.
  * `message_instance_ts_idx` (docs/whatsapp.md) keeps this to the rows in range.
  *
  * `chats` absent means every chat, never an empty list.
@@ -1728,7 +1742,16 @@ export async function listInboundMessageRefs(
         AND m.key->>'fromMe' = 'false'
         AND m.key->>'remoteJid' <> 'status@broadcast'
         AND m.message->'reactionMessage' IS NULL
+        AND m.message->'albumMessage' IS NULL
         AND ${notControl(sql)}
+        AND NOT (
+          COALESCE(m.message->'messageContextInfo'->'messageAssociation'->>'associationType', '') = ANY(${SECOND_COPY_TYPES}::text[])
+          AND EXISTS (
+            SELECT 1 FROM "Message" p
+            WHERE p."instanceId" = ${instanceId}
+              AND p.key->>'id' = m.message->'messageContextInfo'->'messageAssociation'->'parentMessageKey'->>'id'
+          )
+        )
       ORDER BY m."messageTimestamp", m.key->>'id'
       LIMIT ${limit}
     `)

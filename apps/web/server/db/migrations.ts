@@ -1422,4 +1422,18 @@ export const APP_MIGRATIONS: AppMigration[] = [
       );
     `,
   },
+  {
+    name: '0044_webhook_log_index',
+    sql: /* sql */ `
+      -- The newest deliveries of one webhook, as its page lists them.
+      CREATE INDEX webhook_deliveries_recent_idx ON app.webhook_deliveries (webhook, created DESC);
+    `,
+  },
+  {
+    name: '0045_webhook_file_links',
+    sql: /* sql */ `
+      -- Hours a file's download link in a webhook's payload works. NULL = no links.
+      ALTER TABLE app.webhooks ADD COLUMN file_url_hours integer CHECK (file_url_hours BETWEEN 1 AND 24);
+    `,
+  },
 ]

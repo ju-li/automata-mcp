@@ -38,6 +38,10 @@ let mails = []
 let managers = ['admin@example.com']
 let missing = new Set()
 let onRead
+let attachments = []
+let budget
+let files
+let config
 const ids = {}
 
 before(async () => {
@@ -47,7 +51,7 @@ before(async () => {
   const target = new URL(url)
   target.pathname = `/${database}`
 
-  const config = { databaseUrl: target.href, allowPrivateTargets: true, public: {} }
+  config = { databaseUrl: target.href, allowPrivateTargets: true, mediaUrlSecret: 'test', public: { appUrl: 'https://app.example.com/' } }
   const { APP_MIGRATIONS } = await import('../server/db/migrations.ts')
   Object.assign(globalThis, {
     APP_MIGRATIONS,
@@ -65,6 +69,8 @@ before(async () => {
   Object.assign(globalThis, { ...rules, ...deadline, ...guard, ...appDb })
   Object.assign(globalThis, { managesInstance: org.managesInstance, authorizesInstance: org.authorizesInstance })
   Object.assign(globalThis, await import('../server/utils/pinned-fetch.ts'))
+  const { webhookConnection } = await import('../server/utils/webhook-content.ts')
+  Object.assign(globalThis, { webhookConnection, instanceKind: row => row.kind })
   request = await import('../server/utils/webhook-request.ts')
   Object.assign(globalThis, request, {
     managerEmails: async () => managers,
@@ -74,12 +80,16 @@ before(async () => {
       await onRead?.()
       return new Map(deliveries.filter(d => !missing.has(d.message_id)).map(d => [d.id, {
         plainText: true,
-        chat: { jid: d.source, name: 'Invoices', isGroup: true },
-        message: { id: d.message_id, text: `text of ${d.message_id}`, hasMedia: false },
+        chat: { id: d.source, name: 'Invoices', type: 'group' },
+        message: { id: d.message_id, text: `text of ${d.message_id}`, attachments },
       }]))
     },
   })
+  for (const name of ['sealed-ref', 'redact', 'media', 'webhook-files']) Object.assign(globalThis, await import(`../server/utils/${name}.ts`))
+  Object.assign(globalThis, { hostedMode: () => false, takeMcpBudget: async () => budget })
+  files = await import('../server/utils/webhook-files.ts')
   webhooks = await import('../server/utils/webhooks.ts')
+  globalThis.webhookStanding = webhooks.webhookStanding
   sql = await appDb.appDb()
 
   server = createServer((req, res) => {
@@ -106,7 +116,7 @@ after(async () => {
 
 beforeEach(async () => {
   if (!url) return
-  received = []; mails = []; missing = new Set(); onRead = undefined
+  received = []; mails = []; missing = new Set(); onRead = undefined; attachments = []; budget = undefined
   answer = () => ({ status: 200 })
   await sql`DELETE FROM app.instances`
   await sql`DELETE FROM app.organizations`
@@ -145,7 +155,7 @@ test('sends each event once, signed, with the custom header; queueing again adds
   const payload = JSON.parse(first.body)
   assert.equal(first.headers['x-key'], 'k1')
   assert.equal(first.headers['webhook-id'], payload.id)
-  assert.equal(payload.connectionId, ids.instance)
+  assert.deepEqual(payload.connection, { id: ids.instance, type: 'whatsapp', name: 'Sales' })
   const at = new Date(Number(first.headers['webhook-timestamp']) * 1000)
   assert.equal(first.headers['webhook-signature'], signatureHeaders(hook.signing_secret, payload.id, first.body, at)['webhook-signature'])
   assert.equal((await reload(hook.id)).lease_id, undefined)
@@ -322,4 +332,71 @@ test('prune: expires what is past its retries and drops old rows', options, asyn
   await sql`UPDATE app.webhook_deliveries SET created = now() - interval '8 days' WHERE event_key = 'old'`
   await webhooks.pruneWebhookDeliveries()
   assert.deepEqual((await rows(hook.id)).map(row => [row.event_key, row.status]), [['new', 'pending'], ['stale', 'failed']])
+})
+
+/** Send one message with a file and answer its payload's attachment and the link's sealed part. */
+async function sendFile(values, file = { type: 'document', name: 'a.pdf', size: 1000 }) {
+  attachments = [file]
+  const hook = await webhook(values)
+  await webhooks.queueWebhookEvents(hook.id, events('m1'))
+  await webhooks.deliverWebhook(hook.id)
+  const [attachment] = JSON.parse(received.at(-1).body).message.attachments
+  return { hook, attachment, blob: attachment.url?.split('/').pop() }
+}
+const none = () => undefined
+const refuses = code => error => error.statusCode === code
+
+test('file links: only when asked for, and not for a file over the limit', options, async () => {
+  assert.deepEqual((await sendFile()).attachment, { type: 'document', name: 'a.pdf', size: 1000 })
+  assert.equal((await sendFile({ file_url_hours: 1 }, { type: 'video', size: 90_000_000 })).attachment.url, undefined)
+
+  const { attachment, blob } = await sendFile({ file_url_hours: 3, include_text: false })
+  assert.ok(attachment.url.startsWith('https://app.example.com/mcp-media/webhook/'))
+  assert.equal(attachment.name, undefined)
+  const hours = (Date.parse(attachment.urlExpiresAt) - Date.now()) / 3_600_000
+  assert.ok(hours > 2.9 && hours <= 3)
+  const target = await files.resolveWebhookFile(blob, none)
+  assert.deepEqual([target.instance.id, target.chat, target.messageId], [ids.instance, 'a@g.us', 'm1'])
+})
+
+test('file links: expired is 410; made up, or sealed for something else, is 404', options, async () => {
+  const { blob } = await sendFile({ file_url_hours: 1 })
+  await assert.rejects(files.resolveWebhookFile(blob, none, Date.now() + 3_601_000), refuses(410))
+  await assert.rejects(files.resolveWebhookFile(`${blob.slice(0, -4)}AAAA`, none), refuses(404))
+  await assert.rejects(files.resolveWebhookFile(undefined, none), refuses(404))
+  const other = sealRef('automata:media-url:v1', { v: 1, d: 'x', h: false, e: 9e9 })
+  await assert.rejects(files.resolveWebhookFile(other, none), refuses(404))
+  budget = { retryAfterMs: 4000 }
+  await assert.rejects(files.resolveWebhookFile(blob, none), error => error.statusCode === 429 && error.retryAfter === 4)
+})
+
+test('file links: a webhook with a header needs it on the download too, also once removed', options, async () => {
+  const { hook, blob } = await sendFile({ file_url_hours: 1, header_name: 'X-Key', header_value: 'k1' })
+  const sends = value => name => name === 'X-Key' ? value : undefined
+  await assert.rejects(files.resolveWebhookFile(blob, none), refuses(401))
+  await assert.rejects(files.resolveWebhookFile(blob, sends('k2')), refuses(401))
+  assert.ok(await files.resolveWebhookFile(blob, sends('k1')))
+  await sql`UPDATE app.webhooks SET header_name = NULL, header_value = NULL WHERE id = ${hook.id}`
+  await assert.rejects(files.resolveWebhookFile(blob, sends('k1')), refuses(401))
+})
+
+test('file links stop with whatever stops the webhook', options, async () => {
+  const { hook, blob } = await sendFile({ file_url_hours: 1 })
+  const stopped = async (why) => await assert.rejects(files.resolveWebhookFile(blob, none), refuses(404), why)
+
+  await sql`UPDATE app.webhooks SET file_url_hours = NULL`
+  await stopped('option off')
+  await sql`UPDATE app.webhooks SET file_url_hours = 1, sources = ${['b@g.us']}`
+  await stopped('chat no longer chosen')
+  await sql`UPDATE app.webhooks SET sources = NULL`
+  assert.ok(await files.resolveWebhookFile(blob, none))
+  await sql`UPDATE app.memberships SET role = 'member'`
+  await stopped('creator no longer manages')
+  await sql`UPDATE app.memberships SET role = 'admin'`
+  await sql`UPDATE app.organizations SET max_webhooks = 0`
+  await stopped('plan')
+  await sql`UPDATE app.organizations SET max_webhooks = NULL`
+  assert.ok(await files.resolveWebhookFile(blob, none))
+  await sql`DELETE FROM app.webhooks WHERE id = ${hook.id}`
+  await stopped('deleted')
 })

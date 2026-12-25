@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import type { McpAuth } from './mcp-auth'
 
 type WhatsappAuth = Extract<McpAuth, { kind: 'whatsapp' }>
+/** What fetching a file needs: the account and its key. A webhook's link has no token. */
+type WhatsappSource = Pick<WhatsappAuth, 'instance' | 'evolution'>
 
 /**
  * WhatsApp media for one message: find it inside the token's chats, describe
@@ -185,7 +187,7 @@ export async function downloadWhatsappMedia(auth: WhatsappAuth, target: Whatsapp
  * `downloadWhatsappMedia` without the slot, for a caller that holds one itself
  * for longer — the signed-URL route keeps it until the file is delivered.
  */
-export async function fetchWhatsappMedia(auth: WhatsappAuth, target: WhatsappMediaTarget, maxBytes: number): Promise<MediaFile> {
+export async function fetchWhatsappMedia(auth: WhatsappSource, target: WhatsappMediaTarget, maxBytes: number): Promise<MediaFile> {
   const evolution = createEvolutionClient(auth.evolution)
   let answer: { fields: EvolutionMedia | null, data: Buffer | undefined }
   try {
@@ -259,7 +261,7 @@ export async function fetchWhatsappMedia(auth: WhatsappAuth, target: WhatsappMed
  * stock 2.3.7 and automata-whatsapp-server 3.3.2 download this row's own file
  * anyway.
  */
-function assertFileMatches(auth: WhatsappAuth, target: WhatsappMediaTarget, data: Buffer): void {
+function assertFileMatches(auth: WhatsappSource, target: WhatsappMediaTarget, data: Buffer): void {
   const expected = bytesOf(target.media.node.fileSha256)
   if (!expected || expected.length !== 32) return
   if (createHash('sha256').update(data).digest().equals(expected)) return

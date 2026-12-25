@@ -216,8 +216,8 @@ const storage = computed(() => {
         <template #description>
           <p class="mt-1 text-sm text-muted-foreground">
             Nothing has been deleted. Only the oldest connector tokens on your
-            oldest connections, up to the plan's limits, keep working, and
-            nothing new can be added until you upgrade or remove what is over
+            oldest connections, up to the plan's limits, keep working, webhooks
+            send nothing, and nothing new can be added until you upgrade or remove what is over
             the limit.
           </p>
         </template>
@@ -345,7 +345,8 @@ const storage = computed(() => {
             </li>
             <li>Unlimited requests*<template v-if="weekly"> (Free: {{ weekly.limit }} tool calls a week)</template></li>
             <li>{{ PRO_STORAGE }} storage (Free: {{ FREE_STORAGE }})</li>
-            <li>Telemetry optional, off by default</li>
+            <li>Webhooks: new WhatsApp messages sent to your own URL</li>
+            <li>Telemetry off by default</li>
           </ul>
           <p class="mt-3 text-xs text-muted-foreground">
             * Subject to generous rate limits. Rate limits are to protect our servers from abuse.

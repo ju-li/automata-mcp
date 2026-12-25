@@ -806,6 +806,8 @@ export async function listMessages(
 
 /** One message on the account-wide table, carrying the chat it belongs to. */
 export interface AccountMessage extends ChatMessage {
+  /** A file's caption alone. `text` puts `[image]` or a file name in front of it, or in its place. */
+  caption?: string
   chatJid: string
   chatName: string
 }
@@ -917,6 +919,7 @@ export async function shapeAccountMessages(
       editOf: content.editOf,
       unreadable: content.unreadable,
       media: mediaOfNode(mediaNodeOf(content.payload)),
+      caption: mediaNodeOf(content.payload)?.node.caption,
       mentioned: row.mentioned?.length
         ? mentionedJidsOf(row.mentioned)
         : mentionedJidsOf(nestedContextInfo(content.payload)),
@@ -941,6 +944,9 @@ export async function shapeAccountMessages(
       ...(draft.editOf && { editOf: draft.editOf }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
       ...mediaFields(draft.media),
+      ...(typeof draft.caption === 'string' && draft.caption && {
+        caption: names.directory ? applyMentions(draft.caption, draft.mentioned, names.directory) : draft.caption,
+      }),
     })),
     protocolMessagesExcluded,
   }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AppInstance, AppWebhook, AppWebhookDelivery, OrgRole, WebhookStatusReason } from './app-db'
+import type { AppInstance, AppWebhook, AppWebhookDelivery, Db, OrgRole, WebhookStatusReason } from './app-db'
 import type { WebhookAnswer } from './webhook-rules'
 import { webhookStoppedEmail } from '../emails/account'
 
@@ -102,13 +102,41 @@ export async function deliverDueWebhooks(): Promise<{ webhooks: number, delivere
 /**
  * Plan check as SQL, over `w`, `i` and `o`: the organization's oldest
  * `max_webhooks` webhooks may send. NULL, always on a self-hosted deployment, is
- * unlimited. Past it nothing is changed or deleted, so an upgrade resumes them.
+ * unlimited. Past it nothing is deleted, so an upgrade resumes them, from new
+ * messages on (`restartLapsedWebhooks`).
  */
-export function webhookWithinPlan(sql: Awaited<ReturnType<typeof appDb>>) {
+export function webhookWithinPlan(sql: Db) {
   return sql`(o.max_webhooks IS NULL OR (
     SELECT count(*) FROM app.webhooks older JOIN app.instances oi ON oi.id = older.instance
     WHERE oi.org = i.org AND (older.created, older.id) < (w.created, w.id)
   ) < o.max_webhooks)`
+}
+
+/**
+ * Keep webhooks the plan does not cover starting from now, every minute, and
+ * give up what they had queued. An upgrade then sends what arrives after it,
+ * not up to three days of what arrived while the plan was lower.
+ */
+export async function restartLapsedWebhooks(): Promise<void> {
+  const sql = await appDb()
+  await sql`
+    WITH lapsed AS (
+      UPDATE app.webhooks w SET starts_at = now()
+      FROM app.instances i JOIN app.organizations o ON o.id = i.org
+      WHERE i.id = w.instance AND w.status = 'active' AND NOT ${webhookWithinPlan(sql)}
+      RETURNING w.id
+    )
+    UPDATE app.webhook_deliveries SET status = 'failed', last_error = 'plan_limit'
+    WHERE webhook IN (SELECT id FROM lapsed) AND status = 'pending'
+  `
+}
+
+/** Give up everything still queued for one webhook: turned back on, it starts from new messages. */
+export async function dropPendingEvents(db: Db, webhookId: string): Promise<void> {
+  await db`
+    UPDATE app.webhook_deliveries SET status = 'failed', last_error = COALESCE(last_error, 'webhook_stopped')
+    WHERE webhook = ${webhookId} AND status = 'pending'
+  `
 }
 
 /** Webhooks this process is sending for, and whether more was queued meanwhile. */
@@ -188,7 +216,10 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
           continue
         }
 
-        const body = JSON.stringify(webhookPayload(delivery, instance.id, message, { includeText: webhook.include_text }))
+        const body = JSON.stringify(webhookPayload(delivery, webhookConnection(instance), message, {
+          includeText: webhook.include_text,
+          fileLink: file => webhookFileLink(webhook, delivery.id, file),
+        }))
         const answer = await postWebhook(webhook, delivery.id, body)
         if (verdictOf(answer) === 'delivered') {
           await recordSuccess(webhook, delivery, answer)
@@ -213,13 +244,16 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
 }
 
 /**
- * The webhook as it is now, when it may still send; `undefined` when it may not.
- *
- * Pauses it, and tells the managers, when its creator no longer manages the
- * connection: messages must not keep flowing to an address chosen by someone
- * who was removed. A plan that stopped covering it changes nothing on the row.
+ * A webhook with its connection, and whether both its plan and its creator
+ * still stand behind it. Sending and following its file links ask the same.
  */
-async function mayStillSend(webhookId: string, leaseId: string, instance: AppInstance): Promise<AppWebhook | undefined> {
+export async function webhookStanding(webhookId: string): Promise<{
+  webhook: AppWebhook
+  instance: AppInstance
+  withinPlan: boolean
+  managed: boolean
+  allowed: boolean
+} | undefined> {
   const sql = await appDb()
   const [row] = await sql<(AppWebhook & { within_plan: boolean, creator_role?: OrgRole, creator_org?: string, creator_assigned: boolean })[]>`
     SELECT w.*, ${webhookWithinPlan(sql)} AS within_plan, m.role AS creator_role, m.org AS creator_org,
@@ -229,20 +263,33 @@ async function mayStillSend(webhookId: string, leaseId: string, instance: AppIns
     JOIN app.instances i ON i.id = w.instance
     JOIN app.organizations o ON o.id = i.org
     LEFT JOIN app.memberships m ON m.user_id = w.created_by
-    WHERE w.id = ${webhookId} AND w.lease_id = ${leaseId} AND w.status = 'active'
+    WHERE w.id = ${webhookId}
   `
-  if (!row || !row.within_plan) return undefined
+  const instance = row && await getRow<AppInstance>('instances', row.instance)
+  if (!instance) return undefined
 
   const { created_by: userId, creator_role: role, creator_org: orgId } = row
-  const manages = Boolean(userId && role && orgId)
+  const managed = Boolean(userId && role && orgId)
     && managesInstance(
       { role: role!, userId: userId! },
       instance,
       authorizesInstance({ role: role!, orgId: orgId! }, instance.org, row.creator_assigned),
     )
-  if (manages) return row
+  return { webhook: row, instance, withinPlan: row.within_plan, managed, allowed: row.within_plan && managed }
+}
 
-  await stopWebhook(instance, row, 'creator_lost_access')
+/**
+ * The webhook as it is now, when it may still send; `undefined` when it may not.
+ *
+ * Pauses it, and tells the managers, when its creator no longer manages the
+ * connection: messages must not keep flowing to an address chosen by someone
+ * who was removed. A plan that stopped covering it changes nothing on the row.
+ */
+async function mayStillSend(webhookId: string, leaseId: string, instance: AppInstance): Promise<AppWebhook | undefined> {
+  const standing = await webhookStanding(webhookId)
+  if (!standing || standing.webhook.lease_id !== leaseId || standing.webhook.status !== 'active') return undefined
+  if (standing.allowed) return standing.webhook
+  if (standing.withinPlan && !standing.managed) await stopWebhook(instance, standing.webhook, 'creator_lost_access')
   return undefined
 }
 
@@ -283,7 +330,8 @@ async function recordFailure(
       SET attempts = attempts + 1, last_status = ${answer.status ?? null}, last_error = ${answer.error ?? null},
           status = ${delay === undefined ? 'failed' : 'pending'},
           next_attempt_at = now() + make_interval(secs => ${(delay ?? 0) / 1000})
-      WHERE id = ${delivery.id}
+      -- Given up while this attempt was out (paused, plan lapsed): stays given up.
+      WHERE id = ${delivery.id} AND status = 'pending'
     `
     // An event too big for the endpoint says nothing about whether it works.
     if (verdict === 'rejected') return undefined
@@ -320,10 +368,7 @@ async function stopWebhook(
       RETURNING id
     `
     if (!row) return false
-    await tx`
-      UPDATE app.webhook_deliveries SET status = 'failed', last_error = COALESCE(last_error, 'webhook_stopped')
-      WHERE webhook = ${webhook.id} AND status = 'pending'
-    `
+    await dropPendingEvents(tx, webhook.id)
     return true
   })
   if (!stopped) return false
