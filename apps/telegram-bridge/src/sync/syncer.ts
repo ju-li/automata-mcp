@@ -1,4 +1,5 @@
-import { Api, events, type TelegramClient } from 'teleproto'
+import { Api, events } from 'teleproto'
+import type { BridgeClient } from '../client.ts'
 import type { Sql } from '../db.ts'
 import { describeError } from '../http-error.ts'
 import {
@@ -149,7 +150,7 @@ interface CatchUpRun {
 
 
 export class SessionSync {
-  private readonly client: TelegramClient
+  private readonly client: BridgeClient
   private readonly store: SyncStore
   private readonly options: BackfillOptions
   private readonly sessionId: string
@@ -179,7 +180,7 @@ export class SessionSync {
   private reconcileTimer: NodeJS.Timeout | undefined
   private backfilling = false
 
-  constructor(client: TelegramClient, sql: Sql, sessionId: string, meId: string | null, options: BackfillOptions) {
+  constructor(client: BridgeClient, sql: Sql, sessionId: string, meId: string | null, options: BackfillOptions) {
     this.client = client
     this.store = new SyncStore(sql, sessionId)
     this.sessionId = sessionId
@@ -190,6 +191,7 @@ export class SessionSync {
   /** Before connecting, so nothing teleproto dispatches during catch-up is missed. */
   attach(): void {
     this.client.addEventHandler(this.onUpdate, this.rawEvent)
+    this.client.onChannelTooLong = this.onUpdate
     this.loadTimer = setInterval(() => { this.reportLoad() }, LOAD_REPORT_MS)
     this.loadTimer.unref()
   }
@@ -221,6 +223,7 @@ export class SessionSync {
     clearInterval(this.reconcileTimer)
     clearInterval(this.loadTimer)
     this.client.removeEventHandler(this.onUpdate, this.rawEvent)
+    this.client.onChannelTooLong = undefined
     // Nothing more is applied; let what was waiting be collected.
     this.queue = []
     this.head = 0
@@ -271,6 +274,13 @@ export class SessionSync {
 
   private enqueue(update: unknown): void {
     if (this.stopped) return
+    const gap = gapChannelOf(update)
+    if (gap !== undefined) {
+      // teleproto skipped part of this channel. Our own difference, from the
+      // stored pts, fetches it or records the gap.
+      this.markDirty(gap, false)
+      return
+    }
     const channel = channelOf(update)
     if (channel !== undefined) {
       const run = this.catchingUp
@@ -582,8 +592,8 @@ export class SessionSync {
       if (update.ptsCount > 0) await this.store.setChannelPts(chatId, update.pts, false)
     }
     else if (update instanceof Api.UpdateChannelTooLong) {
-      // Only from a channel difference's other updates; live ones never reach the
-      // queue. Fetched by the catch-up worker, never here, so the queue does not
+      // Only from our own channel difference's other updates; any other goes
+      // through `enqueue`, never the queue. Fetched by the catch-up worker, never here, so the queue does not
       // wait on Telegram.
       this.markDirty(channelChatId(update.channelId), false)
     }
@@ -1107,6 +1117,18 @@ function channelOf(update: unknown): string | undefined {
     return channelChatId(update.channelId)
   }
   return undefined
+}
+
+/**
+ * The marked id of the channel teleproto's own `UpdateGap` is about: it asked for
+ * a difference and Telegram answered too long. Undefined for anything else, the
+ * account-wide gap included (teleproto logs that one; it names no chat, and the
+ * dialog pass fills the messages in). Told by name: the package root does not
+ * export the class.
+ */
+function gapChannelOf(update: unknown): string | undefined {
+  const gap = update as { className?: string, channelId?: { toString(): string } } | undefined
+  return gap?.className === 'UpdateGap' && gap.channelId !== undefined ? channelChatId(gap.channelId) : undefined
 }
 
 /** The channel pts an update brings its channel to; 0 when it carries none. */
