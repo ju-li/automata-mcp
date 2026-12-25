@@ -4,6 +4,7 @@ import type { McpAuth } from './mcp-auth'
 import { assertChatAllowed, type McpScope } from './mcp-scope'
 import type { SendFile } from './send-file'
 import type { TelegramPollInput } from './telegram-poll'
+import { withSentNote, type BridgeSent } from './telegram-sent'
 import { parseTelegramBridges, type DeploymentTelegramBridge } from './telegram-bridges'
 import {
   extraBackendsText,
@@ -228,12 +229,6 @@ export type BridgeResolved = {
  */
 const BRIDGE_MEDIA_DEADLINE_MS = 130_000
 
-export type BridgeSent = {
-  chatId: string
-  messageId: number
-  date: string
-}
-
 export type BridgeBackfill = {
   chatId: string
   /** Older messages fetched for this chat so far. */
@@ -296,11 +291,11 @@ export function createTelegramBridge(creds: TelegramCredentials) {
     // count — or, with `channel`, a broadcast channel's history the owner opted
     // in to. The bridge stores it and fetches at backfill's own pace.
     backfill: (chatId: string, channel: boolean) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId, channel } }),
-    send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }),
+    send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }).then(withSentNote),
     sendPoll: (chatId: string, poll: TelegramPollInput) => client<BridgeSent>(`${session}/send-poll`, {
       method: 'POST',
       body: { chatId, ...poll },
-    }),
+    }).then(withSentNote),
     // One photo as base64 in JSON, like every other bridge route; the bridge
     // caps this route's body to fit `MAX_SEND_PHOTO_BYTES`. Longer deadline:
     // the bridge answers only once Telegram has the upload.
@@ -308,14 +303,14 @@ export function createTelegramBridge(creds: TelegramCredentials) {
       method: 'POST',
       body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64') },
       timeout: 90_000,
-    }),
+    }).then(withSentNote),
     // One document (PDF, Office, text), same shape; the bridge caps the body
     // to fit `MAX_SEND_FILE_BYTES`. Older bridge = router 404 (no `code`).
     sendDocument: (chatId: string, file: SendFile, caption: string) => client<BridgeSent>(`${session}/send-document`, {
       method: 'POST',
       body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64') },
       timeout: 120_000,
-    }),
+    }).then(withSentNote),
     // The file as a byte stream, never read here: callers pipe it or read it
     // capped (telegram-media.ts). Metadata comes in the bridge's x-media-* headers.
     media: (chatId: string, messageId: number, maxBytes: number, signal?: AbortSignal) => openMediaStream(client, `${session}/media`, {

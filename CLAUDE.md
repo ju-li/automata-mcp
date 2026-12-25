@@ -61,6 +61,7 @@ pnpm test:telegram-bridges  # which Telegram bridges are the deployment's (node 
 pnpm test:evolution-servers # which Evolution servers are the deployment's (node --test)
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
+pnpm test:telegram-sent     # Telegram send with no message id: answered as sent, never an error; its message refetched (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
 pnpm test:jid         # WhatsApp read/search/media-download refuse a bare number as jid (node --test)
 pnpm test:pairing-number  # phone number for a WhatsApp pairing code: formatting dropped, nothing guessed; refusal wording (node --test)
