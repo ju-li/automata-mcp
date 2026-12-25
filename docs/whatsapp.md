@@ -8,9 +8,23 @@ our fork of Evolution API
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
 older releases and issue links use those names). Every file that names it pins its digest:
 `docker-compose.yml`, `docker-compose.dev.yml`, `docker/aio/Dockerfile` and
-[deploy-railway.md](deploy-railway.md). A bring-your-own Evolution server can
-still be stock `evoapicloud/evolution-api` 2.3.7, so the app works with both.
-Where this page says "2.3.7", the fork behaves the same unless listed here.
+[deploy-railway.md](deploy-railway.md). A bring-your-own Evolution server, or
+a self-hosted deployment that never switched images, can still be stock
+`evoapicloud/evolution-api` 2.3.7, so the app works with both for now. Where
+this page says "2.3.7", the fork behaves the same unless listed here.
+
+**Stock Evolution API is deprecated: the upcoming Automata v2.0 will work only with the fork.** The
+app depends more on what the fork does with each release (below), and keeping
+every rule working on stock as well holds that back. Until then a deployment
+whose Evolution server is still stock keeps working, and says so: at startup
+the web service logs `[evolution] the Evolution server at <host> runs stock
+Evolution API <version>…`, and every WhatsApp dashboard on that server shows
+"Upcoming Automata v2.0 will drop support for Evolution API". To switch, point the Evolution
+service at the image and digest `docker-compose.yml` pins; on a large message
+table, follow "Moving from stock Evolution 2.3.7" first. The check reads the
+server's root answer (`GET /`): the fork from 3.6.11 names itself there, and
+every fork release is 3.x while stock is 2.x. A server it can't read gets no
+warning.
 
 What the fork changes, and why we run it:
 
@@ -1447,22 +1461,26 @@ on. To stop using a server for new connections, give it `"weight":0`
 connection logs which server it went to and the counts it was picked on, when
 there was a choice.
 
-## Bring your own Evolution server
+## Bring your own Evolution server (deprecated)
 
-**Self-hosted only.** The hosted service refuses it (422) and doesn't offer the
-option: there, any self-signup could point our scheduled tasks at a server they
-control. Self-hosted deployments are unaffected.
+**No new connections, on any deployment; the upcoming Automata v2.0 will remove the rest.** Every
+WhatsApp connection is meant to run on the Evolution server the deployment is
+configured with (`NUXT_EVOLUTION_URL`). To run on a server of your own,
+self-host Automata and point that setting at it for the whole deployment.
+Creating a connection with a `server` answers 422 and the create form no longer
+offers it. The hosted service never allowed it.
 
-A WhatsApp connection can be created against a user's own Evolution server: the
-create form takes the base URL and that server's `AUTHENTICATION_API_KEY`, and
-the app provisions an instance on it exactly as it does on the default server.
-Both halves or neither — half a configuration is never completed from this
-deployment's own, because sending our global key to a server someone else
-controls would hand them every account on ours.
+A connection created on a user's own Evolution server before this keeps
+working: pairing, reading, sending, alerts, and setting its message database
+URL on a self-hosted deployment. Its dashboard says it will go away in Automata v2.0.
+To move it, create a new WhatsApp connection and scan the QR code again
+(history is imported at pairing, as for any new connection), connect your AI to
+the new connection, and delete the old one. Connector tokens belong to a
+connection, so the old ones stop working with it.
 
 With `NUXT_EVOLUTION_URL` and `NUXT_EVOLUTION_ADMIN_KEY` unset there is no
-default server, and supplying one becomes required to create a WhatsApp
-connection. Everything else in the app still works.
+Evolution server, and creating a WhatsApp connection is refused. Everything
+else in the app still works.
 
 Server URLs are compared by origin, so a trailing slash on `NUXT_EVOLUTION_URL`
 does not reclassify this deployment's own connections as bring-your-own. If a

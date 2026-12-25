@@ -238,13 +238,8 @@ export async function listInstancesForActor(actor: Actor, only?: string): Promis
  */
 export interface WhatsappProvisionInput {
   label?: string
-  /**
-   * A bring-your-own Evolution server. `baseUrl` and `adminKey` are both halves
-   * of one thing and must arrive together; `dbUrl` is independently optional —
-   * without it the account pairs and sends but cannot be read, because reads go
-   * to Evolution's database and this app would not know which one.
-   */
-  server?: { baseUrl: string, adminKey: string, dbUrl?: string }
+  // No server of the user's own: new ones are refused before this is called
+  // (`refuseNewOwnServer`, #308). Every new connection goes on a deployment server.
   /**
    * Ask WhatsApp for the account's full history at pairing, rather than the
    * recent slice it hands any linked device. The owner's choice on the create
@@ -258,50 +253,28 @@ export async function provisionWhatsappInstance(
   actor: Actor,
   input: WhatsappProvisionInput = {},
 ): Promise<AppInstance> {
-  const { label, server } = input
+  const { label } = input
   const fullHistory = input.fullHistory === true
 
   // First, before any setup check or remote call: a plan refusal is the answer
-  // whatever else is wrong. A user's own server is their disk, so the plan's
-  // history limit never applies there.
-  if (fullHistory && !server && await orgRecentHistoryOnly(await appDb(), actor.org.id)) {
+  // whatever else is wrong.
+  if (fullHistory && await orgRecentHistoryOnly(await appDb(), actor.org.id)) {
     throw fullHistoryLimitError()
   }
 
-  // Refused on the hosted service before the address is even resolved; then
-  // guarded before the first request rather than only inside the client, so a
-  // bad URL fails the create with a message about the URL instead of surfacing
-  // as a failed Evolution call.
-  if (server) {
-    assertOwnServersAllowed('Evolution server', actor.org.id)
-    await assertPublicUrl(server.baseUrl, 'Evolution server URL')
-  }
-
-  // Proved before anything is provisioned, so a bad database URL costs nothing
-  // — no Evolution instance to tear down, no row to clean up. `requireTable`
-  // catches the case that matters: a URL that connects to the wrong database.
-  if (server?.dbUrl) await probePgConnection(server.dbUrl, { requireTable: '"Message"' })
-
-  // A user's own server is the only candidate. Otherwise every deployment
-  // server taking new connections (weight above 0), best first (`planNewConnection`).
-  const plan = server ? undefined : await planNewConnection('whatsapp', deploymentEvolutionServers())
+  // Every deployment server taking new connections (weight above 0), best
+  // first (`planNewConnection`).
+  const plan = await planNewConnection('whatsapp', deploymentEvolutionServers())
   const candidates: { creds: EvolutionCredentials, where: string }[] = []
-  if (server) {
-    const creds = evolutionAdminCredentials({ base_url: server.baseUrl, admin_key: server.adminKey })
-    if (creds) candidates.push({ creds, where: 'a user-supplied server' })
-  }
-  else {
-    for (const own of plan!.ranked) {
-      const creds = deploymentServerAdminCredentials(own)
-      if (creds) candidates.push({ creds, where: `the deployment server "${own.name}"` })
-    }
+  for (const own of plan.ranked) {
+    const creds = deploymentServerAdminCredentials(own)
+    if (creds) candidates.push({ creds, where: `the deployment server "${own.name}"` })
   }
   if (!candidates.length) {
     throw createError({
       statusCode: 422,
       statusMessage: 'No Evolution server is available. Set NUXT_EVOLUTION_URL and '
-        + 'NUXT_EVOLUTION_ADMIN_KEY to provide a default'
-        + (ownServersAllowed() ? ', or supply your own server URL and admin key.' : '.'),
+        + 'NUXT_EVOLUTION_ADMIN_KEY to provide one.',
     })
   }
 
@@ -342,17 +315,14 @@ export async function provisionWhatsappInstance(
       name,
       instance_id: created.instanceId,
       api_key: apiKey,
-      // The URL actually used, never runtimeConfig — otherwise a BYO instance
-      // would be recorded as living on our server and every later call would go
-      // to the wrong one.
+      // The URL of the deployment server actually used: with several, it is
+      // what later calls route by (`deploymentServerOf`).
       base_url: creds.baseUrl,
-      // Stored only for a server the user supplied. A connection on the
-      // deployment default keeps following that default, including if it moves.
-      admin_key: server ? server.adminKey : '',
-      // Same: only ever set for a user's own server. A connection on one of our
-      // servers reads that server's configured database and must not carry an
-      // override.
-      evolution_db_url: server?.dbUrl ?? '',
+      // Never set for a deployment server (only rows from before #308 named a
+      // server of the user's own): the connection keeps following the
+      // deployment's configuration, key and message database included.
+      admin_key: '',
+      evolution_db_url: '',
       label: label?.trim() || 'WhatsApp account',
     })
   } catch (error) {
@@ -364,7 +334,7 @@ export async function provisionWhatsappInstance(
   // block rather than inside it. A connection that exists in both systems is a
   // working connection; tearing down a real Evolution instance over a missing
   // alert subscription would be the wrong trade. The hourly sweep re-asserts it.
-  if (plan?.why) console.log(`[instances] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
+  if (plan.why) console.log(`[instances] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
 
   await registerConnectionWebhook(record).catch((error) => {
     console.error(`[instances] could not register the webhook for ${record.id} (${record.name}):`, error)
@@ -2607,8 +2577,8 @@ export async function deleteInstance(
  * full-history import and pairing, Telegram's pairing
  * (`startTelegramPairing`) and the dashboard's `historyLimitedByPlan` ask here.
  * Creating a WhatsApp connection asks the same question before the row exists,
- * in `provisionWhatsappInstance`: no `server` there is exactly
- * `onDeploymentServer` here.
+ * in `provisionWhatsappInstance`, where every new connection is on a deployment
+ * server.
  */
 export async function historyLimited(instance: AppInstance): Promise<boolean | undefined> {
   const kind = instanceKind(instance)

@@ -9,17 +9,12 @@ import { z } from 'zod'
  * `whatsapp`: a client written before Postgres connections existed keeps
  * working unchanged.
  *
- * The WhatsApp `server` pair is all-or-nothing. Half of it is not a partial
- * override to be completed from configuration — see `evolutionAdminCredentials`
- * for why pairing our key with their URL, or theirs with ours, is the bug this
- * shape prevents.
- *
- * `server` is refused on the hosted service (`ownServersAllowed` in cloud.ts),
- * inside the provision functions, before the address is dialled.
- *
- * `dbUrl` sits inside `server` because it only means anything for a user's own
- * server, and is optional inside it because reading is the only thing it buys:
- * pairing, listing chats and sending all work without it.
+ * `server` (a user's own Evolution server or Telegram bridge) is refused on
+ * every deployment (`refuseNewOwnServer` in cloud.ts, #308): bring-your-own is
+ * deprecated, and version 2 removes it. It stays in the schema so that a client
+ * still sending it gets that refusal: `z.object` strips unknown keys, and a
+ * dropped `server` would quietly create the connection on the deployment's own
+ * backend instead of the one the caller named.
  */
 const body = z.discriminatedUnion('kind', [
   z.object({
@@ -27,26 +22,19 @@ const body = z.discriminatedUnion('kind', [
     label: z.string().max(100).optional(),
     // Off by default, for everyone: recent history only unless asked for.
     fullHistory: z.boolean().default(false),
-    server: z.object({
-      baseUrl: z.string().url(),
-      adminKey: z.string().min(1),
-      dbUrl: z.string().min(1).max(2000).optional(),
-    }).optional(),
+    // Refused below; see the comment above.
+    server: z.unknown().optional(),
   }),
   z.object({
     kind: z.literal('postgres'),
     label: z.string().max(100).optional(),
     dsn: z.string().min(1).max(2000),
   }),
-  // Same all-or-nothing `server` shape as WhatsApp, for a bridge the user runs.
   z.object({
     kind: z.literal('telegram'),
     label: z.string().max(100).optional(),
-    server: z.object({
-      baseUrl: z.string().url(),
-      adminKey: z.string().min(1),
-      dbUrl: z.string().min(1).max(2000).optional(),
-    }).optional(),
+    // Refused below, as WhatsApp's.
+    server: z.unknown().optional(),
   }),
   // A mailbox. `starttls` must upgrade or it fails; `none` is plaintext, by
   // the owner's explicit choice.
@@ -76,6 +64,10 @@ export default defineEventHandler(async (event) => {
   }
   const parsed = await parseBody(event, body)
 
+  // Before the limit check: the refusal is the answer whatever else is wrong.
+  if (parsed.kind === 'whatsapp' && parsed.server !== undefined) refuseNewOwnServer('Evolution server', actor.org.id)
+  if (parsed.kind === 'telegram' && parsed.server !== undefined) refuseNewOwnServer('Telegram bridge', actor.org.id)
+
   // The organization's connection limit, before anything is provisioned:
   // WhatsApp and Telegram reserve a live session on a remote server before the
   // row exists, so a refusal after that would leave one running. Not held
@@ -91,10 +83,10 @@ export default defineEventHandler(async (event) => {
       instance = await provisionPostgresInstance(actor, { label: parsed.label, dsn: parsed.dsn })
       break
     case 'whatsapp':
-      instance = await provisionWhatsappInstance(actor, { label: parsed.label, server: parsed.server, fullHistory: parsed.fullHistory })
+      instance = await provisionWhatsappInstance(actor, { label: parsed.label, fullHistory: parsed.fullHistory })
       break
     case 'telegram':
-      instance = await provisionTelegramInstance(actor, { label: parsed.label, server: parsed.server })
+      instance = await provisionTelegramInstance(actor, { label: parsed.label })
       break
     case 'imap':
       instance = await provisionImapInstance(actor, parsed)

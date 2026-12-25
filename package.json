@@ -20,6 +20,7 @@
     "test:throttle": "node --test apps/web/test/attempt-log.test.mjs",
     "test:telegram-bridges": "node --test apps/web/test/telegram-bridges.test.mjs",
     "test:evolution-servers": "node --test apps/web/test/evolution-servers.test.mjs",
+    "test:evolution-flavour": "node --test apps/web/test/evolution-flavour.test.mjs",
     "test:telegram-search": "node --test apps/web/test/telegram-search.test.mjs",
     "test:telegram-poll": "node --test apps/web/test/telegram-poll.test.mjs",
     "test:mentions": "node --test apps/web/test/whatsapp-mentions.test.mjs",

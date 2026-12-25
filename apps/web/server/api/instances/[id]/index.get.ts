@@ -29,6 +29,11 @@
  * only sign the device out and start it over. Absent when the setting could not
  * be read — unknown, and the button stays.
  *
+ * A WhatsApp connection on one of this deployment's Evolution servers carries
+ * `stockEvolution` (with the version, when it reports one) while that server
+ * still runs stock Evolution API, which upcoming Automata v2.0 will no longer support. Read
+ * from memory only (`stockEvolutionOf`), never waited on: absent until known.
+ *
  * A Telegram connection carries it too: linking
  * it now would fetch only the last `TELEGRAM_RECENT_HISTORY_DAYS` days. The
  * fact for an account already linked is the bridge's `sync.backfillDays`
@@ -44,10 +49,14 @@ export default defineEventHandler(async (event) => {
     instanceKind(instance) === 'whatsapp' ? recentHistoryOnly(instance) : undefined,
   ])
 
+  const evolutionServer = instanceKind(instance) === 'whatsapp' ? deploymentServerOf(instance) : undefined
+  const stockEvolution = evolutionServer ? stockEvolutionOf(evolutionServer) : undefined
+
   return {
     instance: toPublicInstance(instance),
     ...state,
     ...(historyLimitedByPlan !== undefined && { historyLimitedByPlan }),
     ...(recentOnly !== undefined && { fullHistoryImported: !recentOnly }),
+    ...(stockEvolution && { stockEvolution }),
   }
 })

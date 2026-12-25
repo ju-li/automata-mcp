@@ -310,8 +310,6 @@ allow.
 - **Two-factor sign-in** with authenticator apps, passkeys and security keys.
 - **Disconnect alerts** by email when a WhatsApp or Telegram connection drops,
   and again when it recovers.
-- **Bring your own backend** (self-hosted only): point a connection at your own
-  Evolution API server or Telegram bridge.
 
 ## Hosted plans
 

@@ -32,6 +32,8 @@ const emit = defineEmits<{ paired: [], gone: [] }>()
 interface StatusResponse {
   instance: PublicInstanceRow
   state: ConnectionState
+  /** This deployment's Evolution server runs stock Evolution API, unsupported from Automata v2.0. */
+  stockEvolution?: { version?: string }
   /** Was connected, and Evolution's live socket no longer is. */
   sessionLost?: boolean
   /** Evolution keeps reopening the socket; reads `open` most of the time. */
@@ -670,6 +672,11 @@ const importHistory = () => backToPairing(
         {{ canManage ? display.hint : `WhatsApp account · ${display.label.toLowerCase()}` }}
       </p>
     </InstanceHeader>
+
+    <!-- A server of the user's own: still works, removed in Automata v2.0 (#308). -->
+    <OwnServerNotice v-if="!setup && data?.instance.ownServer" kind="whatsapp" :can-manage="canManage" />
+    <!-- This deployment's Evolution is stock Evolution API: works, unsupported from Automata v2.0. -->
+    <StockEvolutionNotice v-if="!setup && data?.stockEvolution" :version="data.stockEvolution.version" />
 
     <!-- ── scanned: linking, then importing history ────────────────────── -->
     <!--

@@ -10,11 +10,8 @@ import { TELEGRAM_RECENT_HISTORY_DAYS } from '#shared/history'
 
 export interface TelegramProvisionInput {
   label?: string
-  /**
-   * A bridge the user runs. All or nothing: half of it is never completed from
-   * this deployment's configuration — see `telegramAdminCredentials`.
-   */
-  server?: { baseUrl: string, adminKey: string, dbUrl?: string }
+  // No bridge of the user's own: new ones are refused before this is called
+  // (`refuseNewOwnServer`, #308). Every new connection goes on a deployment bridge.
 }
 
 /**
@@ -51,35 +48,21 @@ export async function startTelegramPairing(instance: AppInstance): Promise<Bridg
  * create leaves nothing behind on the bridge.
  */
 export async function provisionTelegramInstance(actor: Actor, input: TelegramProvisionInput = {}): Promise<AppInstance> {
-  const { label, server } = input
+  const { label } = input
 
-  if (server) {
-    assertOwnServersAllowed('Telegram bridge', actor.org.id)
-    await assertPublicUrl(server.baseUrl, 'Telegram bridge URL')
-  }
-  // Proved before anything is created. `requireTable` is what separates the
-  // wrong database from an account with no chats, which otherwise look alike.
-  if (server?.dbUrl) await probePgConnection(server.dbUrl, { requireTable: 'telegram.messages' })
-
-  // A user's own bridge is the only candidate. Otherwise every deployment bridge
-  // taking new connections (weight above 0), best first (`planNewConnection`).
-  const plan = server ? undefined : await planNewConnection('telegram', deploymentTelegramBridges())
+  // Every deployment bridge taking new connections (weight above 0), best first
+  // (`planNewConnection`).
+  const plan = await planNewConnection('telegram', deploymentTelegramBridges())
   const candidates: { creds: TelegramAdminCredentials, where: string }[] = []
-  if (server) {
-    const creds = telegramAdminCredentials({ base_url: server.baseUrl, admin_key: server.adminKey })
-    if (creds) candidates.push({ creds, where: 'a user-supplied bridge' })
-  }
-  else {
-    for (const bridge of plan!.ranked) {
-      const creds = deploymentBridgeAdminCredentials(bridge)
-      if (creds) candidates.push({ creds, where: `the deployment bridge "${bridge.name}"` })
-    }
+  for (const bridge of plan.ranked) {
+    const creds = deploymentBridgeAdminCredentials(bridge)
+    if (creds) candidates.push({ creds, where: `the deployment bridge "${bridge.name}"` })
   }
   if (!candidates.length) {
     throw createError({
       statusCode: 422,
       statusMessage: 'No Telegram bridge is available. Set NUXT_TELEGRAM_URL and NUXT_TELEGRAM_ADMIN_KEY '
-        + 'to provide a default' + (ownServersAllowed() ? ', or supply your own bridge URL and admin key.' : '.'),
+        + 'to provide one.',
     })
   }
 
@@ -133,11 +116,11 @@ export async function provisionTelegramInstance(actor: Actor, input: TelegramPro
       name,
       instance_id: session.id,
       api_key: session.apiKey,
-      // The URL actually used, never runtimeConfig, for the reason
-      // provisionWhatsappInstance gives.
+      // The deployment bridge actually used, for the reason
+      // provisionWhatsappInstance gives; never a key or database of its own.
       base_url: creds.baseUrl,
-      admin_key: server ? server.adminKey : '',
-      telegram_db_url: server?.dbUrl ?? '',
+      admin_key: '',
+      telegram_db_url: '',
       label: label?.trim() || 'Telegram account',
     })
   }
@@ -146,7 +129,7 @@ export async function provisionTelegramInstance(actor: Actor, input: TelegramPro
     throw error
   }
 
-  if (plan?.why) console.log(`[telegram] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
+  if (plan.why) console.log(`[telegram] new connection ${record.id} on ${created.where} (connections: ${plan.why})`)
 
   // Outside the block above, as in provisionWhatsappInstance: a missing alert
   // subscription is not worth tearing down a working connection, and the hourly

@@ -143,31 +143,17 @@ const groups: {
   },
 ]
 
-// WhatsApp and Telegram: bring-your-own server (an Evolution server, or a Telegram
-// bridge). All or nothing — half of it is not completed from our configuration,
-// see evolutionAdminCredentials() and telegramAdminCredentials().
-const ownServer = ref(false)
-// Bring-your-own is self-hosted only: the hosted service refuses it
-// (`ownServersAllowed` in server/utils/cloud.ts), so the option is not offered.
-// Hiding it is presentation; the server is the control.
+// WhatsApp and Telegram connections always go on this deployment's own Evolution
+// server or Telegram bridge: a server of the user's own is no longer offered
+// (`refuseNewOwnServer` in server/utils/cloud.ts, #308).
 const hosted = useHosted()
 const perChat = TELEGRAM_HISTORY_MESSAGES_PER_CHAT.toLocaleString('en-US')
-watch(hosted, (isHosted) => {
-  if (isHosted) ownServer.value = false
-}, { immediate: true })
-const serverUrl = ref('')
-const serverKey = ref('')
-// Optional even with a server: it only buys reading. Pairing and sending work
-// without it, and asking for a database credential up front would be a poor
-// trade for someone who only wants the assistant to send.
-const serverDbUrl = ref('')
 
 // WhatsApp: ask for the full history at pairing. Off by default for everyone.
-// The plan's limit covers the deployment's server only — a user's own server is
-// their disk — so the box locks only while that is the one in use, and is
-// cleared if it becomes so. The server refuses it on its own (402) either way.
+// Locked, and cleared, while the plan limits the organization to recent
+// history. The server refuses it on its own (402) either way.
 const fullHistory = ref(false)
-const fullHistoryLocked = computed(() => recentHistoryOnly.value && !ownServer.value)
+const fullHistoryLocked = computed(() => recentHistoryOnly.value)
 watch(fullHistoryLocked, (locked) => {
   if (locked) fullHistory.value = false
 })
@@ -202,11 +188,10 @@ watch(kind, checkTelegramReadiness)
 // SSR, where the request would carry no session.
 onMounted(() => checkTelegramReadiness(kind.value))
 
-// Only the deployment's bridge is blocked; a user's own bridge is theirs to set
-// up, and the create call reports its state.
+// The deployment's bridge is the only one, so a bridge that cannot serve blocks
+// the create.
 const telegramBlocked = computed(() =>
   kind.value === 'telegram'
-  && !ownServer.value
   && (telegramReadiness.value === 'unconfigured' || telegramReadiness.value === 'absent'),
 )
 
@@ -214,10 +199,7 @@ const canSubmit = computed(() => {
   if (busy.value) return false
   if (kind.value === 'postgres') return dsn.value.trim().length > 0
   if (kind.value === 'imap') return imapCredentialsBody(imap.value) !== undefined
-  if (kind.value === 'whatsapp' || kind.value === 'telegram') {
-    if (!ownServer.value) return !telegramBlocked.value
-    return serverUrl.value.trim().length > 0 && serverKey.value.trim().length > 0
-  }
+  if (kind.value === 'whatsapp' || kind.value === 'telegram') return !telegramBlocked.value
   return false
 })
 
@@ -234,13 +216,6 @@ async function create() {
         kind: kind.value,
         label: label.value,
         ...(kind.value === 'whatsapp' && { fullHistory: fullHistory.value }),
-        ...(ownServer.value && {
-          server: {
-            baseUrl: serverUrl.value.trim(),
-            adminKey: serverKey.value.trim(),
-            ...(serverDbUrl.value.trim() && { dbUrl: serverDbUrl.value.trim() }),
-          },
-        }),
       }
 
   try {
@@ -251,7 +226,6 @@ async function create() {
     track('connection_created', {
       connection_id: instance.id,
       kind: picked,
-      own_server: ownServer.value,
       ...(picked === 'whatsapp' && { full_history: fullHistory.value }),
     })
     // Still busy: the parent moves on from here (a navigation, or the next
@@ -381,199 +355,70 @@ async function create() {
 
           <!-- Telegram -->
           <template v-else-if="kind === 'telegram'">
-            <template v-if="!hosted">
-              <Separator />
-              <div class="flex items-start gap-2">
-                <Checkbox
-                  id="own-bridge"
-                  :model-value="ownServer"
-                  @update:model-value="value => ownServer = value === true"
-                />
-                <div class="space-y-1">
-                  <Label for="own-bridge" class="font-normal">
-                    Use my own Telegram bridge
-                  </Label>
-                  <p class="text-xs text-muted-foreground">
-                    Bring your own bridge for more privacy. Leave it off to use the
-                    one this app is configured with.
-                  </p>
-                </div>
-              </div>
-            </template>
-
-            <template v-if="!ownServer">
-              <NoticeCard
-                v-if="telegramReadiness === 'unconfigured'"
-                title="Telegram isn't set up on this deployment yet"
-              >
-                <template #description>
-                  <p class="mt-1 text-sm text-muted-foreground">
-                    Create an app at
-                    <a href="https://my.telegram.org" target="_blank" rel="noopener" class="underline">my.telegram.org</a>
-                    (API development tools), then set
-                    <span class="font-mono">TELEGRAM_API_ID</span> and
-                    <span class="font-mono">TELEGRAM_API_HASH</span> on the Telegram
-                    bridge service and redeploy it. If you don't run this deployment,
-                    ask whoever does<template v-if="!hosted"> — or use your own bridge</template>.
-                  </p>
-                </template>
-              </NoticeCard>
-              <NoticeCard
-                v-else-if="telegramReadiness === 'absent'"
-                title="This deployment has no Telegram bridge"
-              >
-                <template #description>
-                  <p class="mt-1 text-sm text-muted-foreground">
-                    Set <span class="font-mono">NUXT_TELEGRAM_URL</span> and
-                    <span class="font-mono">NUXT_TELEGRAM_ADMIN_KEY</span> on the web
-                    service to use one<template v-if="!hosted">, or use your own bridge</template>.
-                  </p>
-                </template>
-              </NoticeCard>
-              <NoticeCard
-                v-else-if="telegramReadiness === 'unreachable'"
-                tone="error"
-                title="The Telegram bridge is not answering"
-              >
-                <template #description>
-                  <p class="mt-1 text-sm text-muted-foreground">
-                    It may still be starting. You can try anyway, or check the
-                    bridge service's logs.
-                  </p>
-                </template>
-              </NoticeCard>
-              <!-- Same flag as WhatsApp's locked box; enforced at pairing by
-                   startTelegramPairing, so this is wording, not control. -->
-              <p v-if="recentHistoryOnly" class="text-xs text-muted-foreground">
-                Your plan syncs the last {{ TELEGRAM_RECENT_HISTORY_DAYS }} days of
-                history when the account is linked, up to {{ perChat }} messages per
-                chat, so a busy group may not reach back that far. Everything after
-                that is kept.
-                <UpgradeLink>
-                  to sync further back and load more per chat.
-                </UpgradeLink>
-              </p>
-              <!-- Pro on the hosted bridge, whose settings these numbers describe;
-                   a self-hosted operator may have set others. -->
-              <p v-else-if="hosted" class="text-xs text-muted-foreground">
-                Your plan syncs the last {{ TELEGRAM_FULL_HISTORY_DAYS }} days of
-                history when the account is linked, {{ perChat }} messages per chat to
-                start. Everything after that is kept, and you can load {{ perChat }}
-                more for any chat from its Chats list, back to
-                {{ TELEGRAM_FULL_HISTORY_DAYS }} days.
-              </p>
-            </template>
-
-            <div v-if="ownServer" class="space-y-4 rounded-md border p-3">
-              <div class="space-y-2">
-                <Label for="bridge-url">Bridge URL</Label>
-                <Input
-                  id="bridge-url"
-                  v-model="serverUrl"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="https://telegram-bridge.example.com"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="bridge-key">Admin key</Label>
-                <Input
-                  id="bridge-key"
-                  v-model="serverKey"
-                  type="password"
-                  autocomplete="off"
-                  placeholder="TELEGRAM_BRIDGE_ADMIN_KEY"
-                />
-                <p class="text-xs text-muted-foreground">
-                  Your bridge's <span class="font-mono">TELEGRAM_BRIDGE_ADMIN_KEY</span>. It
-                  creates and deletes sessions on that bridge.
+            <NoticeCard
+              v-if="telegramReadiness === 'unconfigured'"
+              title="Telegram isn't set up on this deployment yet"
+            >
+              <template #description>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  Create an app at
+                  <a href="https://my.telegram.org" target="_blank" rel="noopener" class="underline">my.telegram.org</a>
+                  (API development tools), then set
+                  <span class="font-mono">TELEGRAM_API_ID</span> and
+                  <span class="font-mono">TELEGRAM_API_HASH</span> on the Telegram
+                  bridge service and redeploy it. If you don't run this deployment,
+                  ask whoever does.
                 </p>
-              </div>
-              <div class="space-y-2">
-                <Label for="bridge-db">Database connection string <span class="text-muted-foreground">(optional)</span></Label>
-                <Input
-                  id="bridge-db"
-                  v-model="serverDbUrl"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="postgresql://user:password@host:5432/database"
-                />
-                <p class="text-xs text-muted-foreground">
-                  Your bridge's database. The assistant needs it to <span class="font-medium">read and
-                  search</span> chats; linking and sending work without it, and you can add it later.
+              </template>
+            </NoticeCard>
+            <NoticeCard
+              v-else-if="telegramReadiness === 'absent'"
+              title="This deployment has no Telegram bridge"
+            >
+              <template #description>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  Set <span class="font-mono">NUXT_TELEGRAM_URL</span> and
+                  <span class="font-mono">NUXT_TELEGRAM_ADMIN_KEY</span> on the web
+                  service to use one.
                 </p>
-              </div>
-            </div>
+              </template>
+            </NoticeCard>
+            <NoticeCard
+              v-else-if="telegramReadiness === 'unreachable'"
+              tone="error"
+              title="The Telegram bridge is not answering"
+            >
+              <template #description>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  It may still be starting. You can try anyway, or check the
+                  bridge service's logs.
+                </p>
+              </template>
+            </NoticeCard>
+            <!-- Same flag as WhatsApp's locked box; enforced at pairing by
+                 startTelegramPairing, so this is wording, not control. -->
+            <p v-if="recentHistoryOnly" class="text-xs text-muted-foreground">
+              Your plan syncs the last {{ TELEGRAM_RECENT_HISTORY_DAYS }} days of
+              history when the account is linked, up to {{ perChat }} messages per
+              chat, so a busy group may not reach back that far. Everything after
+              that is kept.
+              <UpgradeLink>
+                to sync further back and load more per chat.
+              </UpgradeLink>
+            </p>
+            <!-- Pro on the hosted bridge, whose settings these numbers describe;
+                 a self-hosted operator may have set others. -->
+            <p v-else-if="hosted" class="text-xs text-muted-foreground">
+              Your plan syncs the last {{ TELEGRAM_FULL_HISTORY_DAYS }} days of
+              history when the account is linked, {{ perChat }} messages per chat to
+              start. Everything after that is kept, and you can load {{ perChat }}
+              more for any chat from its Chats list, back to
+              {{ TELEGRAM_FULL_HISTORY_DAYS }} days.
+            </p>
           </template>
 
           <!-- WhatsApp -->
           <template v-else>
-            <template v-if="!hosted">
-              <Separator />
-              <div class="flex items-start gap-2">
-                <Checkbox
-                  id="own-server"
-                  :model-value="ownServer"
-                  @update:model-value="value => ownServer = value === true"
-                />
-                <div class="space-y-1">
-                  <Label for="own-server" class="font-normal">
-                    Use my own Evolution API server
-                  </Label>
-                  <p class="text-xs text-muted-foreground">
-                    Bring your own server for more privacy. Leave it off to use the
-                    one this app is configured with.
-                  </p>
-                </div>
-              </div>
-            </template>
-
-            <div v-if="ownServer" class="space-y-4 rounded-md border p-3">
-              <div class="space-y-2">
-                <Label for="server-url">Server URL</Label>
-                <Input
-                  id="server-url"
-                  v-model="serverUrl"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="https://evolution.example.com"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="server-key">Global API key</Label>
-                <Input
-                  id="server-key"
-                  v-model="serverKey"
-                  type="password"
-                  autocomplete="off"
-                  placeholder="AUTHENTICATION_API_KEY"
-                />
-                <p class="text-xs text-muted-foreground">
-                  This is your server's <span class="font-mono">AUTHENTICATION_API_KEY</span>.
-                  It can create and delete instances on that server, so it is a
-                  wider secret than the per-account token this app normally holds.
-                </p>
-              </div>
-
-              <div class="space-y-2">
-                <Label for="server-db">Database connection string <span class="text-muted-foreground">(optional)</span></Label>
-                <Input
-                  id="server-db"
-                  v-model="serverDbUrl"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="postgres://reader:password@host:5432/evolution"
-                />
-                <p class="text-xs text-muted-foreground">
-                  Your Evolution server's own Postgres. The assistant needs it to
-                  <span class="font-medium">read and search</span> messages —
-                  Evolution's API cannot search message content. Pairing, listing
-                  chats and sending all work without it, and you can add it later.
-                  A <span class="font-mono">SELECT</span>-only role is enough.
-                </p>
-              </div>
-            </div>
-
             <div class="flex items-start gap-2">
               <Checkbox
                 id="full-history"

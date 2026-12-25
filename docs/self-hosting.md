@@ -129,6 +129,11 @@ from stock Evolution 2.3.7". Compose's `EVOLUTION_API_KEY` must be set (it
 already has to be), and the fork refuses to start on an empty key or one of the
 example keys from Evolution's docs. This image generates its own key.
 
+A Compose stack whose Evolution service still runs stock Evolution API keeps
+working until the upcoming Automata v2.0, which will work only with the fork. The web service logs
+a warning at startup and the WhatsApp dashboards show it until the image is
+switched.
+
 ### When to use Compose instead
 
 Choose Compose when you want to restart, upgrade or back up one service without
