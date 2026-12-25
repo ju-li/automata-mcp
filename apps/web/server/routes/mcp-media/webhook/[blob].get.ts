@@ -45,7 +45,7 @@ async function sendWhatsappFile(event: H3Event, instance: AppInstance, chat: str
   const evolution = credentialsForInstance(instance)
   // The webhooks' own pool, like the read that made the link: MCP reads never queue behind it.
   const row = evolution && (await readMessagesById(instance, [chat], [messageId])).get(messageId)
-  if (!row) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
+  if (!row || row.deleted) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
 
   const maxBytes = mediaMaxBytes()
   const target = mediaTargetOf(row)

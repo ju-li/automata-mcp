@@ -27,6 +27,7 @@
     "test:send-file": "node --test apps/web/test/file-sniff.test.mjs",
     "test:cursor": "node --test apps/web/test/read-cursor.test.mjs",
     "test:imap-search": "node --test apps/web/test/imap-uid-search.test.mjs",
+    "test:deleted": "node --test apps/web/test/whatsapp-deleted.test.mjs",
     "test:interactive": "node --test apps/web/test/whatsapp-interactive.test.mjs",
     "test:jid": "node --test apps/web/test/chat-jid.test.mjs",
     "test:pairing-number": "node --test apps/web/test/pairing-number.test.mjs",

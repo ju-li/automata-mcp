@@ -143,7 +143,8 @@ Downloads on one connection run one at a time, so several at once take longer.
 - **Only new messages.** A webhook starts from the moment it is added. It also
   starts over from now when you turn it back on, add chats to it, or upgrade
   after your plan stopped covering it. Messages from in between are not sent.
-- **Edits and deletions are not sent yet.** Your URL gets a message once, normally as
+- **Edits and deletions are not sent yet.** A message deleted before it was sent
+  to your URL is skipped. Otherwise your URL gets a message once, normally as
   it was first written. If someone sends "10 units" and changes it to "100", your
   workflow still has 10, so confirm before acting on something that matters. A
   message edited while it is still waiting to be sent may arrive with the new

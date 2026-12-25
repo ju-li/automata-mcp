@@ -58,6 +58,8 @@ async function readWhatsappContent(
   const content = new Map<string, WebhookMessage>()
   for (const delivery of deliveries) {
     const message = byId.get(delivery.message_id)
+    // Deleted since it was queued: nothing to send.
+    if (message?.deleted) continue
     // The id must belong to the chat it was queued for. Edits, reactions
     // and what this account sent itself are not events (#272).
     if (!message?.id || message.chatJid !== delivery.source) continue

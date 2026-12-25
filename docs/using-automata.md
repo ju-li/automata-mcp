@@ -231,6 +231,9 @@ Limits and options worth knowing:
   The same rules apply to the Telegram Messages table's search box.
 - `run-query` holds at most 8 MiB of results; a larger answer is refused (413)
   rather than cut, so select narrower columns or fewer rows.
+- `read-messages` leaves out messages deleted for everyone and counts them in
+  `deletedExcluded`. `includeDeleted: true` returns them as placeholders, never
+  with their text. `search-messages` never finds them.
 - `read-telegram-messages` leaves deleted and service messages (joins, pins,
   title changes) out unless called with `includeDeleted: true` or
   `includeService: true`, and counts what it left out as `deletedExcluded` and

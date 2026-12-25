@@ -730,11 +730,11 @@ export interface MessageSearchHit {
    */
   mentioned: string[]
   /**
-   * The `id` of the message this hit edits, when it is an edit.
-   *
-   * WhatsApp delivers an edit as its own record and never rewrites the original,
-   * so the message it replaces may be a separate hit in the same result set,
-   * still carrying its old text. Prefer this one when the two disagree.
+   * The `id` of the message this hit edits, when it is an edit stored as its own
+   * record. Only imported history holds those: Evolution rewrites the original
+   * row for an edit it receives live (`ChatMessage.editOf`). The message it
+   * replaces may be a separate hit in the same result set, still carrying its old
+   * text. Prefer this one when the two disagree.
    */
   editOf?: string
   /** The payload of a wrapped row (see `MessageRow.wrapped`); never returned to callers as is. */
@@ -815,6 +815,9 @@ export async function searchMessages(
           ${since === undefined ? sql`` : sql`AND m."messageTimestamp" >= ${since}`}
           ${until === undefined ? sql`` : sql`AND m."messageTimestamp" <= ${until}`}
           ${options.fromMe === undefined ? sql`` : sql`AND (m.key->>'fromMe')::boolean = ${options.fromMe}`}
+          -- A deleted message is never found by the text it held: even a hit
+          -- with no text would say the words were in it.
+          AND NOT ${isDeleted(sql)}
           ${options.includeReactions ? sql`` : sql`AND m.message->'reactionMessage' IS NULL`}
           -- Control records are excluded by intent, not only by accident. Today
           -- this is a no-op: no arm above reads anything out of a non-edit
@@ -879,6 +882,8 @@ export interface MessagePageOptions {
   since?: string
   until?: string
   includeReactions?: boolean
+  /** Return deleted messages too, as records with `deleted` and no payload. Left out and counted otherwise. */
+  includeDeleted?: boolean
   /**
    * Only messages strictly after this one in `(messageTimestamp, key id)`
    * order, **oldest first** (#273's cursor; `page` is then ignored). The same
@@ -901,8 +906,11 @@ export interface MessageRecord {
   messageType: string | null
   /** Unix seconds — the column is an `Int`, and never null. */
   messageTimestamp: number | null
+  /** Null for a deleted message, whatever the row still holds (`messageContent`). */
   message: unknown
   mentioned: string[] | null
+  /** Deleted for everyone (`isDeleted`). */
+  deleted: boolean
 }
 
 /**
@@ -926,11 +934,16 @@ export interface MessageRecord {
  * identical calls. And the outer sort breaks ties on the message id, which
  * Evolution's own `orderBy: { messageTimestamp: 'desc' }` does not: without a
  * tiebreaker, rows sharing a timestamp can appear on two pages or on neither.
+ *
+ * **Deleted messages are filtered after the dedupe, and a deleted copy wins it.**
+ * Filtering in the `WHERE` would drop only the marked copy of a message stored
+ * twice and hand back the other one, text and all. `deletedExcluded` counts them
+ * over the range, like `total`, which leaves them out.
  */
 export async function listMessagesPage(
   instance: AppInstance,
   options: MessagePageOptions,
-): Promise<{ records: MessageRecord[], hasMore: boolean, total?: number }> {
+): Promise<{ records: MessageRecord[], hasMore: boolean, total?: number, deletedExcluded?: number }> {
   // Database first, deliberately. `resolveEvolutionInstanceId` may call the
   // account's Evolution API, and its 409/503 would otherwise mask the clearer
   // "add your database connection string" refusal for a connection that can
@@ -948,29 +961,38 @@ export async function listMessagesPage(
   const after = options.after
   const skip = after ? 0 : (options.page - 1) * options.limit
 
+  const inRange = (sql: Sql) => sql`
+    m."instanceId" = ${instanceId}
+    AND m.key->>'remoteJid' = ANY(${[...options.jids]}::text[])
+    ${since === undefined ? sql`` : sql`AND m."messageTimestamp" >= ${since}`}
+    ${until === undefined ? sql`` : sql`AND m."messageTimestamp" <= ${until}`}
+    ${after === undefined ? sql`` : sql`AND m."messageTimestamp" >= ${after.ts}`}
+    ${options.includeReactions ? sql`` : sql`AND m.message->'reactionMessage' IS NULL`}`
+
   let rows: MessagePageRow[]
+  let deletedExcluded: number | undefined
   try {
     rows = await query(sql => sql<MessagePageRow[]>`
       WITH deduped AS (
         SELECT DISTINCT ON (m.key->>'id')
-               m.key, m."pushName", m."messageType", m."messageTimestamp", m.message,
-               m."contextInfo"->'mentionedJid' AS mentioned,
+               m.key, m."pushName", m."messageType", m."messageTimestamp",
+               ${messageContent(sql)}, ${isDeleted(sql)} AS deleted,
                ${bestNamed(sql)} AS named, m.id AS "rowId"
         FROM "Message" m
-        WHERE m."instanceId" = ${instanceId}
-          AND m.key->>'remoteJid' = ANY(${[...options.jids]}::text[])
-          ${since === undefined ? sql`` : sql`AND m."messageTimestamp" >= ${since}`}
-          ${until === undefined ? sql`` : sql`AND m."messageTimestamp" <= ${until}`}
-          ${after === undefined ? sql`` : sql`AND m."messageTimestamp" >= ${after.ts}`}
-          ${options.includeReactions ? sql`` : sql`AND m.message->'reactionMessage' IS NULL`}
-        ORDER BY m.key->>'id', named DESC, m."messageTimestamp" DESC, "rowId"
+        WHERE ${inRange(sql)}
+        ORDER BY m.key->>'id', deleted DESC, named DESC, m."messageTimestamp" DESC, "rowId"
+      ), counted AS (
+        SELECT *,
+               COUNT(*) FILTER (WHERE ${options.includeDeleted ? sql`TRUE` : sql`NOT deleted`}) OVER () AS total,
+               COUNT(*) FILTER (WHERE deleted) OVER () AS "deletedTotal"
+        FROM deduped
+        -- After the dedupe, so the copy kept is the same one a page read keeps;
+        -- the >= above only lets the index narrow the scan.
+        ${after === undefined ? sql`` : sql`WHERE ("messageTimestamp", key->>'id') > (${after.ts}::int, ${after.id}::text)`}
       )
-      SELECT key, "pushName", "messageType", "messageTimestamp", message, mentioned,
-             COUNT(*) OVER () AS total
-      FROM deduped
-      -- After the dedupe, so the copy kept is the same one a page read keeps;
-      -- the >= above only lets the index narrow the scan.
-      ${after === undefined ? sql`` : sql`WHERE ("messageTimestamp", key->>'id') > (${after.ts}::int, ${after.id}::text)`}
+      SELECT key, "pushName", "messageType", "messageTimestamp", message, mentioned, deleted, total, "deletedTotal"
+      FROM counted
+      ${options.includeDeleted ? sql`` : sql`WHERE NOT deleted`}
       -- The tiebreaker matters: Evolution's own ordering has none, and rows
       -- sharing a timestamp then land on two pages or on neither.
       ORDER BY ${after === undefined
@@ -978,6 +1000,21 @@ export async function listMessagesPage(
         : sql`"messageTimestamp" ASC, key->>'id' ASC`}
       LIMIT ${take} OFFSET ${skip}
     `)
+
+    // The counts ride on the rows, so a range holding only deleted messages
+    // would read as an empty one. Asked for on that first page alone: a poll
+    // with nothing new must stay one query.
+    if (!options.includeDeleted) {
+      deletedExcluded = rows.length
+        ? Number(rows[0]!.deletedTotal)
+        : after || options.page > 1
+          ? undefined
+          : (await query(sql => sql<Array<{ n: number }>>`
+              SELECT count(DISTINCT m.key->>'id')::int AS n
+              FROM "Message" m
+              WHERE ${inRange(sql)} AND ${isDeleted(sql)}
+            `))[0]?.n
+    }
   }
   catch (error) {
     throw readFailure('[read]', 'Reading messages is temporarily unavailable', error)
@@ -990,9 +1027,10 @@ export async function listMessagesPage(
   const total = Number(rows[0]?.total)
 
   return {
-    records: rows.slice(0, options.limit).map(({ total: _total, ...record }) => record),
+    records: rows.slice(0, options.limit).map(({ total: _total, deletedTotal: _deleted, ...record }) => record),
     hasMore: rows.length > options.limit,
     total: Number.isFinite(total) ? total : undefined,
+    ...(deletedExcluded && { deletedExcluded }),
   }
 }
 
@@ -1033,6 +1071,9 @@ export interface AccountMessagePageOptions {
  *   that fails or times out leaves `total` absent — "not measured" — and never
  *   fails the page.
  *
+ * Deleted messages stay in the table, marked and without their content; a
+ * search leaves them out, for the reason `searchMessages` gives.
+ *
  * `hasMore` still comes from fetching one row more than the page, as everywhere.
  */
 export async function listAccountMessagesPage(
@@ -1048,7 +1089,7 @@ export async function listAccountMessagesPage(
   const terms = options.terms?.length ? options.terms : undefined
 
   const filters = (sql: Sql) => sql`
-    ${terms === undefined ? sql`` : bodyMatchesAll(sql, terms)}
+    ${terms === undefined ? sql`` : sql`${bodyMatchesAll(sql, terms)} AND NOT ${isDeleted(sql)}`}
     AND m.message->'reactionMessage' IS NULL`
 
   // The DISTINCT ON keys lead the ORDER BY in the same order; directions may
@@ -1061,12 +1102,12 @@ export async function listAccountMessagesPage(
   try {
     rows = await query(sql => sql<MessageRecord[]>`
       SELECT DISTINCT ON (m."messageTimestamp", m.key->>'id')
-             m.key, m."pushName", m."messageType", m."messageTimestamp", m.message,
-             m."contextInfo"->'mentionedJid' AS mentioned
+             m.key, m."pushName", m."messageType", m."messageTimestamp",
+             ${messageContent(sql)}, ${isDeleted(sql)} AS deleted
       FROM "Message" m
       WHERE m."instanceId" = ${instanceId}
         ${filters(sql)}
-      ORDER BY ${ordering(sql)}, ${bestNamed(sql)} DESC, m.id
+      ORDER BY ${ordering(sql)}, deleted DESC, ${bestNamed(sql)} DESC, m.id
       LIMIT ${take} OFFSET ${skip}
     `)
   }
@@ -1564,8 +1605,10 @@ export async function lastMessagePayloads(instance: AppInstance, rowIds: string[
 /** One stored message, as `download-whatsapp-media` needs it: the key and payload Evolution downloads from. */
 export interface StoredMessage {
   key: MessageKey | null
+  /** Null for a deleted message, as in `MessageRecord`. */
   message: unknown
   messageType: string | null
+  deleted: boolean
 }
 
 /**
@@ -1579,7 +1622,7 @@ export interface StoredMessage {
  * Evolution is this one.
  *
  * Copies of one message (see `listMessagesPage`) carry the same payload; the
- * newest is taken, deterministically. Its full key (`remoteJid`, `id`,
+ * newest is taken, deterministically, unless one is marked deleted. Its full key (`remoteJid`, `id`,
  * `fromMe`) is what goes to Evolution: stock 2.3.7 downloads from the payload
  * sent with it, and automata-whatsapp-server from 3.3.2 reloads by that key.
  */
@@ -1594,12 +1637,12 @@ export async function findMessageInChats(
   let rows: StoredMessage[]
   try {
     rows = await query(sql => sql<StoredMessage[]>`
-      SELECT key, message, "messageType"
-      FROM "Message"
-      WHERE "instanceId" = ${instanceId}
-        AND key->>'remoteJid' = ANY(${[...jids]}::text[])
-        AND key->>'id' = ${messageId}
-      ORDER BY "messageTimestamp" DESC, id
+      SELECT m.key, ${messageContent(sql)}, m."messageType", ${isDeleted(sql)} AS deleted
+      FROM "Message" m
+      WHERE m."instanceId" = ${instanceId}
+        AND m.key->>'remoteJid' = ANY(${[...jids]}::text[])
+        AND m.key->>'id' = ${messageId}
+      ORDER BY deleted DESC, m."messageTimestamp" DESC, m.id
       LIMIT 1
     `)
   }
@@ -1677,13 +1720,13 @@ export async function readMessagesById(
   try {
     rows = await onBackgroundPool(instance, 'webhooks', async sql => await sql<MessageRecord[]>`
       SELECT DISTINCT ON (m.key->>'id')
-             m.key, m."pushName", m."messageType", m."messageTimestamp", m.message,
-             m."contextInfo"->'mentionedJid' AS mentioned
+             m.key, m."pushName", m."messageType", m."messageTimestamp",
+             ${messageContent(sql)}, ${isDeleted(sql)} AS deleted
       FROM "Message" m
       WHERE m."instanceId" = ${instanceId}
         AND m.key->>'remoteJid' = ANY(${[...jids]}::text[])
         AND m.key->>'id' = ANY(${[...messageIds]}::text[])
-      ORDER BY m.key->>'id', ${bestNamed(sql)} DESC, m."messageTimestamp" DESC, m.id
+      ORDER BY m.key->>'id', deleted DESC, ${bestNamed(sql)} DESC, m."messageTimestamp" DESC, m.id
     `)
   }
   catch (error) {
@@ -2027,6 +2070,29 @@ function bodyMatchesAll(sql: Sql, terms: readonly string[]) {
 }
 
 /**
+ * Deleted for everyone, over `m`. Never null.
+ *
+ * automata-whatsapp-server writes both marks, but production has rows with only
+ * the one in `key`, so either counts. Stock Evolution 2.3.7 marks no deletion it
+ * receives, so there a deleted message still reads as an ordinary one.
+ */
+function isDeleted(sql: Sql) {
+  return sql`(COALESCE(m.status, '') = 'DELETED' OR COALESCE(m.key->>'deleted', '') = 'true')`
+}
+
+/**
+ * The select-list columns `message` and `mentioned`, both null on a deleted
+ * message. Servers from 3.6.12 wipe a deleted message's content; rows deleted
+ * before that keep it until the operator runs the server's wipe script, so it is
+ * withheld here, in SQL, and no caller has to remember to.
+ */
+function messageContent(sql: Sql) {
+  return sql`
+    CASE WHEN ${isDeleted(sql)} THEN NULL ELSE m.message END AS message,
+    CASE WHEN ${isDeleted(sql)} THEN NULL ELSE m."contextInfo"->'mentionedJid' END AS mentioned`
+}
+
+/**
  * Which row of a duplicate set to keep — as a select-list expression, aliased
  * `named`, because `DISTINCT ON` will not sort on anything the select list does
  * not carry. The same reason `m.id` is selected as `"rowId"`: it is the final
@@ -2130,8 +2196,9 @@ export interface MessageKey {
 }
 
 interface MessagePageRow extends MessageRecord {
-  /** `COUNT(*) OVER ()`. A bigint, so it arrives as a string. */
+  /** Window counts over the range. Bigints, so they arrive as strings. */
   total: string | number
+  deletedTotal: string | number
 }
 
 interface MessageRow {
