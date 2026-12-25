@@ -221,7 +221,13 @@ async function confirm() {
           (Standard Webhooks signatures). You can skip it if your URL checks a
           header instead.
         </p>
-        <DialogFooter>
+        <DialogFooter class="sm:items-center">
+          <a
+            href="https://www.getautomata.app/docs/webhooks#verify-the-signing-secret"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground sm:mr-auto"
+          >Not sure how to use this?</a>
           <Button @click="secret = ''">
             Done
           </Button>
