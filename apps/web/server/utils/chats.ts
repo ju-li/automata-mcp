@@ -86,14 +86,22 @@ export interface ChatMessage {
   type?: string
   text?: string
   /**
-   * The `id` of the message this one edits, when it is an edit.
+   * The `id` of the message this one edits, when the edit is its own record.
    *
-   * WhatsApp delivers an edit as its own record and never rewrites the original,
-   * so history holds both: this row with the new text, and an earlier row that
-   * still reads as it did before. Nothing merges the pair — read them as one
-   * message that changed, not as two. The target may not be on this page.
+   * Only an edit that came with imported history is: this row has the new text,
+   * and an earlier row still reads as it did before. Nothing merges the pair —
+   * read them as one message that changed, not as two. The target may not be on
+   * this page. An edit made while the account is connected leaves no such pair:
+   * Evolution (stock and ours) rewrites the original row, text and
+   * `messageTimestamp` both, so that message carries its new wording at the time
+   * of the edit.
    */
   editOf?: string
+  /**
+   * Deleted for everyone. Only its place is given: no text, no file, whether or
+   * not the row still holds them (`messageContent` in `evolution-db.ts`).
+   */
+  deleted?: true
   /**
    * Content that exists and this server cannot render, named rather than left
    * blank. `text` is absent whenever this is set.
@@ -648,6 +656,8 @@ export interface MessageQuery {
    * out; see `read-messages`.
    */
   includeReactions?: boolean
+  /** Return deleted messages as placeholders (`ChatMessage.deleted`). Otherwise left out and counted. */
+  includeDeleted?: boolean
   /** Only messages strictly after this one, oldest first (`listMessagesPage`'s `after`). */
   after?: { ts: number, id: string }
 }
@@ -703,6 +713,12 @@ export interface MessagePage {
    * instead of reaching for `?? 0`.
    */
   protocolMessagesExcluded: number
+  /**
+   * Deleted messages left out, over the whole range like `total` and not part of
+   * it. Absent when there were none, when they were asked for, and when an empty
+   * page past the first left nothing to count from.
+   */
+  deletedExcluded?: number
 }
 
 /**
@@ -727,15 +743,16 @@ export async function listMessages(
   chat: readonly [string, ...string[]],
   query: MessageQuery = {},
 ): Promise<MessagePage> {
-  const { limit = 50, page = 1, since, until, includeReactions = true, after } = query
+  const { limit = 50, page = 1, since, until, includeReactions = true, includeDeleted = false, after } = query
 
-  const { records, hasMore, total } = await listMessagesPage(instance, {
+  const { records, hasMore, total, deletedExcluded } = await listMessagesPage(instance, {
     jids: chat,
     limit,
     page,
     since,
     until,
     includeReactions,
+    includeDeleted,
     after,
   })
   // Newest first, or oldest first after a cursor.
@@ -764,6 +781,7 @@ export async function listMessages(
       type: content.type ?? undefined,
       text: previewOf(content.payload),
       editOf: content.editOf,
+      deleted: row.deleted,
       unreadable: content.unreadable,
       media: mediaOfNode(mediaNodeOf(content.payload)),
       // The `contextInfo` column stays authoritative — see `MessageRow.mentioned`
@@ -789,6 +807,7 @@ export async function listMessages(
       type: draft.type,
       text: directory ? applyMentions(draft.text, draft.mentioned, directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
+      ...(draft.deleted && { deleted: true as const }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
       ...mediaFields(draft.media),
     })),
@@ -801,6 +820,7 @@ export async function listMessages(
     ...(newest && { newest }),
     total,
     protocolMessagesExcluded,
+    ...(deletedExcluded && { deletedExcluded }),
   }
 }
 
@@ -917,6 +937,7 @@ export async function shapeAccountMessages(
       type: content.type ?? undefined,
       text: previewOf(content.payload),
       editOf: content.editOf,
+      deleted: row.deleted,
       unreadable: content.unreadable,
       media: mediaOfNode(mediaNodeOf(content.payload)),
       caption: mediaNodeOf(content.payload)?.node.caption,
@@ -942,6 +963,7 @@ export async function shapeAccountMessages(
       type: draft.type,
       text: names.directory ? applyMentions(draft.text, draft.mentioned, names.directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
+      ...(draft.deleted && { deleted: true as const }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
       ...mediaFields(draft.media),
       ...(typeof draft.caption === 'string' && draft.caption && {

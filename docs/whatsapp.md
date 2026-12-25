@@ -280,14 +280,19 @@ What the fork changes, and why we run it:
   - **A message deleted for everyone loses its content** (3.6.12). The row
     stays, marked deleted, without text, caption, media or quoted message. It
     applies to deletions received live and to ones found in imported history,
-    and only when the author or a group admin deleted it. Reads still list the
-    message, with no text; searches no longer find it, and its file can't be
-    downloaded or forwarded. Before, the content stayed readable.
+    and only when the author or a group admin deleted it. Searches
+    don't find it, and its file can't be downloaded or forwarded.
+    `read-messages` leaves it out and counts it in `deletedExcluded`, unless
+    called with `includeDeleted: true`, which returns a placeholder without
+    text. The dashboard's Messages table shows it as `[deleted]`.
   - **Messages deleted before the update keep their content** until you run
     `prisma/scripts/wipe-deleted-messages.postgresql.sql` from the
     [server's repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server/blob/v3.6.13/prisma/scripts/wipe-deleted-messages.postgresql.sql)
     on the Evolution database. It is optional and **can't be undone**: take a
-    backup first.
+    backup first. The app hides that content in reads, searches and downloads
+    either way; a chat's last-message preview in `list-chats` can still show it.
+  - **Stock Evolution 2.3.7 doesn't mark the deletions it receives**, so on such
+    a server a deleted message still reads as an ordinary one.
   - **Messages no longer overwrite contact names** (3.6.12). Sending a message
     erased the contact's name, a received one replaced an address-book name,
     and a group was renamed after whoever spoke last. Names already lost come

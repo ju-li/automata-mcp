@@ -32,8 +32,8 @@ export async function findWhatsappMedia(auth: WhatsappAuth, jid: string, message
 
 /**
  * The stored row of `messageId`, looked up inside `jid` only: 403 for a chat
- * out of scope, 404 for no such message in it. Asserts `jid` first; adds the
- * same person's other JID only if the token reaches it too.
+ * out of scope, 404 for no such message in it, or one that was deleted. Asserts
+ * `jid` first; adds the same person's other JID only if the token reaches it too.
  */
 export async function findScopedMessage(auth: WhatsappAuth, jid: string, messageId: string): Promise<StoredMessage> {
   const links = await lidLinks(auth.instance)
@@ -44,6 +44,12 @@ export async function findScopedMessage(auth: WhatsappAuth, jid: string, message
     throw createError({
       statusCode: 404,
       message: `No message with id ${messageId} in this chat. Pass a message id exactly as read-messages returned it, with the same jid.`,
+    })
+  }
+  if (row.deleted) {
+    throw createError({
+      statusCode: 404,
+      message: 'This message was deleted for everyone, so its content is not available.',
     })
   }
   return row
