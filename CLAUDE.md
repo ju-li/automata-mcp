@@ -413,6 +413,7 @@ Full rules: `docs/internals/whatsapp-state.md`. **Read before touching** `getIns
 
 - `state` from live `connectionState`, never `fetchInstances` column; `unknown` when live read fails. Counts from SQL, never request-path scans of large accounts.
 - `sessionLost` = `isSessionLost()`, one rule for stock and fork.
+- Live `open` just after our own logout may be old session (`openIsFromBeforeLogout()`) — reads `connecting`, never clears `logged_out_at`.
 - Never send `POST /instance/restart`. Every `connect` in `close` claims `connect_hold_until` first. QR poll never runs against lost session. Evolution 200 with `{ error: true }` = failure.
 - `flapping` from `"Instance"."updatedAt"` churn; `stalled` from socket evidence (definitive Baileys texts or unacked sends, never webhook payload). Both → restart-Evolution wording, never Reconnect.
 - `lastInboundAt` = the one read for "still receiving".
