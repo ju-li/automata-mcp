@@ -2,7 +2,9 @@
 
 A WhatsApp or Telegram connection that stops working emails everyone who can
 reach it, and emails them again once it recovers. Always on, no setting; it needs SMTP
-on the web service (`NUXT_SMTP_*` and `NUXT_MAIL_FROM`). With `NUXT_PUBLIC_APP_URL`
+on the web service (`NUXT_SMTP_*` and `NUXT_MAIL_FROM`; optionally a backup
+server in `NUXT_SMTP_FALLBACK_*`, tried when the first fails — see
+`.env.example`). With `NUXT_PUBLIC_APP_URL`
 set, each mail links to the connection. Without `NUXT_WEBHOOK_URL` no
 per-connection Evolution webhook is registered and WhatsApp alerts arrive only
 as fast as the five-minute sweep (Telegram's URL is set separately, below); set `NUXT_WEBHOOK_SECRET` too, which both the Evolution and

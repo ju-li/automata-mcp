@@ -494,3 +494,42 @@ export function appConnectedEmail(p: {
     ],
   }, brand)
 }
+
+// ── 12 · a webhook stopped sending (to whoever manages the connection) ─────
+
+export function webhookStoppedEmail(p: {
+  connectionName: string
+  orgName: string
+  /** Host only: a webhook URL's path can be a secret. */
+  host: string
+  /**
+   * `failing`: about a day with no success. `gone`: the endpoint answered 410.
+   * `creator_lost_access`: whoever set it up no longer manages the connection.
+   */
+  reason: 'failing' | 'gone' | 'creator_lost_access'
+  /** The connection's page. Absent without `NUXT_PUBLIC_APP_URL`. */
+  url?: string
+}, brand: EmailBrand): RenderedEmail {
+  const connection = nameOr(p.connectionName, 'a connection')
+  const org = nameOr(p.orgName, 'your organization')
+  const why = {
+    failing: 'It hasn’t accepted a single message for about a day, so we turned the webhook off.',
+    gone: 'It answered “410 Gone”, which asks us to stop, so we turned the webhook off.',
+    creator_lost_access: 'The person who set it up no longer manages this connection, so we paused the webhook.',
+  }[p.reason]
+  return renderEmail({
+    subject: `A webhook on ${connection} stopped`,
+    preview: 'New messages are no longer being sent to it.',
+    reason: `You’re getting this because you manage ${connection} in ${org} on Automata.`,
+    blocks: [
+      eyebrow('Webhook stopped'),
+      heading(`A webhook on ${connection} stopped.`),
+      lead(`New messages are no longer being sent. ${why}`),
+      body('Endpoint: ', { strong: nameOr(p.host, 'unknown') }),
+      p.url && button('Open the connection', p.url),
+      p.url && pasteLink('Button not working? Paste this link into your browser:', p.url),
+      divider(),
+      secondary('The connection itself and its connected AIs aren’t affected.'),
+    ],
+  }, brand)
+}

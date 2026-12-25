@@ -11,6 +11,7 @@ import {
   newBodyProbeForms,
 } from './imap-body-search'
 import type { BodyProbeOutcome, BodyProbeSearch, BodySearchJudgement } from './imap-body-search'
+import { decodeCharset, decodeTransferEncoding } from './imap-body-store'
 
 /**
  * Everything that speaks IMAP to a user's mail server: opening a connection,
@@ -461,7 +462,18 @@ async function inFolder<T>(
   const lock = await client.getMailboxLock(path, { readOnly: true, acquireTimeout: 20_000 })
   try {
     const mailbox = client.mailbox
-    if (uidvalidity !== undefined && mailbox && String(mailbox.uidValidity) !== uidvalidity) {
+    const current = uidValidityOf(mailbox)
+    if (uidvalidity !== undefined && mailbox && current === undefined) {
+      // #432: nothing to check the stored id against, so it may name any
+      // message. Refused rather than guessed; not 410, the id may be fine.
+      throw createError({
+        statusCode: 502,
+        message: `The mail server did not report the folder "${path}"'s UIDVALIDITY, so this email id cannot be `
+          + 'checked against it. Try again later.',
+        data: { code: 'no_uidvalidity' },
+      })
+    }
+    if (uidvalidity !== undefined && mailbox && current !== uidvalidity) {
       throw createError({
         statusCode: 410,
         message: `The mail server renumbered the folder "${path}" since it was synced, so this email id no longer `
@@ -584,16 +596,104 @@ export async function fetchMessageBody(instance: AppInstance, ref: StoredMessage
   const source = ref.textPart ? 'text' : 'html'
 
   return await withFolder(instance, ref.folderPath, ref.uidvalidity, 'fetch the message body', async (client) => {
-    const download = await client.download(ref.uid, part, { uid: true, maxBytes: BODY_MAX_BYTES })
-    if (!download.content) {
+    const body = await downloadTextPart(client, ref.uid, part, source, BODY_MAX_BYTES)
+    if (!body) {
       throw createError({ statusCode: 410, message: 'This message is no longer on the mail server.' })
     }
-    const { buffer, cut } = await collect(download.content, BODY_MAX_BYTES)
-    const raw = buffer.toString('utf8')
-    // Synchronous on the shared event loop: html-text.ts keeps it linear.
-    const text = source === 'html' ? htmlToText(raw) : raw
-    return { text: text.replace(/\0/g, '').replace(/\r\n/g, '\n'), source, cutAtSource: cut }
+    return { text: body.text, source, cutAtSource: body.cut }
   })
+}
+
+/**
+ * One body part as text, on a client already inside the message's folder:
+ * `client.download` is BODY.PEEK (never marks the message read) and decodes
+ * the transfer encoding and charset; HTML is converted. Undefined when the
+ * server no longer has the message. Shared by `read-email` and the sync's
+ * email text storage (imap-sync.ts), so both read a message the same way.
+ */
+export async function downloadTextPart(
+  client: ImapFlow,
+  uid: string | number,
+  part: string,
+  source: 'text' | 'html',
+  maxBytes: number,
+): Promise<{ text: string, cut: boolean } | undefined> {
+  const download = await client.download(String(uid), part, { uid: true, maxBytes })
+  if (!download.content) return undefined
+  const { buffer, cut } = await collect(download.content, maxBytes)
+  return { text: partText(buffer.toString('utf8'), source), cut }
+}
+
+/** A decoded part as plain text. Synchronous on the shared event loop: html-text.ts keeps it linear. */
+function partText(raw: string, source: 'text' | 'html'): string {
+  const text = source === 'html' ? htmlToText(raw) : raw
+  return text.replace(/\0/g, '').replace(/\r\n/g, '\n')
+}
+
+/** One message's text part to fetch, for `downloadTextParts`. */
+export interface TextPartRequest {
+  uid: number
+  part: string
+  source: 'text' | 'html'
+}
+
+/**
+ * Many messages' text parts in a handful of round trips, on a client already
+ * inside their folder — what the sync's email text storage uses (#331).
+ * `downloadTextPart` costs one or two round trips per message (imapflow's
+ * `download` asks for BODYSTRUCTURE first, then the part), which against a
+ * slow server made storing a mailbox take more than an hour.
+ *
+ * One FETCH of every message's BODYSTRUCTURE, for each part's transfer
+ * encoding and charset; then one FETCH per section name of the parts
+ * themselves, each `BODY.PEEK[…]<0.maxBytes>` — never marks a message read,
+ * and at most `maxBytes` of each crosses the wire from a server that honours
+ * partial fetches (a server that sends more is cut to it here; `openImap`'s
+ * literal cap bounds what it may send at all). The bytes are decoded the way
+ * imapflow's download decodes them (imap-body-store.ts), HTML converted.
+ * A non-multipart message's part `1` is fetched as `TEXT`, as imapflow does.
+ *
+ * Answers by UID; a message missing from the answer was not handed over
+ * (expunged since, or a part the server would not send) and is the caller's
+ * to retry one at a time. Nothing is done on the connection while a FETCH is
+ * still streaming — the decoding is synchronous.
+ */
+export async function downloadTextParts(
+  client: ImapFlow,
+  requests: TextPartRequest[],
+  maxBytes: number,
+): Promise<Map<number, { text: string }>> {
+  const out = new Map<number, { text: string }>()
+  if (!requests.length) return out
+  const byUid = new Map(requests.map(request => [request.uid, request]))
+
+  const meta = new Map<number, { section: string, encoding?: string, charset?: string }>()
+  for await (const message of client.fetch(requests.map(r => r.uid), { uid: true, bodyStructure: true }, { uid: true })) {
+    const request = byUid.get(message.uid)
+    const node = request && partNode(message.bodyStructure, request.part)
+    if (!request || !node) continue
+    const single = !message.bodyStructure?.childNodes?.length
+    meta.set(message.uid, {
+      section: single && request.part === '1' ? 'text' : request.part.toLowerCase(),
+      encoding: node.encoding,
+      charset: node.parameters?.charset,
+    })
+  }
+
+  const bySection = new Map<string, number[]>()
+  for (const [uid, { section }] of meta) bySection.set(section, [...(bySection.get(section) ?? []), uid])
+  for (const [section, uids] of bySection) {
+    const query = { uid: true, bodyParts: [{ key: section, start: 0, maxLength: maxBytes }] }
+    for await (const message of client.fetch(uids, query, { uid: true })) {
+      const request = byUid.get(message.uid)
+      const part = meta.get(message.uid)
+      const raw = message.bodyParts?.get(section)
+      if (!request || !part || !raw) continue
+      const decoded = decodeCharset(decodeTransferEncoding(raw.subarray(0, maxBytes), part.encoding), part.charset)
+      out.set(message.uid, { text: partText(decoded, request.source) })
+    }
+  }
+  return out
 }
 
 export interface FetchedAttachment {
@@ -760,8 +860,9 @@ export async function searchMessageBodies(
     try {
       lock = await client.getMailboxLock(folder.path, { readOnly: true, acquireTimeout: 10_000 })
       const mailbox = client.mailbox
-      if (folder.uidvalidity !== undefined && mailbox && String(mailbox.uidValidity) !== folder.uidvalidity) {
-        // Renumbered since the sync: its UIDs would join to the wrong rows.
+      if (folder.uidvalidity !== undefined && mailbox && uidValidityOf(mailbox) !== folder.uidvalidity) {
+        // Renumbered since the sync, or no UIDVALIDITY to tell (#432): its
+        // UIDs could join to the wrong rows.
         result.skipped.push(folder.path)
         continue
       }
@@ -829,7 +930,8 @@ export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCan
   const lock = await client.getMailboxLock(folderPath, { readOnly: true, acquireTimeout: 30_000 })
   try {
     const mailbox = client.mailbox
-    const current = candidates.filter(c => c.folderPath === folderPath && mailbox && c.uidvalidity === String(mailbox.uidValidity))
+    const uidvalidity = uidValidityOf(mailbox)
+    const current = uidvalidity === undefined ? [] : candidates.filter(c => c.folderPath === folderPath && c.uidvalidity === uidvalidity)
     if (!current.length) return { verdict: 'unknown', outcomes: [] }
 
     // Plain transfer encodings first (see bodyProbeEncodingRank). A UID the
@@ -887,18 +989,91 @@ export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCan
   }
 }
 
-/** The transfer encoding of `part`, as `messagePartsOf` numbers parts. */
-function partEncoding(structure: MessageStructureObject | undefined, part: string): string | undefined {
+/** Newest INBOX messages a test looks through for ones with a text part. */
+const TEST_PROBE_SCAN = 20
+/** A test runs while someone waits on the setup screen: cut off past this. */
+const TEST_PROBE_DEADLINE_MS = 45_000
+
+/**
+ * Whether the server searches message text, asked before anything is synced:
+ * the "Test connection" step right after a mailbox is added
+ * (`testMailBodySearch` in imap-sync.ts). The probe is `probeBodySearch`'s,
+ * rules and all; only the candidates differ — the newest INBOX messages read
+ * live (envelope and BODYSTRUCTURE), not synced rows, so the answer comes in
+ * seconds rather than after the first sync has worked through INBOX.
+ *
+ * On a connection of its own, closed after, and cut off at
+ * `TEST_PROBE_DEADLINE_MS` however the server answers. Throws when the server
+ * can't be reached or drops the connection; the caller says so.
+ */
+export async function probeBodySearchNow(target: ImapTarget): Promise<BodyProbeReport> {
+  const abort = new AbortController()
+  let client: ImapFlow | undefined
+  let cutOff = false
+  const watchdog = setTimeout(() => {
+    cutOff = true
+    abort.abort()
+    client?.close()
+  }, TEST_PROBE_DEADLINE_MS)
+  try {
+    client = await openImap(target, undefined, { signal: abort.signal })
+    if (client.capabilities.has('X-GM-EXT-1')) return { verdict: 'supported', form: 'gmail', outcomes: [] }
+
+    const candidates: BodyProbeCandidate[] = []
+    const lock = await client.getMailboxLock('INBOX', { readOnly: true, acquireTimeout: 30_000 })
+    try {
+      const uidvalidity = uidValidityOf(client.mailbox)
+      const exists = client.mailbox ? client.mailbox.exists : 0
+      if (uidvalidity === undefined || !exists) return { verdict: 'unknown', outcomes: [] }
+      const range = `${Math.max(1, exists - TEST_PROBE_SCAN + 1)}:*`
+      for await (const message of client.fetch(range, { uid: true, envelope: true, bodyStructure: true })) {
+        const textPart = messagePartsOf(message.bodyStructure).textPart
+        if (!textPart) continue
+        const envelope = message.envelope
+        const people = [...(envelope?.from ?? []), ...(envelope?.to ?? []), ...(envelope?.cc ?? [])]
+        candidates.push({
+          folderPath: 'INBOX',
+          uidvalidity,
+          uid: message.uid,
+          textPart,
+          headers: [envelope?.subject ?? '', ...people.flatMap(a => [a.name ?? '', a.address ?? ''])],
+        })
+      }
+    }
+    finally {
+      lock.release()
+    }
+    // Newest first, as the sync's candidates are.
+    candidates.reverse()
+    return await probeBodySearch(client, candidates)
+  }
+  catch (cause) {
+    if (cutOff) throw openTimedOut(target)
+    throw cause
+  }
+  finally {
+    clearTimeout(watchdog)
+    if (client) await closeImap(client)
+  }
+}
+
+/** The leaf numbered `part`, as `messagePartsOf` numbers parts. */
+function partNode(structure: MessageStructureObject | undefined, part: string): MessageStructureObject | undefined {
   if (!structure) return undefined
-  const visit = (node: MessageStructureObject, root: boolean): string | undefined => {
+  const visit = (node: MessageStructureObject, root: boolean): MessageStructureObject | undefined => {
     if (node.childNodes?.length) {
       for (const child of node.childNodes) {
         const found = visit(child, false)
-        if (found !== undefined) return found
+        if (found) return found
       }
       return undefined
     }
-    return (node.part ?? (root ? '1' : undefined)) === part ? node.encoding ?? '' : undefined
+    return (node.part ?? (root ? '1' : undefined)) === part ? node : undefined
   }
-  return visit(structure, true) || undefined
+  return visit(structure, true)
+}
+
+/** The transfer encoding of `part`, as `messagePartsOf` numbers parts. */
+function partEncoding(structure: MessageStructureObject | undefined, part: string): string | undefined {
+  return partNode(structure, part)?.encoding || undefined
 }

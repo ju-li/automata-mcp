@@ -1273,4 +1273,167 @@ export const APP_MIGRATIONS: AppMigration[] = [
       CREATE INDEX IF NOT EXISTS mail_messages_tokens_idx ON app.mail_messages USING gin (search_tokens);
     `,
   },
+  {
+    name: '0040_mail_folder_unsyncable',
+    sql: /* sql */ `
+      -- A folder the server selects without a UIDVALIDITY (#432: QQ Mail's
+      -- parent "Other folders"). RFC 3501 6.3.1: no UIDVALIDITY means the
+      -- server keeps no persistent UIDs, so nothing synced from it could be
+      -- verified later. The sync records why and leaves the folder alone,
+      -- rather than failing the connection's every run; cleared the run the
+      -- server reports one.
+      ALTER TABLE app.mail_folders
+        ADD COLUMN IF NOT EXISTS unsyncable text CHECK (unsyncable IN ('no_uidvalidity'));
+    `,
+  },
+  {
+    name: '0041_mail_bodies',
+    sql: /* sql */ `
+      -- Email text stored so it can be searched (#331), only for connections
+      -- whose owner turned it on (mail_sync_state.store_bodies). One row per
+      -- synced message the sync has looked at: state 'stored' holds the text
+      -- sealed like the headers (message-crypto.ts) in body_enc and its blind
+      -- index (tag 'b', over subject and text) in body_tokens; 'empty' (no
+      -- text part), 'failed' (the server would not hand it over) and
+      -- 'evicted' (dropped to stay under the organization's limit) hold
+      -- nothing and keep the message from being fetched again every run.
+      --
+      -- body_bytes = what the row counts against the organization's storage
+      -- (sealed bytes + 8 per token), so a usage sum never reads body_enc.
+      -- received_at is the message's, copied so dropping the oldest needs no
+      -- join. The foreign key cascades from the message row: a renumbered
+      -- folder, an expunged message, another mailbox's credentials and a
+      -- deleted connection all take the text with them.
+      CREATE TABLE app.mail_bodies (
+        instance_id text NOT NULL,
+        folder_path text NOT NULL,
+        uid         bigint NOT NULL,
+        state       text NOT NULL CHECK (state IN ('stored', 'empty', 'failed', 'evicted')),
+        body_enc    bytea,
+        body_tokens bigint[] NOT NULL DEFAULT '{}',
+        body_bytes  integer NOT NULL DEFAULT 0,
+        received_at timestamptz NOT NULL,
+        stored_at   timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (instance_id, folder_path, uid),
+        FOREIGN KEY (instance_id, folder_path, uid)
+          REFERENCES app.mail_messages (instance_id, folder_path, uid) ON DELETE CASCADE,
+        CHECK ((state = 'stored') = (body_enc IS NOT NULL))
+      );
+      CREATE INDEX mail_bodies_tokens_idx ON app.mail_bodies USING gin (body_tokens);
+      CREATE INDEX mail_bodies_stored_idx ON app.mail_bodies (instance_id, received_at) WHERE state = 'stored';
+
+      -- The owner's switch, per connection. Off: nothing is fetched or kept.
+      ALTER TABLE app.mail_sync_state ADD COLUMN store_bodies boolean NOT NULL DEFAULT false;
+
+      -- How much an organization may store, in bytes; NULL = unlimited. Named
+      -- for what it is, not its first use: stored email text (body_bytes
+      -- summed over its connections) is all that counts against it today.
+      -- Written by the cloud service only, like the other max_ columns.
+      ALTER TABLE app.organizations ADD COLUMN max_storage_bytes bigint;
+      ALTER TABLE app.entitlement_defaults ADD COLUMN max_storage_bytes bigint;
+    `,
+  },
+  {
+    name: '0042_webhooks',
+    sql: /* sql */ `
+      -- Outgoing webhooks (#272): new messages on a connection, posted to a URL
+      -- its manager chose. See server/utils/webhooks.ts.
+      --
+      -- Belongs to the connection, not to an MCP token. created_by decides
+      -- whether it may still send (the creator must still manage the
+      -- connection), so losing the user stops it rather than deleting it.
+      CREATE TABLE app.webhooks (
+        id             text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        instance       text NOT NULL REFERENCES app.instances (id) ON DELETE CASCADE,
+        created_by     text REFERENCES app.users (id) ON DELETE SET NULL,
+        url            text NOT NULL CHECK (length(url) BETWEEN 1 AND 2000),
+        -- Chats (later: mail folders) that send. NULL = every one; an empty
+        -- list is refused, since it would read as "all" to a careless caller.
+        sources        text[] CHECK (sources IS NULL OR cardinality(sources) > 0),
+        text_only      boolean NOT NULL DEFAULT false,
+        include_text   boolean NOT NULL DEFAULT true,
+        -- Secrets, in clear like the credentials on app.instances.
+        signing_secret text NOT NULL,
+        header_name    text,
+        header_value   text,
+        status         text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'disabled')),
+        status_reason  text CHECK (status_reason IN ('user', 'creator_lost_access', 'failing', 'gone')),
+        -- Only messages newer than this are sent: set at creation and again
+        -- when a stopped webhook is turned back on.
+        starts_at      timestamptz NOT NULL DEFAULT now(),
+        -- First failure since the last success. NULL = healthy.
+        failing_since  timestamptz,
+        last_delivered_at timestamptz,
+        -- One sender at a time across replicas. lease_id says whose lease.
+        lease_id       text,
+        lease_until    timestamptz,
+        created        timestamptz NOT NULL DEFAULT now(),
+        updated        timestamptz NOT NULL DEFAULT now(),
+        CHECK ((header_name IS NULL) = (header_value IS NULL))
+      );
+      CREATE INDEX webhooks_instance_idx ON app.webhooks (instance);
+
+      -- One event for one webhook: the queue, the delivery log, and the record
+      -- that stops the same message being queued twice. Holds ids only, never
+      -- message content, which is read when it is sent.
+      --
+      -- event_key is unique within the connection and built per kind (a
+      -- Telegram message id is unique only inside its chat).
+      CREATE TABLE app.webhook_deliveries (
+        id              text PRIMARY KEY DEFAULT 'evt_' || replace(gen_random_uuid()::text, '-', ''),
+        webhook         text NOT NULL REFERENCES app.webhooks (id) ON DELETE CASCADE,
+        event_type      text NOT NULL,
+        event_key       text NOT NULL,
+        source          text NOT NULL,
+        message_id      text NOT NULL,
+        occurred_at     timestamptz NOT NULL,
+        status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed', 'skipped')),
+        attempts        integer NOT NULL DEFAULT 0,
+        next_attempt_at timestamptz NOT NULL DEFAULT now(),
+        last_status     integer,
+        last_error      text,
+        delivered_at    timestamptz,
+        created         timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (webhook, event_key)
+      );
+      CREATE INDEX webhook_deliveries_due_idx ON app.webhook_deliveries (webhook, next_attempt_at) WHERE status = 'pending';
+      CREATE INDEX webhook_deliveries_created_idx ON app.webhook_deliveries (created);
+
+      -- How many webhooks an organization may run; NULL = unlimited. Written by
+      -- the cloud service only, like the other max_ columns.
+      ALTER TABLE app.organizations ADD COLUMN max_webhooks integer CHECK (max_webhooks >= 0);
+      ALTER TABLE app.entitlement_defaults ADD COLUMN max_webhooks integer CHECK (max_webhooks >= 0);
+    `,
+  },
+  {
+    name: '0043_webhook_scans',
+    sql: /* sql */ `
+      -- Where detection of new messages got to on a connection with outgoing
+      -- webhooks (#272). See server/utils/webhook-detect.ts.
+      CREATE TABLE app.webhook_scans (
+        instance   text PRIMARY KEY REFERENCES app.instances (id) ON DELETE CASCADE,
+        -- Everything sent before this has been looked at once.
+        scanned_to timestamptz NOT NULL,
+        -- Last time the whole look-back was read again, for messages that
+        -- arrived long after they were sent.
+        deep_at    timestamptz NOT NULL DEFAULT now(),
+        -- When a sweep last took this connection, so replicas share the work.
+        claimed_at timestamptz
+      );
+    `,
+  },
+  {
+    name: '0044_webhook_log_index',
+    sql: /* sql */ `
+      -- The newest deliveries of one webhook, as its page lists them.
+      CREATE INDEX webhook_deliveries_recent_idx ON app.webhook_deliveries (webhook, created DESC);
+    `,
+  },
+  {
+    name: '0045_webhook_file_links',
+    sql: /* sql */ `
+      -- Hours a file's download link in a webhook's payload works. NULL = no links.
+      ALTER TABLE app.webhooks ADD COLUMN file_url_hours integer CHECK (file_url_hours BETWEEN 1 AND 24);
+    `,
+  },
 ]

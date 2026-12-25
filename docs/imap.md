@@ -42,12 +42,12 @@ The connection is a hybrid:
 | Folders, date, read/flagged state, size | Synced every two minutes | Yes |
 | Sender, recipients, subject, threading ids | Synced every two minutes | Yes, **encrypted** — about 1 KB per email in all |
 | Attachment names, types and sizes | Synced, from the message structure | Yes, **encrypted** |
-| Email body | Fetched from the mail server when `read-email` asks | **No** |
+| Email body | Fetched from the mail server when `read-email` asks | **No** — unless you turn on [Store email text on server](#searching-inside-emails-storing-email-text), then its text, **encrypted** |
 | Attachment content | Fetched from the mail server when `get-email-attachment` asks | **No** — not in the database, not on disk |
-| Searching inside email text | Passed to the mail server's own search | No |
+| Searching inside email text | Passed to the mail server's own search, or the stored text when storage is on | Only with Store email text on server |
 
 Storage therefore stays small whatever your mail weighs, and the bodies and
-files stay on your mail server. Reading through this connection opens folders
+files stay on your mail server unless you choose otherwise. Reading through this connection opens folders
 read-only and fetches with `BODY.PEEK`, so **reading an email does not mark it
 read** in your mail client.
 
@@ -81,6 +81,11 @@ the app database and its backups.
 - **A folder the server renumbers** (its UIDVALIDITY changes, as when a folder is
   deleted and recreated) is synced again from scratch. An email id issued before
   that answers "list the folder again" rather than returning a different message.
+- **A folder the server gives no UIDVALIDITY** (QQ Mail's "Other folders" parent
+  does this) is listed as not synced, with that reason, and the rest of the
+  mailbox syncs normally. Without it the server promises no stable message ids,
+  so nothing read from the folder could be matched to the right email later. It
+  is synced as soon as the server reports one.
 - **One email in several folders** — Gmail labels work this way — is listed once,
   with every folder in `folders`.
 - **An email whose headers cannot be stored** (malformed text the database
@@ -156,10 +161,62 @@ server is ignoring the search. The result:
 | `unknown` | Not checked yet, or the check could not decide | Server search, as before |
 
 Nothing from the checked emails is stored or logged — only the verdict. Gmail is
-`supported` without checking. The check runs again every 30 days (a day after
-one that could not decide), whenever **Sync now** is pressed, and after the
-credentials change to another mailbox. `get-mailbox-status` reports the verdict,
-and the connection's page warns when it is `unsupported`.
+`supported` without checking. The check runs first as the **Test connection**
+step right after a mailbox is added (in first-run setup and on **Add a
+connection**): it reads the newest INBOX emails live, so it answers in seconds,
+and when the server can't search inside emails it offers **Store email text on
+server** (below) before you connect an AI; when it can, the step moves straight
+on. The sync checks again every 30 days (a day after one that could not
+decide), whenever **Sync now** is pressed, and after the credentials change to
+another mailbox. `get-mailbox-status` reports the verdict, and the connection's
+page warns when it is `unsupported`.
+
+### Searching inside emails: storing email text
+
+Where the server's own search is not good enough — it can't search at all
+(`unsupported` above), it matches oddly, or you want every folder searched the
+same way — a manager of the connection can turn on **Store email text on
+server** under **Manage** on its page (or in the Test connection step when the
+mailbox is added). The page's warning for an `unsupported` server carries the
+same switch, so a manager can turn it on from the warning itself. While it is
+on, the storage used shows under Manage, with a link to Billing on the hosted
+service; the Billing page shows the organization's total against its plan's
+limit. Then:
+
+- **The sync stores each synced email's text, once, newest first** — up to
+  1,000 emails per run, fetched in batches of 50 (a few IMAP commands per
+  batch), so a mailbox of a few thousand emails is covered within minutes of
+  its headers. The plain-text part is stored, or the
+  HTML part converted to text; never HTML, never attachments. Downloads use
+  `BODY.PEEK`, so nothing is marked read. An email filed in several folders is
+  stored once, and a token scoped to any of those folders finds it. Copies
+  count as one email only when Message-ID, arrival time and size all agree:
+  the sender writes the Message-ID, so an email reusing another's can't borrow
+  its text.
+- **It is encrypted** with the same key as the headers, and searched through
+  the same kind of keyed index, which holds no words
+  ([Encryption at rest](encryption.md)).
+- **`search-emails`' `text` searches the stored text, never the server**, by
+  the same word rules as `from`, `to` and `subject` above, over the subject and
+  the text. The answer says `bodySearch.matching: "stored"` and how many synced
+  emails have their text stored (`storedEmails` of `syncedEmails`), since an
+  email whose text isn't stored yet can't match.
+- **Each email's stored text is capped**: 65,536 characters, and the first
+  10,000 index entries (words and word beginnings). A longer email is
+  searchable by its beginning. `read-email` is unchanged: it always fetches the
+  whole body from the server.
+- **It counts against the organization's storage** on the hosted service:
+  100 MB on Free, 1 GB on Pro, shared by all its email connections (the
+  encrypted text plus its index); Billing shows how much is used. When that is
+  full, **the oldest emails' text is dropped first**, so
+  new mail stays searchable; the page and `get-mailbox-status` say how far back
+  the stored text reaches. Self-hosted deployments have no limit.
+- **Turning it off deletes the stored text** of that connection at once. So do
+  deleting the connection, changing its credentials to another mailbox (which
+  also turns storage off), and a folder the server renumbered.
+
+An email the server would not hand over is not retried; turning storage off
+and on again retries everything.
 
 **Bodies are fetched up to 2 MiB** from the server; a longer one is cut there
 and `read-email` says so.

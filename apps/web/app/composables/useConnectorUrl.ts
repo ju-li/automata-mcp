@@ -32,5 +32,16 @@ export function useConnectorUrl() {
     return `${origin.value}/mcp/${encodeURIComponent(instanceId)}`
   }
 
-  return { origin, connectorUrl, bearerUrl }
+  /**
+   * The page an AI agent fetches to connect itself to this connection
+   * (`server/routes/agent-setup/prompt.md.get.ts`). Carries the connection, its
+   * kind and its server name (`connectorServerName`), never a credential: the
+   * agent signs in with OAuth.
+   */
+  function agentSetupUrl(instanceId: string, kind: InstanceKind, name: string) {
+    const query = new URLSearchParams({ connection: instanceId, kind, name })
+    return `${origin.value}/agent-setup/prompt.md?${query}`
+  }
+
+  return { origin, connectorUrl, bearerUrl, agentSetupUrl }
 }

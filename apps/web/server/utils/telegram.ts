@@ -4,12 +4,13 @@ import type { McpAuth } from './mcp-auth'
 import { assertChatAllowed, type McpScope } from './mcp-scope'
 import type { SendFile } from './send-file'
 import type { TelegramPollInput } from './telegram-poll'
+import { withSentNote, type BridgeSent } from './telegram-sent'
 import { parseTelegramBridges, type DeploymentTelegramBridge } from './telegram-bridges'
 import {
   extraBackendsText,
   findDeploymentBackend,
   memoDeploymentBackends,
-  newSessionBackend,
+  backendsForNewConnections,
   placeOnDeployment,
   type BackendsMemo,
 } from './deployment-backends'
@@ -67,7 +68,7 @@ export function deploymentTelegramBridges(): DeploymentTelegramBridge[] {
   const config = useRuntimeConfig()
   bridgesMemo = memoDeploymentBackends(
     bridgesMemo,
-    { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl },
+    { url: config.telegramUrl, adminKey: config.telegramAdminKey, databaseUrl: config.telegramDatabaseUrl, weight: config.telegramWeight },
     extraBackendsText(config.telegramExtraBridges),
     parseTelegramBridges,
   )
@@ -110,18 +111,24 @@ export function onDeploymentBridge(instance: Pick<AppInstance, 'admin_key' | 'ba
  * never another of ours. A row naming a bridge that is none of ours, with no key
  * of its own, answers undefined rather than being completed from our
  * configuration: sending our admin key to a bridge a user chose would hand them
- * every session on ours. No row at all (creating a connection) means the bridge
- * that takes new connections.
+ * every session on ours. A new connection on one of our bridges takes its
+ * credentials from `deploymentBridgeAdminCredentials` instead, for the bridge
+ * `planNewConnection` picked.
  */
 export function telegramAdminCredentials(
-  server?: Pick<AppInstance, 'base_url' | 'admin_key'>,
+  server: Pick<AppInstance, 'base_url' | 'admin_key'>,
 ): TelegramAdminCredentials | undefined {
-  if (server?.admin_key) {
+  if (server.admin_key) {
     if (!server.base_url) return undefined
     return { baseUrl: server.base_url, adminKey: server.admin_key, userSupplied: true }
   }
+  return deploymentBridgeAdminCredentials(deploymentBridgeOf(server))
+}
 
-  const bridge = server ? deploymentBridgeOf(server) : newSessionBackend(deploymentTelegramBridges())
+/** One of our bridges' own URL and key, or undefined when either is missing. */
+export function deploymentBridgeAdminCredentials(
+  bridge: DeploymentTelegramBridge | undefined,
+): TelegramAdminCredentials | undefined {
   if (!bridge?.url || !bridge.adminKey) return undefined
   return { baseUrl: bridge.url, adminKey: bridge.adminKey, userSupplied: false }
 }
@@ -222,12 +229,6 @@ export type BridgeResolved = {
  */
 const BRIDGE_MEDIA_DEADLINE_MS = 130_000
 
-export type BridgeSent = {
-  chatId: string
-  messageId: number
-  date: string
-}
-
 export type BridgeBackfill = {
   chatId: string
   /** Older messages fetched for this chat so far. */
@@ -290,11 +291,11 @@ export function createTelegramBridge(creds: TelegramCredentials) {
     // count — or, with `channel`, a broadcast channel's history the owner opted
     // in to. The bridge stores it and fetches at backfill's own pace.
     backfill: (chatId: string, channel: boolean) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId, channel } }),
-    send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }),
+    send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }).then(withSentNote),
     sendPoll: (chatId: string, poll: TelegramPollInput) => client<BridgeSent>(`${session}/send-poll`, {
       method: 'POST',
       body: { chatId, ...poll },
-    }),
+    }).then(withSentNote),
     // One photo as base64 in JSON, like every other bridge route; the bridge
     // caps this route's body to fit `MAX_SEND_PHOTO_BYTES`. Longer deadline:
     // the bridge answers only once Telegram has the upload.
@@ -302,14 +303,14 @@ export function createTelegramBridge(creds: TelegramCredentials) {
       method: 'POST',
       body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64') },
       timeout: 90_000,
-    }),
+    }).then(withSentNote),
     // One document (PDF, Office, text), same shape; the bridge caps the body
     // to fit `MAX_SEND_FILE_BYTES`. Older bridge = router 404 (no `code`).
     sendDocument: (chatId: string, file: SendFile, caption: string) => client<BridgeSent>(`${session}/send-document`, {
       method: 'POST',
       body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64') },
       timeout: 120_000,
-    }),
+    }).then(withSentNote),
     // The file as a byte stream, never read here: callers pipe it or read it
     // capped (telegram-media.ts). Metadata comes in the bridge's x-media-* headers.
     media: (chatId: string, messageId: number, maxBytes: number, signal?: AbortSignal) => openMediaStream(client, `${session}/media`, {
@@ -399,31 +400,38 @@ export function telegramNotConfiguredMessage(action?: string): string {
 }
 
 /**
- * Whether this deployment's own bridge can serve Telegram, for the create page
+ * Whether this deployment's own bridges can serve Telegram, for the create page
  * to say so before anyone clicks.
  *
- * `absent` means no default bridge is configured at all; `unconfigured` means it
- * runs without API credentials. Only ever asks the deployment bridge that takes
- * new connections (`NUXT_TELEGRAM_URL`, unless an extra bridge has
- * `newSessions`) — a bridge a user supplied is probed when they create on it,
- * not from here — and only its public `/health`, so no key is sent. A bridge from before credentials became
- * optional answers `{ ok: true }` with no `telegram` field; it could not have
- * started without them, so that reads as ready.
+ * Asks every deployment bridge taking new connections, since a create tries the
+ * next one when the first cannot take it: `ready` when any can. Otherwise
+ * `unconfigured` when one runs without API credentials, `unreachable` when none
+ * answered, and `absent` when no deployment bridge is configured at all. A
+ * bridge a user supplied is probed when they create on it, not from here. Only
+ * the public `/health` is asked, so no key is sent. A bridge from before
+ * credentials became optional answers `{ ok: true }` with no `telegram` field;
+ * it could not have started without them, so that reads as ready.
  */
 export type BridgeReadiness = 'absent' | 'ready' | 'unconfigured' | 'unreachable'
 
 export async function deploymentBridgeReadiness(): Promise<BridgeReadiness> {
-  const creds = telegramAdminCredentials()
-  if (!creds) return 'absent'
-  try {
-    // A signal, not `timeout`, so the body is covered too — see deadline.ts.
-    const health = await $fetch<{ telegram?: unknown }>('/health', { baseURL: creds.baseUrl, retry: 0, signal: AbortSignal.timeout(5_000) })
-    return health?.telegram === 'unconfigured' ? 'unconfigured' : 'ready'
-  }
-  catch (error) {
-    console.error(`[telegram] the deployment bridge for new connections (${newSessionBackend(deploymentTelegramBridges())?.name ?? 'unknown'}) did not answer /health: ${httpStatusOf(error) ?? (error as Error | undefined)?.message}`)
-    return 'unreachable'
-  }
+  const bridges = backendsForNewConnections(deploymentTelegramBridges())
+    .filter(bridge => deploymentBridgeAdminCredentials(bridge))
+  if (!bridges.length) return 'absent'
+
+  const answers = await Promise.all(bridges.map(async (bridge): Promise<BridgeReadiness> => {
+    try {
+      // A signal, not `timeout`, so the body is covered too — see deadline.ts.
+      const health = await $fetch<{ telegram?: unknown }>('/health', { baseURL: bridge.url, retry: 0, signal: AbortSignal.timeout(5_000) })
+      return health?.telegram === 'unconfigured' ? 'unconfigured' : 'ready'
+    }
+    catch (error) {
+      console.error(`[telegram] the deployment bridge "${bridge.name}" for new connections did not answer /health: ${httpStatusOf(error) ?? (error as Error | undefined)?.message}`)
+      return 'unreachable'
+    }
+  }))
+  if (answers.includes('ready')) return 'ready'
+  return answers.includes('unconfigured') ? 'unconfigured' : 'unreachable'
 }
 
 /**

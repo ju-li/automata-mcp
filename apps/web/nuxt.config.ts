@@ -49,6 +49,15 @@ export default defineNuxtConfig({
   },
 
   nitro: {
+    // Required. unimport 7.2's default regex scanner (nitropack 2.14 / Nuxt 4.7)
+    // stops seeing identifiers after a TypeScript generic holding a string-literal
+    // type, e.g. `new Map<string, 'a' | 'b'>()` — every auto-import below such a
+    // line is silently left out, builds and typechecks fine, then throws
+    // `ReferenceError: X is not defined` at runtime (unjs/unimport#602; #456 took
+    // production down that way). The oxc parser reads the code as an AST instead.
+    // scripts/check-free-refs.mjs, run in the Dockerfile build, catches any
+    // auto-import that still goes missing.
+    imports: { parser: 'oxc' },
     experimental: {
       // Required. MCP tool handlers are invoked by the MCP SDK and receive its
       // `RequestHandlerExtra` — not an H3 event. `useEvent()` is the only way to
@@ -67,6 +76,11 @@ export default defineNuxtConfig({
      * service to a single instance or give the sweep a lock first.
      */
     scheduledTasks: {
+      // Outgoing webhooks: messages no hint announced, then whatever is due.
+      // Connections are claimed and webhooks leased, so replicas are fine, and
+      // both bound their own length.
+      '* * * * *': ['webhooks:detect', 'webhooks:deliver'],
+      '17 * * * *': ['webhooks:prune'],
       // Every five minutes so an outage that outlasts the 10-minute grace is
       // mailed soon after it does. Webhook re-registration stays hourly.
       '*/5 * * * *': ['alerts:sweep'],
@@ -112,6 +126,15 @@ export default defineNuxtConfig({
     smtpTls: 'false',
     mailFrom: '',
     mailFromName: 'Automata MCP',
+    // Backup SMTP server (e.g. Resend), tried when the one above refuses or
+    // can't be reached. Optional, and used only while smtpHost is set.
+    // mailFromFallback defaults to mailFrom. See server/utils/mailer.ts.
+    smtpFallbackHost: '',
+    smtpFallbackPort: '587',
+    smtpFallbackUsername: '',
+    smtpFallbackPassword: '',
+    smtpFallbackTls: 'false',
+    mailFromFallback: '',
     // Where a WhatsApp reconnect loop on the deployment's own Evolution server
     // is reported, since only whoever runs that service can end it. Optional:
     // empty sends no operator mail. On the hosted offering, setting it is what
@@ -135,10 +158,14 @@ export default defineNuxtConfig({
     // role behind it must be SELECT-only — see server/utils/evolution-db.ts and
     // docs/whatsapp.md "Reading and searching messages".
     evolutionDatabaseUrl: '',
+    // That server's share of new WhatsApp connections beside the extra servers
+    // below: 1 when unset, 0 takes none. Matters only with extra servers.
+    evolutionWeight: '',
     // More Evolution servers of this deployment, each with its own Redis and
     // Postgres — hosted only; leave unset for a single server. JSON array of
-    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
-    // start. See server/utils/evolution-servers.ts.
+    // { name, url, adminKey, databaseUrl, weight? }; malformed refuses to
+    // start. New connections go to whichever server has the fewest per unit of
+    // weight. See server/utils/evolution-servers.ts.
     evolutionExtraServers: '',
     // What decides whether a WhatsApp connection is looping or stuck when its
     // Evolution server reports its own `health` (the fork from 3.3.0):
@@ -161,10 +188,14 @@ export default defineNuxtConfig({
     // app URL + /api/webhook/telegram; set it where the bridge cannot reach that
     // (in development, http://host.docker.internal:3000/api/webhook/telegram).
     telegramWebhookUrl: '',
+    // That bridge's share of new Telegram connections beside the extra bridges
+    // below: 1 when unset, 0 takes none. Matters only with extra bridges.
+    telegramWeight: '',
     // More bridges of this deployment, each with its own database — hosted
     // only; leave unset for a single bridge. JSON array of
-    // { name, url, adminKey, databaseUrl, newSessions? }; malformed refuses to
-    // start. See server/utils/telegram-bridges.ts.
+    // { name, url, adminKey, databaseUrl, weight? }; malformed refuses to
+    // start. New connections go to whichever bridge has the fewest per unit of
+    // weight. See server/utils/telegram-bridges.ts.
     telegramExtraBridges: '',
 
     // IMAP mailboxes: how far back the header sync reaches, per folder, and the

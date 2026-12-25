@@ -285,6 +285,14 @@ export interface OrgLimits {
    * `false` (the column default) is no restriction. See `historyLimited`.
    */
   recent_history_only?: boolean
+  /**
+   * Bytes of stored email text (#331, `app.mail_bodies.body_bytes`) across
+   * the organization's mail connections. Postgres `bigint`, so a string.
+   * Reaching it drops the oldest text; nothing is refused.
+   */
+  max_storage_bytes?: string
+  /** Outgoing webhooks the organization may run (webhooks.ts). */
+  max_webhooks?: number
 }
 
 /**
@@ -568,4 +576,55 @@ export interface AppMcpTokenClient {
   first_seen: string
   last_seen: string
   sessions: number
+}
+
+export type WebhookStatus = 'active' | 'paused' | 'disabled'
+/** Why a webhook is not active. `failing` and `gone` go with `disabled`, the others with `paused`. */
+export type WebhookStatusReason = 'user' | 'creator_lost_access' | 'failing' | 'gone'
+
+/**
+ * One outgoing webhook (webhooks.ts). `signing_secret` and `header_value` are
+ * secrets, and `url` can carry one in its path: none of the three is ever logged.
+ */
+export interface AppWebhook {
+  id: string
+  instance: string
+  created_by?: string
+  url: string
+  /** Chat ids that send; absent = every chat. */
+  sources?: string[]
+  text_only: boolean
+  include_text: boolean
+  /** How long file links in the payload work; absent = no links. */
+  file_url_hours?: number
+  signing_secret: string
+  header_name?: string
+  header_value?: string
+  status: WebhookStatus
+  status_reason?: WebhookStatusReason
+  starts_at: string
+  failing_since?: string
+  last_delivered_at?: string
+  lease_id?: string
+  lease_until?: string
+  created: string
+  updated: string
+}
+
+/** One event queued for one webhook. Ids only, never content. */
+export interface AppWebhookDelivery {
+  id: string
+  webhook: string
+  event_type: string
+  event_key: string
+  source: string
+  message_id: string
+  occurred_at: string
+  status: 'pending' | 'delivered' | 'failed' | 'skipped'
+  attempts: number
+  next_attempt_at: string
+  last_status?: number
+  last_error?: string
+  delivered_at?: string
+  created: string
 }

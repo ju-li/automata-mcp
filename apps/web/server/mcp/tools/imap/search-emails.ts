@@ -1,13 +1,19 @@
 import { z } from 'zod'
+import type { MailBodyUsage } from '~~/server/utils/imap-db'
 
 /**
  * Header criteria are SQL over synced rows — over their blind index, since the
  * headers are sealed (imap-db.ts): whole words and word starts, never any
- * substring, and the description says so. `text` is not — bodies are not
- * synced — so it goes to the mail server's own SEARCH, folder by folder, and
- * its UIDs are joined back onto the synced rows. Whatever that search could not
- * cover is named in `bodySearch`, because "no match" from a search that did
- * not run reads as "no such email".
+ * substring, and the description says so. `text` depends on the connection:
+ *
+ * - **Email text storage on** (#331, the owner's choice): `text` is SQL too,
+ *   over the stored text's blind index, by the same word rules. The mail
+ *   server is never asked, whatever it can do. How many emails have their text
+ *   stored is in `bodySearch`, since text not stored yet cannot match.
+ * - **Off**: it goes to the mail server's own SEARCH, folder by folder, and
+ *   its UIDs are joined back onto the synced rows. Whatever that search could
+ *   not cover is named in `bodySearch`, because "no match" from a search that
+ *   did not run reads as "no such email".
  *
  * On a server the sync found cannot search text (`unsupported`, #330), `text`
  * is not sent at all — it would answer nothing, confidently. The other
@@ -20,7 +26,9 @@ export default defineKindTool({
   kind: 'imap',
   category: 'search',
   summary: 'Finds emails by sender, recipient, subject, date or text.',
-  // Only `text` reaches the mail server (SEARCH BODY); headers are a local read.
+  // Only `text` can reach the mail server (SEARCH BODY); headers are a local
+  // read, and so is `text` where email text is stored — which this predicate,
+  // reading arguments alone, cannot tell.
   expensive: args => typeof args.text === 'string' && args.text.length > 0,
   title: 'Search emails',
   description:
@@ -31,10 +39,14 @@ export default defineKindTool({
     + 'shape as list-emails: page with `nextPage` while `hasMore` is true. `from`, `to` and '
     + '`subject` match synced headers by word: each word you give must be a whole word there or the '
     + 'start of one (3+ letters: "acme" finds "acme.com", "mar" finds "Maria"), never the middle of '
-    + 'a word ("cme" finds nothing) — search for words as written, not fragments. `text` is passed to the mail server\'s own search, whose '
+    + 'a word ("cme" finds nothing) — search for words as written, not fragments. How `text` '
+    + 'matches is reported in `bodySearch.matching`. "stored": this connection stores email text '
+    + 'for search, and `text` matches it and the subject by the same word rules as the header '
+    + 'filters; only emails whose text is stored can match (`bodySearch.storedEmails` of '
+    + '`syncedEmails`). "server" or "gmail": `text` is passed to the mail server\'s own search, whose '
     + 'matching varies by provider (Gmail matches whole words, most servers substrings) and which '
-    + 'only covers the folders listed in `bodySearch.searched` — finding nothing is not proof an '
-    + 'email does not exist. Some mail servers cannot search inside messages at all: there '
+    + 'only covers the folders listed in `bodySearch.searched`. Either way, finding nothing is not '
+    + 'proof an email does not exist. Some mail servers cannot search inside messages at all: there '
     + '`bodySearch.supported` is false and `text` is NOT applied — the emails returned match only '
     + 'the other criteria, so read them to check their text.',
   annotations: {
@@ -47,7 +59,7 @@ export default defineKindTool({
     from: z.string().min(1).max(320).optional().describe('Words of a sender\'s name or address, e.g. "acme.com" or "Maria"; each a whole word or the start of one'),
     to: z.string().min(1).max(320).optional().describe('Words of a To or Cc recipient\'s name or address; each a whole word or the start of one'),
     subject: z.string().min(1).max(500).optional().describe('Words in the subject; each a whole word or the start of one'),
-    text: z.string().min(2).max(500).optional().describe('Words in the email body, searched by the mail server'),
+    text: z.string().min(2).max(500).optional().describe('Words in the email body; see `bodySearch.matching` in the answer for how they matched'),
     folder: z.string().min(1).max(1000).optional().describe('Folder path from list-mail-folders. Omit to search every synced folder.'),
     since: z.string().optional().describe('Only emails received at or after this date'),
     until: z.string().optional().describe('Only emails received at or before this date. Pass back `window.until` when paging.'),
@@ -75,9 +87,11 @@ export default defineKindTool({
     }
 
     const wanted = text?.trim()
+    // The owner stores email text: `text` is searched here, never on the server.
+    const stored = Boolean(wanted) && (sync?.storeBodies ?? false)
     const probe = sync?.bodySearch
-    const cannotSearchText = Boolean(wanted) && probe?.verdict === 'unsupported'
-    const body = wanted && !cannotSearchText
+    const cannotSearchText = Boolean(wanted) && !stored && probe?.verdict === 'unsupported'
+    const body = wanted && !stored && !cannotSearchText
       ? await searchMessageBodies(
           instance,
           folders.map(f => ({ path: f.path, uidvalidity: f.uidvalidity })),
@@ -89,22 +103,26 @@ export default defineKindTool({
     // `text` was the only criterion and cannot run: listing every email in
     // the range instead would read as a list of matches.
     const nothingToRun = cannotSearchText && !from && !to && !subject
-    const { rows, hasMore, total } = nothingToRun
-      ? { rows: [], hasMore: false, total: undefined }
-      : await listMailPage(instance, {
-          folder,
-          allowed,
-          limit,
-          page,
-          since: range.since ? new Date(range.since) : undefined,
-          until: range.until ? new Date(range.until) : undefined,
-          unread,
-          hasAttachments,
-          from,
-          to,
-          subject,
-          ...(body && { uids: body.matches }),
-        })
+    const [coverage, { rows, hasMore, total }] = await Promise.all([
+      stored ? mailBodyUsage(instance, { allowed, folder, enabled: true }) : undefined,
+      nothingToRun
+        ? { rows: [], hasMore: false, total: undefined }
+        : listMailPage(instance, {
+            folder,
+            allowed,
+            limit,
+            page,
+            since: range.since ? new Date(range.since) : undefined,
+            until: range.until ? new Date(range.until) : undefined,
+            unread,
+            hasAttachments,
+            from,
+            to,
+            subject,
+            ...(body && { uids: body.matches }),
+            ...(stored && { bodyText: wanted }),
+          }),
+    ])
 
     const covered = coveredMailSpan(rows)
     const notes = [
@@ -117,6 +135,7 @@ export default defineKindTool({
           : 'This mail server cannot search inside messages, so `text` was NOT applied: these emails match the '
             + 'other criteria only, not the text. Read them with read-email to check which contain it.'
         : undefined,
+      coverage ? storedTextNote(coverage) : undefined,
       hasMore ? incompleteMailNote('search-emails', page, Boolean(range.since)) : undefined,
       body?.skipped.length
         ? `The body search did not cover ${body.skipped.length} folder(s) (${body.skipped.join(', ')}): too many `
@@ -137,6 +156,14 @@ export default defineKindTool({
       ...((range.since || range.until) && { window: range }),
       ...(covered && { covered }),
       ...(cannotSearchText && { bodySearch: { supported: false, applied: false } }),
+      ...(coverage && {
+        bodySearch: {
+          matching: 'stored',
+          storedEmails: coverage.stored,
+          syncedEmails: coverage.emails,
+          ...(coverage.storedSince && { storedSince: coverage.storedSince }),
+        },
+      }),
       ...(body && {
         bodySearch: {
           matching: body.gmail ? 'gmail' : 'server',
@@ -150,3 +177,23 @@ export default defineKindTool({
     }
   },
 })
+
+/**
+ * What a search over stored text could not see: emails whose text is still
+ * being stored, was dropped for the storage limit, or has none. Nothing when
+ * every email in reach has its text stored.
+ */
+function storedTextNote(coverage: MailBodyUsage): string | undefined {
+  if (coverage.stored >= coverage.emails) return undefined
+  const parts = [
+    coverage.pending ? `${coverage.pending} still being stored` : undefined,
+    coverage.dropped
+      ? `${coverage.dropped} older ones dropped to stay under the storage limit`
+        + (coverage.storedSince ? ` (stored text reaches back to ${coverage.storedSince})` : '')
+      : undefined,
+    coverage.noText ? `${coverage.noText} with no text to store` : undefined,
+  ].filter(Boolean)
+  return `\`text\` searched the stored text of ${coverage.stored} of ${coverage.emails} synced email(s)`
+    + `${parts.length ? ` — ${parts.join(', ')}` : ''}: those can't match, so finding nothing is not proof an email `
+    + 'does not exist. Narrow it down with from, to, subject or dates and read the candidates.'
+}

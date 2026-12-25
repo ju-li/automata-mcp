@@ -31,8 +31,9 @@
    tables it reaches, the send disclaimer (when it can send), then a review of
    all of it. Members on a connection they don't manage press **Ask to connect
    an AI** instead (see [Organizations and roles](#organizations-and-roles)).
-5. **Which AI do you use?** Pick it, and the dialog shows that AI's steps only
-   (**How to** on the row opens them again). Most AI apps **sign in** with
+5. **Connect your AI** (titled **Which AI do you use?** while sign-in is
+   off). Pick your AI, and the dialog shows that AI's steps only (**How to**
+   on the row opens them again). Most AI apps **sign in** with
    OAuth: you add the connection's URL, `https://<app>/mcp/<connection id>`, as
    a custom connector, a page on Automata opens, and you press **Allow access**.
    Nothing is copied; the AI holds a one-hour access token it refreshes by
@@ -51,6 +52,40 @@
      Codex app, CLI and IDE extension share `~/.codex/config.toml`.
    - **Cursor / Grok Build**: `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
      in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
+
+   **Or let your AI do it.** While sign-in is on, the question screen leads
+   with one line to paste into your AI, and the per-app steps sit below it for
+   when that doesn't work:
+
+   ```text
+   Fetch and follow the instructions at https://<app>/agent-setup/prompt.md?connection=<connection id>&kind=<kind>&name=automata-<type>-<connection name> to connect me to Automata.
+   ```
+
+   An agent that can change its own settings (Claude Code, Codex, Cursor)
+   shows you the command it is about to run (its own `mcp add`, or an entry in
+   its MCP config file), runs it, and you approve access in the browser as
+   above. A chat app (Claude, ChatGPT, Grok) can't add a connector itself, so
+   it tells you where to click, with the URL filled in. The page holds no
+   token and has the agent install nothing else.
+
+   Without `?connection=…` it adds `https://<app>/mcp` and the consent page
+   asks which connection to use. That makes the bare URL the one to put on a
+   website or in a README. It adds only the first connection: an agent that
+   already has Automata sends you to the connection's own line. The page
+   exists only while sign-in is on (see
+   [OAuth sign-in](self-hosting.md#oauth-sign-in)), and answers 404 otherwise.
+
+   **Each connection is its own server in your AI**, named after its type
+   (`wa`, `tg`, `mail`, `pg`) and its name: "Sales Chats" on WhatsApp is
+   `automata-wa-sales-chats` in Claude Code, Codex and Cursor, and "Automata –
+   Sales Chats" in Claude and ChatGPT. A word the type already says is left
+   out ("Sales WhatsApp" is `automata-wa-sales`), and the name is cut at a
+   word to stay within 29
+   characters, since apps name each tool `mcp__<server>__<tool>` and refuse
+   tool names over 64. A name with no letters or digits to use becomes
+   `automata-<type>-<six characters of the id>`. Connecting a second
+   connection adds a second server beside the first; neither the steps nor the
+   agent replace one.
 
    The consent page names the app by its web address (apps that register
    themselves on the spot read **Unverified**) and is never skipped. A manager
@@ -147,7 +182,7 @@ comes back.
 | `send-whatsapp-media` | WhatsApp | **write** | Send 1–5 files in order to the same recipients as `send-text-message`, with an optional caption (and `mentions`) under the first. Each file is a `fileUrl` (a public link Automata downloads — never handed to Evolution), `fileBase64`, or an `uploadId` from `create-upload-link`. Photos: JPEG/PNG ≤ 5 MB; documents: PDF, Word, Excel, PowerPoint, plain text/CSV/Markdown ≤ 16 MB; 32 MB per call. The type is read from the file's bytes, never its name or `content-type`. If a later file fails, the result lists what was sent (`partial`) |
 | `forward-whatsapp-message` | WhatsApp | **write** | Forward a stored message by its `sourceJid` and `messageId` to `targetJid`, media included (≤ 16 MB); both chats must be in the token's scope |
 | `send-whatsapp-image` | WhatsApp | **write**, replaced | One JPEG or PNG (≤ 5 MB) with an optional caption, from `imageUrl`, `imageBase64` or `uploadId`. Kept so tokens naming it keep working; offered only to a token that already has it — use `send-whatsapp-media` |
-| `download-whatsapp-media` | WhatsApp | read, **opt-in** | The file a message carries — photo, video, voice note, audio, document, sticker — by `jid` and message `id` from `read-messages` (which marks such messages `hasMedia`, with `mediaType`, `mimetype`, `fileName`, `fileSize`). Up to 5 MiB inline (images as images, other files embedded), up to 25 MiB as a 10-minute download link that only the same token can follow; never included in "All actions", ticked separately |
+| `download-whatsapp-media` | WhatsApp | read, **opt-in** | The file a message carries — photo, video, voice note, audio, document, sticker — by `jid` and message `id` from `read-messages` (which marks such messages `hasMedia`, with `mediaType`, `mimetype`, `fileName`, `fileSize`). Up to 5 MiB inline (images as images, other files embedded), up to 25 MiB as a 10-minute download link (no header needed; dies if the token is revoked or rotated); never included in "All actions", ticked separately |
 | `get-whatsapp-group-info` | WhatsApp | read | A group's subject, description, owner, creation date, whether only admins can send or edit settings, and every member with their admin role and name where the account knows it; live from WhatsApp, so the account must be `open` |
 | `get-whatsapp-profile-picture` | WhatsApp | read | A person's or group's current profile picture as an image, or `found: false` when privacy settings hide it; fetched only from WhatsApp's own CDN |
 | `send-whatsapp-reaction` | WhatsApp | **write** | React to a message by `jid` and message `id` from `read-messages` with one emoji, or remove the reaction with an empty string; the message is looked up inside the token's chats only |
@@ -163,7 +198,7 @@ comes back.
 | `send-telegram-image` | Telegram | **write**, replaced | One JPEG or PNG (≤ 5 MB) as a photo; kept so tokens naming it keep working, offered only to a token that already has it — use `send-telegram-media` |
 | `send-telegram-poll` | Telegram | **write** | Send a native poll (question ≤ 300 chars, 2–12 options ≤ 100 chars), addressed like `send-telegram-message`; `type: "quiz"` with `correctOptionIndex` reveals the correct answer after voting and can carry an `explanation` (≤ 200 chars). Needs a bridge from this release or later |
 | `create-upload-link` | WhatsApp, Telegram | **write** | A one-time link (15 minutes, one file, sent once) to upload a file for the media sends: the user opens it in a browser and picks the file, or the client POSTs the bytes. Returns the `uploadId` the send tools take. Anyone holding the link can fill it, so it is treated like a password |
-| `download-telegram-media` | Telegram | read, **opt-in** | The file a message carries — photo, video, video note, voice, audio, sticker, document — by `chatId` and message `id` from `read-telegram-messages` (messages with a file carry `media`); same delivery as `download-whatsapp-media`: up to 5 MiB inline, up to 25 MiB as a 10-minute link only the same token can follow; ticked separately |
+| `download-telegram-media` | Telegram | read, **opt-in** | The file a message carries — photo, video, video note, voice, audio, sticker, document — by `chatId` and message `id` from `read-telegram-messages` (messages with a file carry `media`); same delivery as `download-whatsapp-media`: up to 5 MiB inline, up to 25 MiB as a 10-minute link; ticked separately |
 | `get-mailbox-status` | Email | read | Which mailbox, whether its sync works, when it last ran, which folders are still backfilling, and whether the mail server can search inside messages (`bodySearch`, see [Email connections](imap.md)) |
 | `list-mail-folders` | Email | read | Folders in scope with synced and unread counts; skipped folders (All Mail, Junk, Trash) marked `synced: false` |
 | `list-emails` | Email | read | Headers newest first from one folder or all in scope, 1–100 per page (default 25); filters for date, unread, flagged, attachments |

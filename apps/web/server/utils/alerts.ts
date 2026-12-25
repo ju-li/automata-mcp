@@ -769,7 +769,7 @@ function evolutionStuckCause(instance: AppInstance, canManage: boolean, diagnosi
 
 /**
  * A dropped session in `connecting` is Evolution retrying by itself — the fork
- * (evolution-api-reforged) every few minutes until it lands, stock 2.3.7 on a
+ * (automata-whatsapp-server) every few minutes until it lands, stock 2.3.7 on a
  * socket that hung while connecting. Reconnect answers 409 there
  * (`reconnectInstance`) and the dashboard offers no button, so the mail must
  * not send anyone to press one: it says Evolution is on it, and who restarts
@@ -896,6 +896,11 @@ async function recipientsFor(instance: AppInstance): Promise<AlertRecipient[]> {
       // Already filtered to those who reach it, so only the management half is asked.
       canManage: managesInstance(member, instance, true),
     }))
+}
+
+/** The addresses of everyone who manages this connection, for mail only they can act on. */
+export async function managerEmails(instance: AppInstance): Promise<string[]> {
+  return (await recipientsFor(instance)).filter(recipient => recipient.canManage).map(recipient => recipient.email)
 }
 
 /**

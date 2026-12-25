@@ -10,6 +10,7 @@ export default defineEventHandler(async (event) => {
   const { instance } = await requireReadableInstanceOfKind(event, getRouterParam(event, 'id'), 'imap')
 
   const [sync, folders] = await Promise.all([mailSyncState(instance), listMailFolders(instance)])
+  const bodies = await mailBodyUsage(instance, { enabled: sync?.storeBodies ?? false })
   return {
     sync: sync && {
       lastAttemptAt: sync.lastAttemptAt,
@@ -22,5 +23,8 @@ export default defineEventHandler(async (event) => {
     },
     folders: folders.map(({ uidvalidity: _, ...folder }) => folder),
     limits: mailSyncLimits(),
+    // Email text storage (#331): the switch, how far it has got, and the
+    // organization's storage against its limit.
+    bodies,
   }
 })

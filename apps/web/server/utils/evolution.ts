@@ -4,7 +4,6 @@ import {
   extraBackendsText,
   findDeploymentBackend,
   memoDeploymentBackends,
-  newSessionBackend,
   placeOnDeployment,
   type BackendsMemo,
 } from './deployment-backends'
@@ -47,7 +46,7 @@ export function deploymentEvolutionServers(): DeploymentEvolutionServer[] {
   const config = useRuntimeConfig()
   serversMemo = memoDeploymentBackends(
     serversMemo,
-    { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl },
+    { url: config.evolutionUrl, adminKey: config.evolutionAdminKey, databaseUrl: config.evolutionDatabaseUrl, weight: config.evolutionWeight },
     extraBackendsText(config.evolutionExtraServers),
     parseEvolutionServers,
   )
@@ -131,11 +130,11 @@ export function createEvolutionClient(creds: EvolutionCredentials) {
  * can see and act on every user's instance.
  */
 export function evolutionAdminCredentials(
-  server?: Pick<AppInstance, 'base_url' | 'admin_key'>,
+  server: Pick<AppInstance, 'base_url' | 'admin_key'>,
 ): EvolutionCredentials | undefined {
   // A row that carries its own global key is a bring-your-own server, and both
   // halves come from it.
-  if (server?.admin_key) {
+  if (server.admin_key) {
     if (!server.base_url) return undefined
     return { baseUrl: server.base_url, apiKey: server.admin_key, userSupplied: true }
   }
@@ -151,10 +150,17 @@ export function evolutionAdminCredentials(
   // server the user chose hands them a credential that reaches every account on
   // our Evolution. That is the case this returns undefined for.
   //
-  // No row at all is a connection being created: the server that takes new ones.
-  const own = server ? deploymentServerOf(server) : newSessionBackend(deploymentEvolutionServers())
-  if (!own?.url || !own.adminKey) return undefined
-  return { baseUrl: own.url, apiKey: own.adminKey }
+  // A connection being created on one of our servers takes its credentials from
+  // `deploymentServerAdminCredentials`, for the server `planNewConnection` picked.
+  return deploymentServerAdminCredentials(deploymentServerOf(server))
+}
+
+/** One of our servers' own URL and global key, or undefined when either is missing. */
+export function deploymentServerAdminCredentials(
+  server: DeploymentEvolutionServer | undefined,
+): EvolutionCredentials | undefined {
+  if (!server?.url || !server.adminKey) return undefined
+  return { baseUrl: server.url, apiKey: server.adminKey }
 }
 
 /**

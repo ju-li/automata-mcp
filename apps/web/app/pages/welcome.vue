@@ -12,6 +12,8 @@ import { assertNever } from '#shared/connection'
  *   1. pick a connector        ConnectionCreateForm's picker
  *   2. name + credentials      its form for the chosen kind
  *   3. scan (WhatsApp/Telegram) the kind's panel in `setup` mode
+ *      test (mailbox)          ImapConnectionTest: can its search look inside
+ *                              emails, and if not, store email text (#331)?
  *   4. first connector token   McpTokens, its create dialog opened from here
  *   5. update mail             self-hosted only: breaking changes and
  *                              security advisories, nothing else
@@ -57,18 +59,27 @@ const { data: summary, error: summaryError } = await useAsyncData(
 handlesErrorItself(summaryError)
 const connectionKind = computed(() => summaryError.value ? undefined : summary.value?.instance.kind)
 
-/** Whether a kind is linked by scanning a code on a phone. */
-function pairs(k: InstanceKind): boolean {
+/**
+ * The step after a kind's connection exists: scanning a code on a phone, the
+ * mailbox's search test, or straight to connecting an AI.
+ */
+function stepAfterCreate(k: InstanceKind): 'pair' | 'test' | 'token' {
   switch (k) {
     case 'whatsapp':
     case 'telegram':
-      return true
-    case 'postgres':
+      return 'pair'
     case 'imap':
-      return false
+      return 'test'
+    case 'postgres':
+      return 'token'
     default:
       return assertNever(k, 'connection kind')
   }
+}
+
+/** Whether a kind is linked by scanning a code on a phone. */
+function pairs(k: InstanceKind): boolean {
+  return stepAfterCreate(k) === 'pair'
 }
 
 // Read once: the flag is cleared as soon as a connector is picked, and the
@@ -99,17 +110,22 @@ const step = computed<OnboardingStep>(() => {
   if (!connectionId.value || !k) return kind.value ? 'details' : 'pick'
   const asked = route.query.step
   if (asked === 'updates' && offersUpdates) return 'updates'
+  if (asked === 'test' && stepAfterCreate(k) === 'test') return 'test'
   if (asked === 'token') return 'token'
-  return pairs(k) ? 'pair' : 'token'
+  return stepAfterCreate(k)
 })
 
-/** The steps this run has, in order: no scan for a database or mailbox, no updates on the hosted service. */
+/**
+ * The steps this run has, in order: no scan for a database or mailbox, a test
+ * for a mailbox only, no updates on the hosted service.
+ */
 const steps = computed(() => {
   const k = connectionKind.value ?? kind.value
   return [
     { id: 'pick' as const, title: 'Pick a connector' },
     { id: 'details' as const, title: 'Name and credentials' },
     ...(!k || pairs(k) ? [{ id: 'pair' as const, title: 'Scan the QR code' }] : []),
+    ...(k && stepAfterCreate(k) === 'test' ? [{ id: 'test' as const, title: 'Test connection' }] : []),
     { id: 'token' as const, title: 'Connect your AI' },
     ...(offersUpdates ? [{ id: 'updates' as const, title: 'Stay informed' }] : []),
   ]
@@ -119,7 +135,8 @@ const currentIndex = computed(() => steps.value.findIndex(s => s.id === step.val
 /**
  * The step Back returns to, if any. Only steps after the connection exists:
  * back to the form would create a second connection, so the first of them
- * (scan, or token for a database or mailbox) has none.
+ * (scan, or token for a database) has none. Nor does the mailbox's token
+ * step: its test moves on by itself when search works.
  */
 const previousStep = computed<OnboardingStep | undefined>(() => {
   const before = steps.value[currentIndex.value - 1]?.id
@@ -141,7 +158,7 @@ function goTo(next: OnboardingStep) {
 }
 
 async function created(instance: { id: string, kind: InstanceKind }) {
-  await navigateTo({ query: { connection: instance.id, step: pairs(instance.kind) ? 'pair' : 'token' } })
+  await navigateTo({ query: { connection: instance.id, step: stepAfterCreate(instance.kind) } })
 }
 
 // ── step 3 ────────────────────────────────────────────────────────────────
@@ -330,6 +347,19 @@ async function finish(how: AnalyticsEvents['onboarding_ended']['how']) {
       </div>
     </section>
 
+    <!-- ── 3: test (mailbox) ─────────────────────────────────────────────── -->
+    <section v-else-if="step === 'test' && connectionId" class="max-w-xl space-y-4">
+      <div>
+        <h2 class="font-heading text-lg font-semibold">
+          Test the connection
+        </h2>
+        <p class="mt-1 text-sm text-muted-foreground">
+          Your mailbox is connected. One check that your AI assistant can search inside your emails.
+        </p>
+      </div>
+      <ImapConnectionTest :id="connectionId" @done="goTo('token')" @gone="connectionGone" />
+    </section>
+
     <!-- ── 4: first token ────────────────────────────────────────────────── -->
     <section v-else-if="step === 'token' && connectionId && connectionKind" class="space-y-4">
       <div v-if="!tokenCreated" class="flex flex-wrap items-start justify-between gap-4">
@@ -353,6 +383,7 @@ async function finish(how: AnalyticsEvents['onboarding_ended']['how']) {
       <McpTokens
         :instance-id="connectionId"
         :kind="connectionKind"
+        :connection-label="summary?.instance.label"
         :connected="true"
         can-manage
         setup

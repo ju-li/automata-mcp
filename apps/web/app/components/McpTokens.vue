@@ -6,6 +6,8 @@ import { toast } from 'vue-sonner'
 const props = withDefaults(defineProps<{
   instanceId: string
   kind: InstanceKind
+  /** The connection's own name: names the server in the user's AI ("Connect an AI" steps). */
+  connectionLabel?: string
   connected?: boolean
   /**
    * Whether this viewer manages the connection — an admin, or the member who
@@ -843,6 +845,7 @@ if (props.setup) openCreate()
       :open="Boolean(howTo)"
       :kind="kind"
       :instance-id="instanceId"
+      :connection-label="connectionLabel"
       :label="howTo?.label"
       :scope="howTo?.scope"
       :tools="catalogueTools"
