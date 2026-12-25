@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import type { BridgeSent, TelegramBridge } from './telegram'
+import type { TelegramBridge } from './telegram'
+import type { BridgeSent } from './telegram-sent'
 import { MAX_SEND_FILE_BYTES, MAX_SEND_PHOTO_BYTES } from './file-sniff'
 // Explicit, not auto-imported: read at module top level, so this file must
 // evaluate after send-file.ts (the TDZ crash a cross-file top-level read can
