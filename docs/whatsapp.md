@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.11**,
+The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.13**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server),
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
@@ -14,8 +14,8 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.2.4 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
-  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7). On rc.9, one
+- **Baileys 7.3.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7, 7.2.4 in 3.6.8). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -275,6 +275,28 @@ What the fork changes, and why we run it:
     them there, and the image's default is `true`.
   - **An instance proxy on a private address is refused** unless
     `PROXY_ALLOW_PRIVATE_HOST=true`. The app sets no proxies.
+- **Deleted messages, contact names and pairing** (3.6.12–3.6.13, no database
+  migration, Baileys unchanged). Stored sessions keep working, no QR scan.
+  - **A message deleted for everyone loses its content** (3.6.12). The row
+    stays, marked deleted, without text, caption, media or quoted message. It
+    applies to deletions received live and to ones found in imported history,
+    and only when the author or a group admin deleted it. Reads still list the
+    message, with no text; searches no longer find it, and its file can't be
+    downloaded or forwarded. Before, the content stayed readable.
+  - **Messages deleted before the update keep their content** until you run
+    `prisma/scripts/wipe-deleted-messages.postgresql.sql` from the
+    [server's repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server/blob/v3.6.13/prisma/scripts/wipe-deleted-messages.postgresql.sql)
+    on the Evolution database. It is optional and **can't be undone**: take a
+    backup first.
+  - **Messages no longer overwrite contact names** (3.6.12). Sending a message
+    erased the contact's name, a received one replaced an address-book name,
+    and a group was renamed after whoever spoke last. Names already lost come
+    back only when WhatsApp sends them again.
+  - **A scanned QR code no longer leads to another QR code** (3.6.13). In
+    about 2% of scans the server reconnected before the new credentials were
+    saved, and pairing failed with "Couldn't log in" on the phone.
+  - **Receipts that name no chat are kept** (3.6.13). Each used to fail and
+    drop the other status updates that arrived with it.
 
 ### Moving from stock Evolution 2.3.7
 

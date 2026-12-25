@@ -10,7 +10,7 @@ app's own tables. A deployment that serves database connections alone is
 |---|---|---|---|
 | **Postgres** | Railway template | — | managed |
 | **Redis** *(WhatsApp only)* | Railway template | — | managed |
-| **WhatsApp Bridge** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/automata-whatsapp-server:3.6.11` (pin the digest: see below) | 8080 | `/evolution/instances` |
+| **WhatsApp Bridge** *(WhatsApp only)* | image `ghcr.io/operational-intelligence-inc/automata-whatsapp-server:3.6.13` (pin the digest: see below) | 8080 | `/evolution/instances` |
 | **Telegram Bridge** *(Telegram only)* | image `ghcr.io/ju-li/automata-mcp-telegram-bridge:1`, or this repo, root directory `/`, Dockerfile path `/apps/telegram-bridge/Dockerfile` | 8095 | — |
 | **Automata MCP** | image `ghcr.io/ju-li/automata-mcp-web:1`, or this repo, root directory `/`, Dockerfile path `apps/web/Dockerfile` | Railway's `PORT` (8080 unless you set it) | — |
 
@@ -96,7 +96,7 @@ TELEMETRY_ENABLED=false
 formerly `evolution-api-reforged`; images up to 3.6.10 are published under both
 names, same digests), not stock `evoapicloud/evolution-api`. Pin it by digest. The one this release is
 tested with is
-`ghcr.io/operational-intelligence-inc/automata-whatsapp-server:3.6.11@sha256:75e67a9e98b755caae5c0a622c68d6eee237415a7899ffcaf482eccbe84cca3f`,
+`ghcr.io/operational-intelligence-inc/automata-whatsapp-server:3.6.13@sha256:b03efcb182c83c9493bd346542575487d5ea2c95466f3310584ec2cc3f1e88c8`,
 the same reference as `docker-compose.yml`. The fork **refuses to start** when
 `AUTHENTICATION_API_KEY` is empty or one of the example values published in
 Evolution's docs (`429683C4C977415CAAFCCE10F7D57E11`, `BQYHJGJHJ`), and warns
