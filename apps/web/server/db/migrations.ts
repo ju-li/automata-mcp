@@ -1333,4 +1333,107 @@ export const APP_MIGRATIONS: AppMigration[] = [
       ALTER TABLE app.entitlement_defaults ADD COLUMN max_storage_bytes bigint;
     `,
   },
+  {
+    name: '0042_webhooks',
+    sql: /* sql */ `
+      -- Outgoing webhooks (#272): new messages on a connection, posted to a URL
+      -- its manager chose. See server/utils/webhooks.ts.
+      --
+      -- Belongs to the connection, not to an MCP token. created_by decides
+      -- whether it may still send (the creator must still manage the
+      -- connection), so losing the user stops it rather than deleting it.
+      CREATE TABLE app.webhooks (
+        id             text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        instance       text NOT NULL REFERENCES app.instances (id) ON DELETE CASCADE,
+        created_by     text REFERENCES app.users (id) ON DELETE SET NULL,
+        url            text NOT NULL CHECK (length(url) BETWEEN 1 AND 2000),
+        -- Chats (later: mail folders) that send. NULL = every one; an empty
+        -- list is refused, since it would read as "all" to a careless caller.
+        sources        text[] CHECK (sources IS NULL OR cardinality(sources) > 0),
+        text_only      boolean NOT NULL DEFAULT false,
+        include_text   boolean NOT NULL DEFAULT true,
+        -- Secrets, in clear like the credentials on app.instances.
+        signing_secret text NOT NULL,
+        header_name    text,
+        header_value   text,
+        status         text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'disabled')),
+        status_reason  text CHECK (status_reason IN ('user', 'creator_lost_access', 'failing', 'gone')),
+        -- Only messages newer than this are sent: set at creation and again
+        -- when a stopped webhook is turned back on.
+        starts_at      timestamptz NOT NULL DEFAULT now(),
+        -- First failure since the last success. NULL = healthy.
+        failing_since  timestamptz,
+        last_delivered_at timestamptz,
+        -- One sender at a time across replicas. lease_id says whose lease.
+        lease_id       text,
+        lease_until    timestamptz,
+        created        timestamptz NOT NULL DEFAULT now(),
+        updated        timestamptz NOT NULL DEFAULT now(),
+        CHECK ((header_name IS NULL) = (header_value IS NULL))
+      );
+      CREATE INDEX webhooks_instance_idx ON app.webhooks (instance);
+
+      -- One event for one webhook: the queue, the delivery log, and the record
+      -- that stops the same message being queued twice. Holds ids only, never
+      -- message content, which is read when it is sent.
+      --
+      -- event_key is unique within the connection and built per kind (a
+      -- Telegram message id is unique only inside its chat).
+      CREATE TABLE app.webhook_deliveries (
+        id              text PRIMARY KEY DEFAULT 'evt_' || replace(gen_random_uuid()::text, '-', ''),
+        webhook         text NOT NULL REFERENCES app.webhooks (id) ON DELETE CASCADE,
+        event_type      text NOT NULL,
+        event_key       text NOT NULL,
+        source          text NOT NULL,
+        message_id      text NOT NULL,
+        occurred_at     timestamptz NOT NULL,
+        status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed', 'skipped')),
+        attempts        integer NOT NULL DEFAULT 0,
+        next_attempt_at timestamptz NOT NULL DEFAULT now(),
+        last_status     integer,
+        last_error      text,
+        delivered_at    timestamptz,
+        created         timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (webhook, event_key)
+      );
+      CREATE INDEX webhook_deliveries_due_idx ON app.webhook_deliveries (webhook, next_attempt_at) WHERE status = 'pending';
+      CREATE INDEX webhook_deliveries_created_idx ON app.webhook_deliveries (created);
+
+      -- How many webhooks an organization may run; NULL = unlimited. Written by
+      -- the cloud service only, like the other max_ columns.
+      ALTER TABLE app.organizations ADD COLUMN max_webhooks integer CHECK (max_webhooks >= 0);
+      ALTER TABLE app.entitlement_defaults ADD COLUMN max_webhooks integer CHECK (max_webhooks >= 0);
+    `,
+  },
+  {
+    name: '0043_webhook_scans',
+    sql: /* sql */ `
+      -- Where detection of new messages got to on a connection with outgoing
+      -- webhooks (#272). See server/utils/webhook-detect.ts.
+      CREATE TABLE app.webhook_scans (
+        instance   text PRIMARY KEY REFERENCES app.instances (id) ON DELETE CASCADE,
+        -- Everything sent before this has been looked at once.
+        scanned_to timestamptz NOT NULL,
+        -- Last time the whole look-back was read again, for messages that
+        -- arrived long after they were sent.
+        deep_at    timestamptz NOT NULL DEFAULT now(),
+        -- When a sweep last took this connection, so replicas share the work.
+        claimed_at timestamptz
+      );
+    `,
+  },
+  {
+    name: '0044_webhook_log_index',
+    sql: /* sql */ `
+      -- The newest deliveries of one webhook, as its page lists them.
+      CREATE INDEX webhook_deliveries_recent_idx ON app.webhook_deliveries (webhook, created DESC);
+    `,
+  },
+  {
+    name: '0045_webhook_file_links',
+    sql: /* sql */ `
+      -- Hours a file's download link in a webhook's payload works. NULL = no links.
+      ALTER TABLE app.webhooks ADD COLUMN file_url_hours integer CHECK (file_url_hours BETWEEN 1 AND 24);
+    `,
+  },
 ]

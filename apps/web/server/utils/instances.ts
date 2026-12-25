@@ -428,8 +428,10 @@ async function createEvolutionInstance(
 let webhookUrlWarned = false
 
 /**
- * Subscribe this connection's Evolution instance to `CONNECTION_UPDATE`, and to
- * `GROUPS_UPDATE` where the server accepts it.
+ * Subscribe this connection's Evolution instance to `CONNECTION_UPDATE`, to
+ * `GROUPS_UPDATE` where the server accepts it, and to `MESSAGES_UPSERT` while it
+ * has an active outgoing webhook (webhook-detect.ts). Without one, every message
+ * the account receives would be posted here for nothing.
  *
  * Per-instance rather than global, for two separate reasons:
  *
@@ -447,7 +449,7 @@ let webhookUrlWarned = false
  * renamed) under that name, but its `/webhook/set` validator lists only
  * `GROUP_UPDATE`, which nothing emits — stock 2.3.7 and the fork up to 3.6.6
  * answer 400 to `GROUPS_UPDATE`, so no per-instance webhook can receive renames
- * there; the fork accepts it from 3.6.7. A 400 is retried with `CONNECTION_UPDATE` alone, so an older server
+ * there; the fork accepts it from 3.6.7. A 400 is retried without it, so an older server
  * keeps its disconnect alerts and group names fall back to the paced
  * refresh. The retry costs one request an hour per such connection.
  *
@@ -492,20 +494,18 @@ export async function registerConnectionWebhook(instance: AppInstance): Promise<
         // One URL for every event, not one path per event.
         byEvents: false,
         base64: false,
-        // `MESSAGES_UPSERT` would deliver every message this account receives
-        // to an endpoint that has no use for them; `GROUPS_UPDATE` is rare (a
-        // group's subject or settings changed) and only queues a lookup.
         events,
       },
     },
   })
 
+  const events = ['CONNECTION_UPDATE', ...(await hasActiveWebhook(instance.id) ? ['MESSAGES_UPSERT'] : [])]
   try {
-    await register(['CONNECTION_UPDATE', 'GROUPS_UPDATE'])
+    await register([...events, 'GROUPS_UPDATE'])
   }
   catch (error) {
     if (httpStatusOf(error) !== 400) throw error
-    await register(['CONNECTION_UPDATE'])
+    await register(events)
   }
 }
 

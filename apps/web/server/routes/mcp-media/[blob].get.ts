@@ -64,15 +64,6 @@ export default defineEventHandler(async (event) => {
     countToolCall(auth.instance.org, auth.tokenId, tool, ok)
     recordToolCall(auth, { tool, ok, reason: undefined, userAgent: getRequestHeader(event, 'user-agent') })
   }
-  const headers = (mimeType: string, fileName: string | undefined, length?: number) => setResponseHeaders(event, {
-    'content-type': mimeType,
-    ...(length !== undefined && { 'content-length': length }),
-    'content-disposition': attachmentDisposition(fileName),
-    'cache-control': 'no-store, private',
-    'x-content-type-options': 'nosniff',
-    'content-security-policy': 'default-src \'none\'; sandbox',
-    'referrer-policy': 'no-referrer',
-  })
   const maxBytes = mediaMaxBytes()
 
   switch (auth.kind) {
@@ -97,7 +88,7 @@ export default defineEventHandler(async (event) => {
         throw error
       }
       try {
-        headers(file.mimeType, file.fileName, file.data.length)
+        setMediaHeaders(event, file.mimeType, file.fileName, file.data.length)
         record(await pipeMediaToResponse(event, file.data, maxBytes, file.data.length))
       }
       finally {
@@ -133,7 +124,7 @@ export default defineEventHandler(async (event) => {
         }
         // The bridge reports a size only when it is exact (a document's, or the
         // photo size it downloads) and fails a stream that ends short of it.
-        headers(opened.meta.mimeType, opened.meta.fileName, opened.meta.size)
+        setMediaHeaders(event, opened.meta.mimeType, opened.meta.fileName, opened.meta.size)
         record(await pipeMediaToResponse(event, opened.body, opened.cap, opened.meta.size))
       }
       finally {

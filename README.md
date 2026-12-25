@@ -64,6 +64,9 @@ of account; each connection gets its own connector token.
 | Email (IMAP) | Available | List folders, list, search and read email, fetch attachments, save drafts. Cannot send, move, flag or delete | IMAP username and app password | [Email setup guide](https://www.getautomata.app/blog/how-to-connect-claude-to-email) |
 | PostgreSQL | Available | List and describe tables, run read-only queries, and run writes only when the write tool is granted | A connection string, ideally for a least-privilege role | [PostgreSQL MCP server](https://www.getautomata.app/postgres-mcp) |
 
+WhatsApp connections can also post each new message to your own URL, to start an
+n8n, Zapier or Make workflow: see [Webhooks](docs/webhooks.md).
+
 ## Supported AI clients
 
 The PostgreSQL MCP server, WhatsApp MCP server, Telegram MCP server and email

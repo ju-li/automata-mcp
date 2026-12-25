@@ -10,14 +10,15 @@ import type { Db } from './db.ts'
  *               1 connector token, 1 user, no weekly limit
  *          Both: WhatsApp cannot opt in to a full history import at pairing
  *          (disk), Telegram history capped, Telemetry required, 100 MB of
- *          stored email text (search inside emails, #331)
+ *          stored email text (search inside emails, #331), no outgoing
+ *          webhooks (#272)
  *   pro    7-day trial (card upfront), then a flat monthly price with five
  *          users included and a per-seat price beyond; everything unlimited
  *          but stored email text, 1 GB
  *
- * The web app enforces limits but knows no plan: it reads three numbers per
+ * The web app enforces limits but knows no plan: it reads these numbers per
  * organization (`max_connections`, `max_tokens`, `max_members`,
- * `max_tool_calls_per_week`, `max_storage_bytes`, NULL = unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
+ * `max_tool_calls_per_week`, `max_storage_bytes`, `max_webhooks`, NULL = unlimited) and two flags, both set on Free: `recent_history_only` (WhatsApp
  * connections may not import full history; false = they may) and
  * `tool_calls_required` (Free records every MCP tool call and its reason, with
  * no way to turn that off). Plus the defaults a new organization is born with.
@@ -41,8 +42,8 @@ export type PlanName = 'free' | 'pro'
  * history already imported is never deleted by it, in either direction.
  */
 export const FREE_TIERS = {
-  1: { connections: 1, tokens: 1, members: 1, toolCallsPerWeek: null, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2 },
-  2: { connections: 5, tokens: 5, members: 1, toolCallsPerWeek: 10_000, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2 },
+  1: { connections: 1, tokens: 1, members: 1, toolCallsPerWeek: null, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2, webhooks: 0 },
+  2: { connections: 5, tokens: 5, members: 1, toolCallsPerWeek: 10_000, recentHistoryOnly: true, storageBytes: 100 * 1024 ** 2, webhooks: 0 },
 } as const
 
 /**
@@ -99,10 +100,10 @@ export async function writeEntitlementDefaults(db: Db): Promise<void> {
   await db`
     INSERT INTO app.entitlement_defaults
       (id, max_connections, max_tokens, max_members, plan_label, tool_calls_required, recent_history_only,
-       free_tier, max_tool_calls_per_week, max_storage_bytes)
+       free_tier, max_tool_calls_per_week, max_storage_bytes, max_webhooks)
     VALUES
       ('new_organization', ${free.connections}, ${free.tokens}, ${free.members}, 'Free', true, ${free.recentHistoryOnly},
-       ${CURRENT_FREE_TIER}, ${free.toolCallsPerWeek}, ${free.storageBytes})
+       ${CURRENT_FREE_TIER}, ${free.toolCallsPerWeek}, ${free.storageBytes}, ${free.webhooks})
     ON CONFLICT (id) DO UPDATE SET
       max_connections     = EXCLUDED.max_connections,
       max_tokens          = EXCLUDED.max_tokens,
@@ -113,6 +114,7 @@ export async function writeEntitlementDefaults(db: Db): Promise<void> {
       free_tier           = EXCLUDED.free_tier,
       max_tool_calls_per_week = EXCLUDED.max_tool_calls_per_week,
       max_storage_bytes = EXCLUDED.max_storage_bytes,
+      max_webhooks = EXCLUDED.max_webhooks,
       updated             = now()
   `
 }
@@ -141,7 +143,7 @@ export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<Pla
     WITH tier AS (
       SELECT * FROM jsonb_to_recordset(${db.json(tiers)}::jsonb) AS t(
         tier int, connections int, tokens int, members int, "toolCallsPerWeek" int, "recentHistoryOnly" boolean,
-        "storageBytes" bigint)
+        "storageBytes" bigint, webhooks int)
     ),
     next AS (
       SELECT o.id, o.plan_label AS previous, f.*,
@@ -166,6 +168,7 @@ export async function applyPlanEntitlements(db: Db, orgId?: string): Promise<Pla
       max_members         = CASE WHEN next.is_pro THEN NULL ELSE next.members END,
       max_tool_calls_per_week = CASE WHEN next.is_pro THEN NULL ELSE next."toolCallsPerWeek" END,
       max_storage_bytes = CASE WHEN next.is_pro THEN ${PRO_STORAGE_BYTES}::bigint ELSE next."storageBytes" END,
+      max_webhooks = CASE WHEN next.is_pro THEN NULL ELSE next.webhooks END,
       tool_calls_required = NOT next.is_pro,
       recent_history_only = NOT next.is_pro AND next."recentHistoryOnly",
       plan_label          = next.label
