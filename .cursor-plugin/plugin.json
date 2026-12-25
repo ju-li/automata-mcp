@@ -1,6 +1,6 @@
 {
   "name": "automata",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Open-source MCP access control for AI agents: scoped WhatsApp, Telegram, PostgreSQL and email.",
   "author": {
     "name": "Ju Li"
