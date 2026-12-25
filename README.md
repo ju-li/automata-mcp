@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
 </p>
 
 # Automata — Open-Source MCP Access Control for WhatsApp, Telegram, PostgreSQL & Email
@@ -96,7 +96,7 @@ Use the hosted version, or self-host with Railway or Docker.
 
 - **Hosted:** [sign up at mcp.getautomata.app](https://mcp.getautomata.app/signup). Each connection's MCP URL is `https://mcp.getautomata.app/mcp/<connection id>`, shown in the app.
 - **Railway (one click):**
-  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
+  <a href="https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic"><img src="https://railway.com/button.svg" alt="Deploy on Railway" align="center"></a>
 - **Docker (single container):**
 
   ```bash
@@ -330,7 +330,7 @@ Telegram bridge only for Telegram.
 
 ### Railway
 
-1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp).
+1. Deploy the [template](https://railway.com/deploy/automata-or-whatsapp-telegram-sql-mcp?referralCode=HxrUPo&utm_medium=integration&utm_source=template&utm_campaign=generic).
 2. Open the web service's domain and sign up. The first account is the admin.
 3. Optional: set `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` on the bridge for
    Telegram, and the `NUXT_SMTP_*` variables on the web service for email.
