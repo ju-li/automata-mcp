@@ -13,7 +13,6 @@ export interface WebhookRow {
   withinPlan: boolean
   failingSince?: string
   lastDeliveredAt?: string
-  created: string
 }
 
 export interface WebhookDeliveryRow {
@@ -21,7 +20,6 @@ export interface WebhookDeliveryRow {
   status: 'pending' | 'delivered' | 'failed' | 'skipped'
   attempts: number
   occurredAt: string
-  deliveredAt?: string
   nextAttemptAt?: string
   lastStatus?: number
   lastError?: string
@@ -39,7 +37,10 @@ export function webhookUrlHost(url: string): string {
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
 
-/** A webhook's state, and what to do about it when it is not sending. */
+/**
+ * A webhook's state, and what to do about it when it is not sending.
+ * "22 hours" is `DISABLE_AFTER_MS` in webhook-rules.ts: change both.
+ */
 export function webhookState(hook: WebhookRow): { label: string, variant: BadgeVariant, hint?: string } {
   if (hook.status === 'active') {
     if (!hook.withinPlan) return { label: 'Not in your plan', variant: 'outline', hint: 'Nothing is sent until you upgrade. After that, only new messages are.' }
@@ -60,7 +61,10 @@ export function webhookState(hook: WebhookRow): { label: string, variant: BadgeV
   }
 }
 
-/** Why a delivery or a test did not work, in words. */
+/**
+ * Why a delivery or a test did not work, in words. "10 seconds" is
+ * `REQUEST_DEADLINE_MS` in webhook-request.ts: change both.
+ */
 export function webhookOutcome(status?: number, error?: string): string {
   if (status !== undefined) return `The URL answered ${status}`
   switch (error) {

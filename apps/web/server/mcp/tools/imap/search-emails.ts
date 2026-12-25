@@ -91,9 +91,6 @@ export default defineKindTool({
     const stored = Boolean(wanted) && (sync?.storeBodies ?? false)
     const probe = sync?.bodySearch
     const cannotSearchText = Boolean(wanted) && !stored && probe?.verdict === 'unsupported'
-    const coverage = stored
-      ? await mailBodyUsage(instance, { allowed, folder, enabled: true })
-      : undefined
     const body = wanted && !stored && !cannotSearchText
       ? await searchMessageBodies(
           instance,
@@ -106,23 +103,26 @@ export default defineKindTool({
     // `text` was the only criterion and cannot run: listing every email in
     // the range instead would read as a list of matches.
     const nothingToRun = cannotSearchText && !from && !to && !subject
-    const { rows, hasMore, total } = nothingToRun
-      ? { rows: [], hasMore: false, total: undefined }
-      : await listMailPage(instance, {
-          folder,
-          allowed,
-          limit,
-          page,
-          since: range.since ? new Date(range.since) : undefined,
-          until: range.until ? new Date(range.until) : undefined,
-          unread,
-          hasAttachments,
-          from,
-          to,
-          subject,
-          ...(body && { uids: body.matches }),
-          ...(stored && { bodyText: wanted }),
-        })
+    const [coverage, { rows, hasMore, total }] = await Promise.all([
+      stored ? mailBodyUsage(instance, { allowed, folder, enabled: true }) : undefined,
+      nothingToRun
+        ? { rows: [], hasMore: false, total: undefined }
+        : listMailPage(instance, {
+            folder,
+            allowed,
+            limit,
+            page,
+            since: range.since ? new Date(range.since) : undefined,
+            until: range.until ? new Date(range.until) : undefined,
+            unread,
+            hasAttachments,
+            from,
+            to,
+            subject,
+            ...(body && { uids: body.matches }),
+            ...(stored && { bodyText: wanted }),
+          }),
+    ])
 
     const covered = coveredMailSpan(rows)
     const notes = [

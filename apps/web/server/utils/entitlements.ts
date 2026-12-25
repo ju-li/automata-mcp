@@ -75,6 +75,7 @@ export async function newOrganizationLimits(db: Db): Promise<OrgLimits & { plan_
  * `max_storage_bytes` is left out on purpose: Pro has one too (stored email
  * text is disk), so counting it would read every Pro organization as limited.
  * Reaching it drops old text rather than refusing anything (imap-body-store.ts).
+ * `max_webhooks` needs no arm of its own: only Free sets it, beside the limits below.
  */
 export function hasLimits(limits: OrgLimits | undefined): boolean {
   return limits?.max_connections != null || limits?.max_tokens != null || limits?.max_members != null

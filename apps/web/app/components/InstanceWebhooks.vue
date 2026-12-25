@@ -9,7 +9,7 @@ import { toast } from 'vue-sonner'
 const props = defineProps<{ instanceId: string, kind: InstanceKind }>()
 
 const base = `/api/instances/${props.instanceId}/webhooks`
-const { data, status, error, refresh } = useFetch<{ webhooks: WebhookRow[], included: boolean, fileLinks: boolean }>(base, { lazy: true })
+const { data, error, refresh } = useFetch<{ webhooks: WebhookRow[], included: boolean, fileLinks: boolean }>(base, { lazy: true })
 handlesErrorItself(error)
 const { busy, run } = useApiAction()
 
@@ -107,10 +107,10 @@ async function confirm() {
             Try again
           </Button>
         </div>
-        <div v-else-if="!data && status !== 'success'" class="space-y-2 p-6">
+        <div v-else-if="!data" class="space-y-2 p-6">
           <Skeleton class="h-5 w-full" />
         </div>
-        <p v-else-if="!data?.webhooks.length" class="p-6 text-sm text-muted-foreground">
+        <p v-else-if="!data.webhooks.length" class="p-6 text-sm text-muted-foreground">
           No webhooks yet.
         </p>
 

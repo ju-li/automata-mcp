@@ -208,6 +208,12 @@ export function mediaLinkBlocker(): 'NUXT_PUBLIC_APP_URL' | 'NUXT_MEDIA_URL_SECR
   return undefined
 }
 
+/** The absolute URL of a download link: `path` under the media route. Only where `mediaLinkBlocker` allows links. */
+export function mediaLinkUrl(path: string): string {
+  const appUrl = String(useRuntimeConfig().public.appUrl ?? '').trim().replace(/\/+$/, '')
+  return `${appUrl}${MEDIA_ROUTE_PREFIX}${path}`
+}
+
 // ── bounded work ─────────────────────────────────────────────────────────────
 
 let inFlight = 0
@@ -245,6 +251,28 @@ export function acquireMediaSlot(connectionId: string): () => void {
     const left = (inFlightByConnection.get(connectionId) ?? 1) - 1
     if (left > 0) inFlightByConnection.set(connectionId, left)
     else inFlightByConnection.delete(connectionId)
+  }
+}
+
+const SLOT_WAIT_MS = 25_000
+const SLOT_POLL_MS = 250
+
+/**
+ * A media slot, waited for. MCP callers are refused at once, but an album is
+ * several deliveries within a second, whose receivers all download together,
+ * and one connection has one slot. A waiting request holds no file, and the
+ * webhook's request budget (webhook-files.ts) bounds how many wait.
+ */
+export async function waitForMediaSlot(connectionId: string, signal: AbortSignal): Promise<() => void> {
+  const until = Date.now() + SLOT_WAIT_MS
+  for (;;) {
+    try {
+      return acquireMediaSlot(connectionId)
+    }
+    catch (error) {
+      if ((error as { statusCode?: number }).statusCode !== 429 || signal.aborted || Date.now() >= until) throw error
+    }
+    await new Promise(resolve => setTimeout(resolve, SLOT_POLL_MS))
   }
 }
 
@@ -528,7 +556,6 @@ export async function fetchBase64Media<T>(
   }
 }
 
-/** At most `limit` bytes of a stream as text; past it, the stream is cancelled and `truncated` set. */
 /** At most `limit` bytes of `stream` as text; the rest is cancelled, not read. */
 async function readCapped(stream: ReadableStream<Uint8Array>, limit: number): Promise<string> {
   const reader = stream.getReader()
@@ -586,11 +613,9 @@ const MEDIA_URL_PURPOSE = 'automata:media-url:v1'
  */
 export function signMediaUrl(ref: Omit<MediaRef, 'v' | 'e'>, now = Date.now()): { url: string, expiresAt: Date } | undefined {
   if (mediaLinkBlocker()) return undefined
-  const appUrl = String(useRuntimeConfig().public.appUrl ?? '').trim().replace(/\/+$/, '')
-
   const expiresAt = new Date(now + MEDIA_URL_TTL_SECONDS * 1000)
   const full: MediaRef = { v: 2, ...ref, e: Math.floor(expiresAt.getTime() / 1000) }
-  return { url: `${appUrl}${MEDIA_ROUTE_PREFIX}${sealRef(MEDIA_URL_PURPOSE, full)}`, expiresAt }
+  return { url: mediaLinkUrl(sealRef(MEDIA_URL_PURPOSE, full)), expiresAt }
 }
 
 export type MediaRefCheck =
