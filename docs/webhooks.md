@@ -14,6 +14,7 @@ admin can do this, or the member who created the connection.
 
 - **URL.** Must be `https://`. Self-hosted with `ALLOW_PRIVATE_TARGETS=true`,
   plain `http://` and private addresses work too.
+- **Event Type.** New messages. Edits and deletions are coming soon.
 - **Chats.** All of them, or only the ones you pick.
 - **Header.** An optional name and value sent with every request, so your URL can
   refuse everyone else.
@@ -142,6 +143,11 @@ Downloads on one connection run one at a time, so several at once take longer.
 - **Only new messages.** A webhook starts from the moment it is added. It also
   starts over from now when you turn it back on, add chats to it, or upgrade
   after your plan stopped covering it. Messages from in between are not sent.
+- **Edits and deletions are not sent yet.** Your URL gets a message once, normally as
+  it was first written. If someone sends "10 units" and changes it to "100", your
+  workflow still has 10, so confirm before acting on something that matters. A
+  message edited while it is still waiting to be sent may arrive with the new
+  text, and nothing marks it as edited.
 - **A message that reaches Automata more than three days after it was sent is not
   sent on.**
 - **A message is given up after about a day of waiting to be sent**, whether your

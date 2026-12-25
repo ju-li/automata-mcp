@@ -16,6 +16,12 @@ const emit = defineEmits<{ close: [], created: [secret: string], saved: [] }>()
 const { busy, run } = useApiAction()
 
 const url = ref(props.webhook?.url ?? '')
+/** The only event there is, so it is not part of what is saved. */
+const newMessages = ref(true)
+const comingSoon = [
+  { id: 'webhook-event-edit', label: 'Message Edit' },
+  { id: 'webhook-event-delete', label: 'Message Delete' },
+]
 const allChats = ref(!props.webhook?.sources)
 const sources = ref<string[]>(props.webhook?.sources ?? [])
 const textOnly = ref(props.webhook?.textOnly ?? false)
@@ -34,6 +40,7 @@ const storedHeader = computed(() => Boolean(props.webhook?.headerName))
 /** What is missing, said beside the button. The server checks the rest. */
 const missing = computed(() => {
   if (!url.value.trim()) return 'Enter a URL.'
+  if (!newMessages.value) return 'Choose at least one event type.'
   if (!allChats.value && !sources.value.length) return 'Choose at least one chat.'
   if (headerName.value.trim() && !headerValue.value.trim() && !storedHeader.value) return 'Enter the header\'s value.'
   if (!headerName.value.trim() && headerValue.value.trim()) return 'Enter the header\'s name.'
@@ -89,6 +96,20 @@ async function save() {
         <div class="space-y-2">
           <Label for="webhook-url">URL</Label>
           <Input id="webhook-url" v-model="url" type="url" placeholder="https://" autocomplete="off" />
+        </div>
+
+        <div class="space-y-3" role="group" aria-labelledby="webhook-events">
+          <p id="webhook-events" class="text-sm font-medium">
+            Event Type
+          </p>
+          <div class="flex items-center gap-3">
+            <Checkbox id="webhook-event-new" v-model="newMessages" />
+            <Label for="webhook-event-new" class="font-normal">New Message</Label>
+          </div>
+          <div v-for="event in comingSoon" :key="event.id" class="flex items-center gap-3 opacity-50">
+            <Checkbox :id="event.id" :model-value="false" disabled class="disabled:opacity-100" />
+            <Label :for="event.id" class="cursor-not-allowed font-normal">{{ event.label }} (coming soon)</Label>
+          </div>
         </div>
 
         <div class="space-y-3">
