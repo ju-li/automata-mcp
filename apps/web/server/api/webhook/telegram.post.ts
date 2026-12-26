@@ -3,11 +3,15 @@ import type { AppInstance } from '~~/server/utils/app-db'
 /**
  * Inbound webhook from a Telegram bridge (apps/telegram-bridge).
  *
- * The bridge posts `{ event: 'connection.update', sessionId, state, ... }` once
- * per state change, to the URL `registerTelegramWebhook()` gave it. This route
- * has the same single job as `evolution.post.ts` — notice that a connection may
- * have changed and hand it to `evaluateConnectionHealth` — under the same rules,
- * restated only where they differ:
+ * The bridge posts to the URL `registerTelegramWebhook()` gave it:
+ *
+ *   - `{ event: 'connection.update', sessionId, state, ... }` once per state
+ *     change. The connection is handed to `evaluateConnectionHealth`.
+ *   - `{ event: 'messages.new', sessionId, since }` after storing received
+ *     messages, only for a connection with an active outgoing webhook.
+ *     `hintNewMessage` looks for them; `since` only says how far back.
+ *
+ * The same rules as `evolution.post.ts`, restated only where they differ:
  *
  * - **The payload is a hint, never a fact.** Its `state`, `sessionLost` and
  *   `revoked` are not read. The connection is found by its bridge session id and
@@ -27,10 +31,18 @@ const lastChecked = new Map<string, number>()
 export default defineEventHandler(async (event) => {
   assertWebhookSecret(event)
 
-  const payload = await readBody<{ event?: string, sessionId?: string }>(event).catch(() => undefined)
+  const payload = await readBody<{ event?: string, sessionId?: string, since?: unknown }>(event).catch(() => undefined)
 
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
-  if (payload?.event !== 'connection.update' || !sessionId || sessionId.length > 64) return { ok: true }
+  if (!sessionId || sessionId.length > 64) return { ok: true }
+
+  // Before the lookup below, which the hint does once per scan instead.
+  if (payload?.event === 'messages.new') {
+    const now = Date.now()
+    hintNewMessage('telegram', sessionId, withinLookback(Date.parse(String(payload.since)), now))
+    return { ok: true }
+  }
+  if (payload?.event !== 'connection.update') return { ok: true }
 
   const instance = await findInstanceBySession(sessionId)
   // Another deployment's session, a deleted connection, or a forged post.

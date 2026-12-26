@@ -1,11 +1,12 @@
 import type { AppInstance } from './app-db'
 import type { InboundMessageRef } from './evolution-db'
+import type { TelegramMessageRef } from './telegram-db'
 import { assertNever } from '#shared/connection'
 
 /**
  * Noticing new messages for outgoing webhooks (#272).
  *
- * **The message database is the fact, Evolution's event only a hint**, as with
+ * **The message database is the fact, the backend's event only a hint**, as with
  * disconnect alerts: the event is unsigned and can be lost. Both ways in end in
  * the same read (`scanMessages`), and the unique (webhook, message id) in the
  * queue makes reading a message twice harmless.
@@ -37,7 +38,7 @@ interface ActiveWebhook {
   starts_at: string
 }
 
-/** Whether the connection has a webhook that may send. Decides if Evolution is asked for message events. */
+/** Whether the connection has a webhook that may send. Decides if Evolution or the Telegram bridge is asked for message events. */
 export async function hasActiveWebhook(instanceId: string): Promise<boolean> {
   return (await activeWebhooks(instanceId)).length > 0
 }
@@ -65,8 +66,9 @@ export async function scanMessages(instance: AppInstance, since: number): Promis
   switch (kind) {
     case 'whatsapp':
       return await scanWhatsapp(instance, since)
-    // Nothing detects messages for these yet (#272).
     case 'telegram':
+      return await scanTelegram(instance, since)
+    // Nothing detects messages for these yet (#502).
     case 'imap':
     case 'postgres':
       return { queued: 0 }
@@ -78,43 +80,90 @@ export async function scanMessages(instance: AppInstance, since: number): Promis
 async function scanWhatsapp(instance: AppInstance, since: number): Promise<ScanResult> {
   // No message database to read: nothing to find, and not an error every minute.
   if (!canReadMessages(instance)) return { queued: 0 }
+  return await scanPages<InboundMessageRef>(instance, since, {
+    read: ({ from, chats, cursor }) => listInboundMessageRefs(instance, { since: from / 1000, chats, cursor, limit: PAGE }),
+    // The id alone: one chat can be stored under a LID and a phone number.
+    found: ref => ({ key: ref.id, source: ref.jid, messageId: ref.id, at: ref.ts * 1000 }),
+  })
+}
+
+/**
+ * Telegram's own account, which sends login codes. Someone who asks for "all
+ * chats" does not mean those, so they go only to a webhook that names this chat.
+ */
+const TELEGRAM_SERVICE_CHAT = '777000'
+
+async function scanTelegram(instance: AppInstance, since: number): Promise<ScanResult> {
+  if (!canReadTelegramMessages(instance)) return { queued: 0 }
+  return await scanPages<TelegramMessageRef>(instance, since, {
+    read: ({ from, chats, cursor }) => listInboundTelegramRefs(instance, { since: new Date(from), chats, cursor, limit: PAGE }),
+    found: ref => ({
+      key: telegramMessageKey(ref.chatId, ref.messageId),
+      source: ref.chatId,
+      messageId: ref.messageId,
+      at: ref.date.getTime(),
+    }),
+    onlyIfChosen: TELEGRAM_SERVICE_CHAT,
+  })
+}
+
+interface FoundMessage {
+  /** Unique per webhook: queued once. */
+  key: string
+  source: string
+  messageId: string
+  /** When it was sent (epoch ms). */
+  at: number
+}
+
+/** The part of a scan every kind shares: whose messages to read, from when, and who gets which. */
+async function scanPages<Ref>(instance: AppInstance, since: number, kind: {
+  /** One page, oldest first; `from` is a whole second, in ms. */
+  read: (options: { from: number, chats?: string[], cursor?: Ref }) => Promise<Ref[]>
+  found: (ref: Ref) => FoundMessage
+  /** A chat "all chats" leaves out. */
+  onlyIfChosen?: string
+}): Promise<ScanResult> {
   const webhooks = (await activeWebhooks(instance.id)).map(webhook => ({
     ...webhook,
-    // WhatsApp's times are whole seconds: the second it was created in counts.
-    startsAt: Math.floor(Date.parse(webhook.starts_at) / 1000),
+    // Messages carry whole seconds: the second it was created in counts.
+    startsAt: wholeSecond(Date.parse(webhook.starts_at)),
     chats: webhook.sources && new Set(webhook.sources),
   }))
   if (!webhooks.length) return { queued: 0 }
 
-  const from = Math.max(Math.floor(since / 1000), Math.min(...webhooks.map(webhook => webhook.startsAt)))
+  const from = Math.max(wholeSecond(since), Math.min(...webhooks.map(webhook => webhook.startsAt)))
   const chats = webhooks.every(webhook => webhook.sources)
     ? [...new Set(webhooks.flatMap(webhook => webhook.sources!))]
     : undefined
 
   const stopAt = Date.now() + SCAN_BUDGET_MS
   let queued = 0
-  let cursor: InboundMessageRef | undefined
+  let cursor: Ref | undefined
   while (true) {
-    const page = await listInboundMessageRefs(instance, { since: from, chats, cursor, limit: PAGE })
+    const page = await kind.read({ from, chats, cursor })
+    const messages = page.map(kind.found)
     for (const webhook of webhooks) {
-      const added = await queueWebhookEvents(webhook.id, page
-        .filter(ref => ref.ts >= webhook.startsAt && (!webhook.chats || webhook.chats.has(ref.jid)))
-        .map(ref => ({
+      const added = await queueWebhookEvents(webhook.id, messages
+        .filter(({ at, source }) => at >= webhook.startsAt
+          && (webhook.chats ? webhook.chats.has(source) : source !== kind.onlyIfChosen))
+        .map(({ key, source, messageId, at }) => ({
           type: 'message.received' as const,
-          // The id alone: one chat can be stored under a LID and a phone number.
-          key: ref.id,
-          source: ref.jid,
-          messageId: ref.id,
-          occurredAt: new Date(ref.ts * 1000).toISOString(),
+          key,
+          source,
+          messageId,
+          occurredAt: new Date(at).toISOString(),
         })))
       if (added) sendSoon(webhook.id)
       queued += added
     }
     cursor = page.at(-1)
     if (!cursor || page.length < PAGE) return { queued }
-    if (Date.now() >= stopAt) return { queued, stoppedAt: cursor.ts * 1000 }
+    if (Date.now() >= stopAt) return { queued, stoppedAt: messages.at(-1)!.at }
   }
 }
+
+const wholeSecond = (ms: number) => Math.floor(ms / 1000) * 1000
 
 // ── the sweep ──────────────────────────────────────────────────────────────
 
@@ -182,44 +231,50 @@ const HINT_DELAY_MS = 250
 const HINT_GAP_MS = 2_000
 /** Connections with a hint in hand. The route can be open to anyone, so bounded; the sweep covers the rest. */
 const MAX_HINTED = 1000
-/** Longer than any name this app gives an instance; the name comes from the network and is kept as a key. */
+/** Longer than any name or session id; it comes from the network and is kept as a key. */
 const MAX_NAME_LENGTH = 200
 
 const hinted = new Map<string, { since?: number }>()
 
+/** The kinds whose backend announces messages. */
+type HintedKind = 'whatsapp' | 'telegram'
+
 /**
- * A message sent at `at` (epoch ms) arrived on the connection Evolution calls
- * `name`. Never waits and never throws. However many arrive, and whoever sends
- * them, one connection is read at most once per `HINT_GAP_MS`.
+ * A message sent at `at` (epoch ms) arrived on the connection its backend calls
+ * `name`: an Evolution instance name, or a Telegram bridge session id. Never
+ * waits and never throws. However many arrive, and whoever sends them, one
+ * connection is read at most once per `HINT_GAP_MS`.
  */
-export function hintNewMessage(name: string, at: number): void {
-  const waiting = hinted.get(name)
+export function hintNewMessage(kind: HintedKind, name: string, at: number): void {
+  const key = `${kind}:${name}`
+  const waiting = hinted.get(key)
   if (waiting) {
     waiting.since = Math.min(waiting.since ?? at, at)
     return
   }
   if (hinted.size >= MAX_HINTED || name.length > MAX_NAME_LENGTH) return
   const entry: { since?: number } = { since: at }
-  hinted.set(name, entry)
-  void followHints(name, entry)
+  hinted.set(key, entry)
+  void followHints(key, kind, name, entry)
 }
 
-async function followHints(name: string, entry: { since?: number }): Promise<void> {
+async function followHints(key: string, kind: HintedKind, name: string, entry: { since?: number }): Promise<void> {
   while (entry.since !== undefined) {
     await sleep(HINT_DELAY_MS)
     const { since } = entry
     entry.since = undefined
-    await withDeadline(scanHinted(name, since), SCAN_DEADLINE_MS, 'looking for a new message')
+    await withDeadline(scanHinted(kind, name, since), SCAN_DEADLINE_MS, 'looking for a new message')
       .catch(error => reportScanFailure(name, error))
     // After a failure too: a database that is down must not be asked per message.
     await sleep(HINT_GAP_MS)
   }
-  hinted.delete(name)
+  hinted.delete(key)
 }
 
-async function scanHinted(name: string, since: number): Promise<void> {
+async function scanHinted(kind: HintedKind, name: string, since: number): Promise<void> {
   const sql = await appDb()
-  const [instance] = await sql<AppInstance[]>`SELECT * FROM app.instances WHERE name = ${name} AND kind = 'whatsapp'`
+  const column = kind === 'telegram' ? sql`instance_id` : sql`name`
+  const [instance] = await sql<AppInstance[]>`SELECT * FROM app.instances WHERE ${column} = ${name} AND kind = ${kind}`
   if (instance) await scanMessages(instance, since)
 }
 

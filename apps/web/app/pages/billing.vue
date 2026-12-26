@@ -344,7 +344,7 @@ const storage = computed(() => {
             </li>
             <li>Unlimited requests*<template v-if="weekly"> (Free: {{ weekly.limit }} tool calls a week)</template></li>
             <li>{{ PRO_STORAGE }} storage (Free: {{ FREE_STORAGE }})</li>
-            <li>Webhooks: new WhatsApp messages sent to your own URL</li>
+            <li>Webhooks: new WhatsApp and Telegram messages sent to your own URL</li>
             <li>Telemetry off by default</li>
           </ul>
           <p class="mt-3 text-xs text-muted-foreground">

@@ -80,6 +80,8 @@ const webhookBody = z.object({
   headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,64}$/), z.string().max(512))
     .refine(headers => Object.keys(headers).length <= 10, 'at most 10 headers')
     .default({}),
+  /** Also announce new messages (`messages.new`), not only state changes. */
+  messages: z.boolean().default(false),
 })
 
 /** A chat as a Bot API marked id, written as digits: JS numbers round 64-bit ids. */
@@ -230,8 +232,8 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
     {
       label: 'PUT /sessions/:id/webhook', method: 'PUT', pattern: /^\/sessions\/([^/]+)\/webhook$/, access: 'session',
       handle: async ({ id, body }) => {
-        const { url, headers } = parse(webhookBody, body)
-        await manager.setWebhook(id, url, headers)
+        const { url, headers, messages } = parse(webhookBody, body)
+        await manager.setWebhook(id, url, headers, messages)
         return { status: 204 }
       },
     },

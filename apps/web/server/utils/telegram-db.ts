@@ -152,7 +152,8 @@ function telegramDbUrlFor(instance: AppInstance): { url: string, guard: boolean,
   return { url: bridge.databaseUrl, guard: false, pool: telegramBridgePoolKey(bridge) }
 }
 
-async function telegramDbFor(instance: AppInstance): Promise<SharedPool & { dbKey: string }> {
+/** `telegramDbUrlFor`, or the error saying which setting is missing. */
+function resolveTelegramDb(instance: AppInstance): NonNullable<ReturnType<typeof telegramDbUrlFor>> {
   const resolved = telegramDbUrlFor(instance)
   if (!resolved) {
     if (onDeploymentBridge(instance)) {
@@ -170,7 +171,11 @@ async function telegramDbFor(instance: AppInstance): Promise<SharedPool & { dbKe
         + 'searching. Sending already works without it.',
     })
   }
+  return resolved
+}
 
+async function telegramDbFor(instance: AppInstance): Promise<SharedPool & { dbKey: string }> {
+  const resolved = resolveTelegramDb(instance)
   const sql = await keyedPool(
     resolved.pool,
     resolved.url,
@@ -185,6 +190,30 @@ async function telegramDbFor(instance: AppInstance): Promise<SharedPool & { dbKe
   // Shared by every connection on the same one of our bridges: one statement in
   // flight per connection, as `evolutionDbFor` (GHSA-fpmx-gmx5-84vc).
   return { ...sharedPoolFor(sql, !resolved.guard, `tg:${instance.id}`), dbKey: resolved.pool }
+}
+
+/** Background jobs that each read on their own one-connection pool, as `BACKGROUND_POOLS` in evolution-db.ts. */
+const TELEGRAM_BACKGROUND_POOLS = ['webhooks', 'webhook-scan'] as const
+
+/** The counterpart of `telegramDbFor` for outgoing webhooks: never one of the readers' slots. */
+function telegramBackgroundDbFor(
+  instance: AppInstance,
+  pool: typeof TELEGRAM_BACKGROUND_POOLS[number],
+): { query: SharedPool['query'], dbKey: string } {
+  const resolved = resolveTelegramDb(instance)
+  return {
+    dbKey: resolved.pool,
+    query: statement => withKeyedPool(`${resolved.pool}:${pool}`, resolved.url, {
+      guard: resolved.guard, max: 1, statementTimeoutMs: BACKGROUND_COUNT_TIMEOUT_MS, readOnly: true, jit: false, parallel: false,
+    }, async sql => await statement(sql)),
+  }
+}
+
+/** Close every pool onto a connection's own database URL: it was changed, or the connection is going. */
+export async function closeTelegramPools(instanceId: string): Promise<void> {
+  await Promise.all(
+    [`tg:${instanceId}`, ...TELEGRAM_BACKGROUND_POOLS.map(pool => `tg:${instanceId}:${pool}`)].map(key => closeKeyedPool(key)),
+  )
 }
 
 /** Keyed by the connection's message pool: one answer per database. Built on first use (a top-level call into another server/utils file is the #287 shape). */
@@ -235,36 +264,44 @@ async function fullTextSearchReady(key: string, query: SharedPool['query']): Pro
   })
 }
 
-/** Keyed and built like `fullTextPresence`. */
-let mediaInfoPresence: ReturnType<typeof staleWhileFailing<boolean>> | undefined
+/** Keyed and built like `fullTextPresence`, per column. */
+let columnPresence: ReturnType<typeof staleWhileFailing<boolean>> | undefined
 
 /**
- * `m.media_info`, or NULL where the bridge's database has no such column yet:
- * the app and the bridge deploy separately, and naming a missing column would
- * fail every read until the bridge's migration `0012` ran. Checked per database,
- * at most once a minute; a failed check keeps the last answer, or reads as
- * "absent", which costs file details, never messages.
+ * Whether this bridge's database has a column a later bridge migration added,
+ * and lets us read it: the app and the bridge deploy separately, and naming a
+ * missing column would fail every read until that migration ran. Checked per
+ * database, at most once a minute; a failed check keeps the last answer, or
+ * reads as "absent".
+ */
+async function hasColumn(key: string, query: SharedPool['query'], table: 'messages' | 'chats', column: string): Promise<boolean> {
+  columnPresence ??= staleWhileFailing<boolean>({ ttlMs: 60_000, retryTtlMs: 60_000, empty: false })
+
+  return await columnPresence(`${key}:${table}.${column}`, async () => {
+    try {
+      const [row] = await query(sql => sql<Array<{ present: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_attribute a
+          WHERE a.attrelid = to_regclass(${`telegram.${table}`}) AND a.attname = ${column} AND NOT a.attisdropped
+            AND has_column_privilege(a.attrelid, a.attnum, 'SELECT')) AS present`)
+      return row?.present === true
+    }
+    catch (error) {
+      console.warn(`[telegram-db] could not check ${key} for ${table}.${column}; reading without it for now:`, error)
+      return undefined
+    }
+  })
+}
+
+/**
+ * `m.media_info`, or NULL where the bridge's database has no such column yet
+ * (bridge migration `0012`), which costs file details, never messages.
  *
  * Never from a deleted message: a file name is content, and a bridge from before
  * the column leaves it behind when it deletes.
  */
 async function mediaInfoColumn(key: string, query: SharedPool['query']): Promise<(sql: Sql) => PendingQuery<Row[]>> {
-  mediaInfoPresence ??= staleWhileFailing<boolean>({ ttlMs: 60_000, retryTtlMs: 60_000, empty: false })
-
-  const present = await mediaInfoPresence(key, async () => {
-    try {
-      const [row] = await query(sql => sql<Array<{ present: boolean }>>`
-        SELECT EXISTS (
-          SELECT 1 FROM pg_catalog.pg_attribute a
-          WHERE a.attrelid = to_regclass('telegram.messages') AND a.attname = 'media_info' AND NOT a.attisdropped
-            AND has_column_privilege(a.attrelid, a.attnum, 'SELECT')) AS present`)
-      return row?.present === true
-    }
-    catch (error) {
-      console.warn(`[telegram-db] could not check ${key} for media_info; reading without file details for now:`, error)
-      return undefined
-    }
-  })
+  const present = await hasColumn(key, query, 'messages', 'media_info')
   return sql => present
     ? sql`CASE WHEN m.deleted_at IS NULL THEN m.media_info END AS media_info`
     : sql`NULL::jsonb AS media_info`
@@ -849,6 +886,91 @@ async function chatWindowCounts(
     console.error(`[telegram-db] chat message count for connection ${instance.id} skipped: ${(error as Error).message}`)
     return undefined
   }
+}
+
+/** A stored message as webhook detection needs it: ids and when it was sent, no content. */
+export interface TelegramMessageRef {
+  chatId: string
+  messageId: string
+  date: Date
+}
+
+/**
+ * Messages from others sent at or after `since`, oldest first, after `cursor`.
+ * For `webhook-detect.ts`: by send time, since nothing records when a row was
+ * stored. Service messages and deleted ones are left out. `chats` absent means
+ * every chat, never an empty list.
+ *
+ * Also left out: what was sent in a channel or supergroup before this account
+ * joined it. Joining fetches that history, and it is not new. A bridge without
+ * `joined_at` (its migration `0013`) cannot tell, so there it is not.
+ *
+ * `messages_session_date` keeps this to the rows in range.
+ */
+export async function listInboundTelegramRefs(
+  instance: AppInstance,
+  options: { since: Date, chats?: readonly string[], cursor?: TelegramMessageRef, limit: number },
+): Promise<TelegramMessageRef[]> {
+  const { since, chats, cursor, limit } = options
+  const { query, dbKey } = telegramBackgroundDbFor(instance, 'webhook-scan')
+  const sessionId = sessionIdOf(instance)
+  const joined = await hasColumn(dbKey, query, 'chats', 'joined_at')
+  return await guarded('look for new messages', () => query(sql => sql<TelegramMessageRef[]>`
+    SELECT m.chat_id::text AS "chatId", m.message_id::text AS "messageId", m.date
+    FROM telegram.messages m
+    ${joined ? sql`LEFT JOIN telegram.chats c ON c.session_id = m.session_id AND c.chat_id = m.chat_id` : sql``}
+    WHERE m.session_id = ${sessionId}
+      AND m.deleted_at IS NULL
+      AND m.service_action IS NULL
+      AND NOT m.from_me
+      AND m.date >= ${cursor?.date ?? since}
+      ${cursor ? sql`AND (m.date, m.message_id, m.chat_id) > (${cursor.date}, ${cursor.messageId}, ${cursor.chatId})` : sql``}
+      ${chats ? sql`AND m.chat_id = ANY(${[...chats]}::bigint[])` : sql``}
+      ${joined ? sql`AND (c.joined_at IS NULL OR m.date >= c.joined_at)` : sql``}
+    ORDER BY m.date, m.message_id, m.chat_id
+    LIMIT ${limit}`))
+}
+
+/** One message with what a webhook says about its chat. */
+export type TelegramWebhookMessage = TelegramMessage & { chatId: string, chatType: TelegramChatType, chatUsername?: string }
+
+/** One key for a message: its id is unique only within its chat. */
+export function telegramMessageKey(chatId: string, messageId: string | number): string {
+  return `${chatId}:${messageId}`
+}
+
+/**
+ * Messages by chat and id for outgoing webhooks (`webhook-content.ts`), keyed by
+ * `telegramMessageKey`. A deleted one is missing from the answer.
+ */
+export async function readTelegramMessagesById(
+  instance: AppInstance,
+  refs: readonly { chatId: string, messageId: string }[],
+): Promise<Map<string, TelegramWebhookMessage>> {
+  if (!refs.length) return new Map()
+  const { query, dbKey } = telegramBackgroundDbFor(instance, 'webhooks')
+  const sessionId = sessionIdOf(instance)
+  const mediaInfo = await mediaInfoColumn(dbKey, query)
+  type WebhookRow = MessageDbRow & { chat_id: string, chat_type: TelegramChatType, chat_username: string | null }
+  const rows = await guarded('read messages for a webhook', () => query(sql => sql<WebhookRow[]>`
+    SELECT m.chat_id::text AS chat_id, c.title AS chat_title, c.type AS chat_type, c.username AS chat_username,
+           m.message_id::text AS message_id, m.sender_id::text AS sender_id, m.from_me, m.date, m.edit_date,
+           m.text, m.media_type, ${mediaInfo(sql)}, m.reply_to_id::text AS reply_to_id, m.topic_id::text AS topic_id,
+           m.fwd_from, m.service_action, m.grouped_id::text AS grouped_id, m.deleted_at,
+           u.first_name, u.last_name, u.username AS user_username, sc.title AS sender_chat_title
+    FROM unnest(${refs.map(ref => ref.chatId)}::bigint[], ${refs.map(ref => ref.messageId)}::bigint[]) AS wanted (chat_id, message_id)
+    JOIN telegram.messages m
+      ON m.session_id = ${sessionId} AND m.chat_id = wanted.chat_id AND m.message_id = wanted.message_id
+    JOIN telegram.chats c ON c.session_id = m.session_id AND c.chat_id = m.chat_id
+    LEFT JOIN telegram.users u ON u.session_id = m.session_id AND u.user_id = m.sender_id
+    LEFT JOIN telegram.chats sc ON sc.session_id = m.session_id AND sc.chat_id = m.sender_id AND m.sender_id < 0
+    WHERE m.deleted_at IS NULL`))
+  return new Map(rows.map(row => [telegramMessageKey(row.chat_id, row.message_id), {
+    ...toMessage(row),
+    chatId: row.chat_id,
+    chatType: row.chat_type,
+    ...(row.chat_username && { chatUsername: row.chat_username }),
+  }]))
 }
 
 export interface TelegramAccountPageOptions {

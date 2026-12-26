@@ -1,4 +1,5 @@
 import type { AppInstance, AppWebhookDelivery } from './app-db'
+import type { TelegramChatType } from './telegram-db'
 import type { WebhookConnection, WebhookMessage } from './webhook-rules'
 import { assertNever, type InstanceKind } from '#shared/connection'
 
@@ -33,8 +34,9 @@ export async function readWebhookContent(
   switch (kind) {
     case 'whatsapp':
       return await readWhatsappContent(instance, deliveries)
-    // Nothing queues events for these yet (#272).
     case 'telegram':
+      return await readTelegramContent(instance, deliveries)
+    // Nothing queues events for these yet (#502).
     case 'imap':
     case 'postgres':
       return new Map()
@@ -103,4 +105,65 @@ async function readWhatsappContent(
 function chatTypeOf(jid: string): WebhookMessage['chat']['type'] {
   if (jid.endsWith('@g.us')) return 'group'
   return jid.endsWith('@newsletter') ? 'channel' : 'direct'
+}
+
+async function readTelegramContent(
+  instance: AppInstance,
+  deliveries: AppWebhookDelivery[],
+): Promise<Map<string, WebhookMessage>> {
+  const messages = await readTelegramMessagesById(
+    instance,
+    deliveries.map(delivery => ({ chatId: delivery.source, messageId: delivery.message_id })),
+  )
+  const content = new Map<string, WebhookMessage>()
+  for (const delivery of deliveries) {
+    const message = messages.get(telegramMessageKey(delivery.source, delivery.message_id))
+    // Deleted since it was queued: nothing to send.
+    if (!message || message.fromMe || message.service) continue
+    const type = telegramChatTypeOf(message.chatType)
+    const name = message.chatTitle ?? (message.chatUsername && `@${message.chatUsername}`)
+    const senderId = type === 'direct' ? undefined : message.senderId
+    // Only a file that can be downloaded has a `mediaType`: a poll, a location
+    // or a self-destructing photo has none.
+    const attachments = message.mediaType
+      ? [{
+          type: message.mediaType === 'photo' ? 'image' : message.mediaType,
+          name: message.fileName,
+          mimeType: message.mimetype,
+          size: message.fileSize,
+          durationSeconds: message.durationSeconds,
+          width: message.width,
+          height: message.height,
+        }]
+      : []
+    content.set(delivery.id, {
+      // A link's preview counts as media in Telegram, not to anyone reading it.
+      plainText: Boolean(message.text) && (!message.media || message.media === 'webPage'),
+      chat: { id: message.chatId, ...(name && { name }), type },
+      message: {
+        id: String(message.id),
+        timestamp: message.timestamp,
+        ...((senderId || message.author) && { sender: { id: senderId, name: message.author } }),
+        ...(message.text && { text: message.text }),
+        ...(!message.text && !attachments.length && { unreadable: 'unsupported' }),
+        attachments,
+      },
+    })
+  }
+  return content
+}
+
+function telegramChatTypeOf(type: TelegramChatType): WebhookMessage['chat']['type'] {
+  switch (type) {
+    case 'private':
+    case 'bot':
+      return 'direct'
+    case 'group':
+    case 'supergroup':
+      return 'group'
+    case 'channel':
+      return 'channel'
+    default:
+      return assertNever(type)
+  }
 }

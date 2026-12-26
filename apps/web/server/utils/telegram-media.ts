@@ -53,7 +53,7 @@ export async function findTelegramMedia(auth: TelegramAuth, chatId: string, mess
  * the bytes pass it anyway.
  */
 export async function openTelegramMedia(
-  auth: TelegramAuth,
+  auth: Pick<TelegramAuth, 'instance' | 'telegram'>,
   chatId: string,
   messageId: number,
   maxBytes: number,

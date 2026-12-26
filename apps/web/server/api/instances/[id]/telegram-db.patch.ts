@@ -32,7 +32,7 @@ export default defineEventHandler(async (event) => {
   if (dbUrl) await probePgConnection(dbUrl, { requireTable: 'telegram.messages' })
 
   const updated = await updateRow<AppInstance>('instances', instance.id, { telegram_db_url: dbUrl })
-  await closeKeyedPool(`tg:${instance.id}`)
+  await closeTelegramPools(instance.id)
 
   return { instance: toPublicInstance(updated) }
 })

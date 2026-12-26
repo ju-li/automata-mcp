@@ -198,6 +198,7 @@ export class SyncStore {
         is_forum = EXCLUDED.is_forum,
         participant_count = COALESCE(EXCLUDED.participant_count, chats.participant_count),
         migrated_to = COALESCE(EXCLUDED.migrated_to, chats.migrated_to),
+        joined_at = COALESCE(EXCLUDED.joined_at, chats.joined_at),
         updated_at = now()`
   }
 
@@ -731,6 +732,7 @@ function mergeChats(rows: ChatRow[]): ChatRow[] {
     access_hash: row.access_hash ?? prev.access_hash,
     participant_count: row.participant_count ?? prev.participant_count,
     migrated_to: row.migrated_to ?? prev.migrated_to,
+    joined_at: row.joined_at ?? prev.joined_at,
   }))
 }
 

@@ -172,7 +172,7 @@ export interface WebhookMessage {
    * downloaded, and a view-once photo is not one. Never sent.
    */
   plainText: boolean
-  /** `id` is what the kind calls it: a WhatsApp jid. */
+  /** `id` is what the kind calls it: a WhatsApp jid, a Telegram chat id. */
   chat: { id: string, name?: string, type: 'direct' | 'group' | 'channel' }
   message: {
     id: string
@@ -278,7 +278,11 @@ export function hintedAt(data: unknown, now: number): number | undefined {
     messageTimestamp?: unknown
   }
   if (!key || key.fromMe === true || key.remoteJid === 'status@broadcast') return undefined
-  const at = Number(messageTimestamp) * 1000
+  return withinLookback(Number(messageTimestamp) * 1000, now)
+}
+
+/** A send time (epoch ms) a delivery claims, held to the look-back. Unreadable: now. */
+export function withinLookback(at: number, now: number): number {
   if (!Number.isFinite(at) || at <= 0) return now
   return Math.min(now, Math.max(at, now - SCAN_LOOKBACK_MS))
 }

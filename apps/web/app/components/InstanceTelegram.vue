@@ -500,6 +500,8 @@ const hosted = useHosted()
       :can-manage="canManage"
     />
 
+    <InstanceWebhooks v-if="canManage" :instance-id="id" kind="telegram" />
+
     <template v-if="canManage">
       <Separator />
 

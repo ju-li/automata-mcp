@@ -50,7 +50,8 @@ before(async () => {
     PRIMARY_BACKEND: 'default',
     canReadMessages: () => readable,
     mediaLinkBlocker: () => linkBlocker,
-    registerConnectionWebhook: async ({ id }) => { registered.push(id) },
+    canReadTelegramMessages: () => readable,
+    registerWebhookFor: async ({ id }) => { registered.push(id) },
   })
   for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'pinned-fetch', 'entitlements', 'webhook-request', 'org']) {
     Object.assign(globalThis, await load(name))
@@ -272,4 +273,19 @@ test('new organizations are born without webhooks', options, async () => {
   await plans.writeEntitlementDefaults(sql)
   const [defaults] = await sql`SELECT max_webhooks FROM app.entitlement_defaults`
   assert.equal(defaults.max_webhooks, 0)
+})
+
+test('chats are held to the shape of the connection\'s kind', options, async () => {
+  await assert.rejects(create({ sources: ['-1001234567890'] }), status(422))
+  assert.deepEqual((await create({ sources: ['a@g.us'] })).webhook.sources, ['a@g.us'])
+
+  ;[instance] = await sql`UPDATE app.instances SET kind = 'telegram' WHERE id = ${instance.id} RETURNING *`
+  await assert.rejects(create({ sources: ['a@g.us'] }), status(422))
+  const { webhook } = await create({ sources: ['-1001234567890', '42'] })
+  await assert.rejects(update(webhook.id, { sources: ['99999999999999999999'] }), status(422))
+  await settings.testWebhook(instance, webhook.id)
+  assert.equal(received.at(-1).body.connection.type, 'telegram')
+  assert.match(received.at(-1).body.chat.id, /^\d+$/)
+  readable = false
+  await assert.rejects(create(), status(422))
 })

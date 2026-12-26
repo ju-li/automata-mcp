@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { AppInstance, AppWebhook, AppWebhookDelivery } from './app-db'
 import type { WebhookAttachment } from './webhook-rules'
+import { assertNever } from '#shared/connection'
 
 /**
  * Download links in webhook payloads (#272), for a webhook that asks for them
@@ -15,7 +16,7 @@ import type { WebhookAttachment } from './webhook-rules'
  *   its links at once.
  * - **The claim names a delivery**, not a chat and message: those are read from
  *   the delivery log, which outlives the longest link.
- * - **Nothing is stored.** The file is fetched from WhatsApp on each download.
+ * - **Nothing is stored.** The file is fetched from WhatsApp or Telegram on each download.
  */
 
 const PURPOSE = 'automata:webhook-file:v1'
@@ -33,15 +34,33 @@ interface WebhookFileRef {
   e: number
 }
 
+/** The largest file a link of this connection can fetch. */
+export function webhookFileMaxBytes(instance: AppInstance): number {
+  const kind = instanceKind(instance)
+  switch (kind) {
+    case 'whatsapp':
+      return mediaMaxBytes()
+    case 'telegram':
+      return telegramMediaMaxBytes()
+    // No files in their payloads (#502).
+    case 'imap':
+    case 'postgres':
+      return 0
+    default:
+      return assertNever(kind)
+  }
+}
+
 /** The link for one attachment, or nothing when the webhook has none or the file is over what this server fetches. */
 export function webhookFileLink(
   webhook: Pick<AppWebhook, 'file_url_hours' | 'header_name'>,
+  instance: AppInstance,
   deliveryId: string,
   file: WebhookAttachment,
   now = Date.now(),
 ): { url: string, urlExpiresAt: string } | undefined {
   if (!webhook.file_url_hours || mediaLinkBlocker()) return undefined
-  if (file.size !== undefined && file.size > mediaMaxBytes()) return undefined
+  if (file.size !== undefined && file.size > webhookFileMaxBytes(instance)) return undefined
   const expires = Math.floor(now / 1000) + webhook.file_url_hours * 3600
   const claim: WebhookFileRef = { v: 1, d: deliveryId, h: Boolean(webhook.header_name), e: expires }
   return {

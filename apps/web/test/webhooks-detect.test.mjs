@@ -219,7 +219,7 @@ test('a late message: missed by the minute sweep, found by its hint or the hourl
   await sweep()
   assert.deepEqual(await queued(hook), [], 'older than the overlap')
 
-  detect.hintNewMessage(ids.name, Date.now() - 5 * HOUR - 1000)
+  detect.hintNewMessage('whatsapp', ids.name, Date.now() - 5 * HOUR - 1000)
   await until(async () => (await queued(hook)).length === 1)
 
   await message('late2', 50 * HOUR)

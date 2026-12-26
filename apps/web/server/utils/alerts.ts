@@ -410,7 +410,8 @@ export async function reregisterConnectionWebhooks(): Promise<{ registered: numb
   return { registered: instances.length }
 }
 
-function registerWebhookFor(instance: AppInstance): Promise<void> {
+/** Tell a connection's backend where to send its events, and which. */
+export function registerWebhookFor(instance: AppInstance): Promise<void> {
   switch (alertableKind(instance)) {
     case 'whatsapp': return registerConnectionWebhook(instance)
     case 'telegram': return registerTelegramWebhook(instance)

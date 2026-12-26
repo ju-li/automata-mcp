@@ -4,6 +4,7 @@ import type { H3Event } from 'h3'
 import type { AppInstance, AppWebhook, AppWebhookDelivery, Db } from './app-db'
 import type { Actor } from './org'
 import type { WebhookAnswer, WebhookMessage } from './webhook-rules'
+import { assertNever } from '#shared/connection'
 
 /**
  * What a connection's manager does with its outgoing webhooks (#272): create,
@@ -27,8 +28,8 @@ const TEST_GAP_MS = 5_000
 
 const settings = {
   url: z.string().trim().min(1),
-  /** `null` = every chat. */
-  sources: z.array(z.string().trim().min(3).max(200).regex(/@/, 'not a chat id')).min(1, 'choose at least one chat').max(1000).nullable(),
+  /** `null` = every chat. Their shape is the kind's (`assertSources`). */
+  sources: z.array(z.string().trim().min(1).max(200)).min(1, 'choose at least one chat').max(1000).nullable(),
   textOnly: z.boolean(),
   includeText: z.boolean(),
   /** Hours a file's download link works; `null` = no links. */
@@ -94,9 +95,32 @@ async function readWebhooks(db: Db, instanceId: string, webhookId?: string): Pro
   `
 }
 
-/** The connection of a webhook route. WhatsApp only so far (#272), and managers only. */
+/** The connection of a webhook route: a kind that has webhooks, and managers only. */
 export async function requireWebhookInstance(event: H3Event) {
-  return await requireManagedInstanceOfKind(event, getRouterParam(event, 'id'), 'whatsapp')
+  return await requireManagedInstanceOfKinds(event, getRouterParam(event, 'id'), ['whatsapp', 'telegram'])
+}
+
+/** What differs between the kinds that have webhooks. Undefined for one that has none yet (#502). */
+function webhookKind(instance: AppInstance): { readable: boolean, chatId: RegExp, sampleChat: string } | undefined {
+  const kind = instanceKind(instance)
+  switch (kind) {
+    case 'whatsapp':
+      return { readable: canReadMessages(instance), chatId: /@/, sampleChat: '12025550123@s.whatsapp.net' }
+    case 'telegram':
+      return { readable: canReadTelegramMessages(instance), chatId: /^-?\d{1,18}$/, sampleChat: '1234567890' }
+    case 'imap':
+    case 'postgres':
+      return undefined
+    default:
+      return assertNever(kind)
+  }
+}
+
+/** A chat id of the wrong shape would never match a message, or fail every read. */
+function assertSources(instance: AppInstance, sources: string[] | null | undefined): void {
+  const shape = webhookKind(instance)?.chatId
+  const wrong = sources?.find(source => !shape?.test(source))
+  if (wrong !== undefined) throw refused(`"${wrong}" is not a chat id.`)
 }
 
 function notFound() {
@@ -142,9 +166,10 @@ export async function createWebhook(
   actor: Actor,
   input: z.output<typeof webhookCreateSchema>,
 ): Promise<{ webhook: PublicWebhook, secret: string }> {
-  if (!canReadMessages(instance)) {
+  if (!webhookKind(instance)?.readable) {
     throw refused('This account\'s messages cannot be read here yet. Set its message database URL first.')
   }
+  assertSources(instance, input.sources)
   if (input.header) assertUsableHeader(input.header.name, input.header.value)
   assertFileLinksPossible(input.fileUrlHours)
   await assertUsableUrl(input.url)
@@ -185,6 +210,7 @@ export async function updateWebhook(
   webhookId: string | undefined,
   patch: z.output<typeof webhookPatchSchema>,
 ): Promise<PublicWebhook> {
+  assertSources(instance, patch.sources)
   assertFileLinksPossible(patch.fileUrlHours)
   if (patch.url !== undefined) await assertUsableUrl(patch.url)
 
@@ -271,15 +297,18 @@ export async function rotateWebhookSecret(instance: AppInstance, webhookId: stri
 const lastTested = new Map<string, number>()
 
 /** Fixed, so a test never shows a real conversation to an address nobody has checked yet. */
-const SAMPLE: WebhookMessage = {
-  plainText: true,
-  chat: { id: '12025550123@s.whatsapp.net', name: 'Test contact', type: 'direct' },
-  message: {
-    id: 'TEST',
-    sender: { name: 'Test contact' },
-    text: 'This is a test from Automata.',
-    attachments: [],
-  },
+function sampleMessage(instance: AppInstance, timestamp: string): WebhookMessage {
+  return {
+    plainText: true,
+    chat: { id: webhookKind(instance)?.sampleChat ?? 'TEST', name: 'Test contact', type: 'direct' },
+    message: {
+      id: 'TEST',
+      timestamp,
+      sender: { name: 'Test contact' },
+      text: 'This is a test from Automata.',
+      attachments: [],
+    },
+  }
 }
 
 /** Post one sample event now, whatever the webhook's status, so a fix can be tried before it is turned back on. */
@@ -299,7 +328,7 @@ export async function testWebhook(instance: AppInstance, webhookId: string | und
   const body = webhookPayload(
     { id, event_type: 'webhook.test', occurred_at: at, created: at },
     webhookConnection(instance),
-    { ...SAMPLE, message: { ...SAMPLE.message, timestamp: at } },
+    sampleMessage(instance, at),
     { includeText: webhook.include_text },
   )
   const { status, error } = await postWebhook(webhook, id, JSON.stringify(body))
@@ -341,11 +370,11 @@ async function webhookPlanError(db: Db, orgId: string) {
 }
 
 /**
- * Ask Evolution for message events, or stop asking, now that this connection's
+ * Ask Evolution or the Telegram bridge for message events, or stop asking, now that this connection's
  * webhooks changed. Not waited for: the hourly registration repeats it, and
  * the minute sweep finds messages without it.
  */
 function requestMessageEvents(instance: AppInstance): void {
-  void registerConnectionWebhook(instance).catch(error =>
-    console.warn(`[webhooks] could not update the events Evolution sends for connection ${instance.id}; the hourly pass tries again:`, error))
+  void registerWebhookFor(instance).catch(error =>
+    console.warn(`[webhooks] could not update the message events for connection ${instance.id}; the hourly pass tries again:`, error))
 }
