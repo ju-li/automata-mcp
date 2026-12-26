@@ -51,6 +51,7 @@ before(async () => {
     canReadMessages: () => readable,
     mediaLinkBlocker: () => linkBlocker,
     canReadTelegramMessages: () => readable,
+    folderWithoutInbound: async (_, paths) => paths.find(path => path === 'Sent'),
     registerWebhookFor: async ({ id }) => { registered.push(id) },
   })
   for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'pinned-fetch', 'entitlements', 'webhook-request', 'org']) {
@@ -288,4 +289,21 @@ test('chats are held to the shape of the connection\'s kind', options, async () 
   assert.match(received.at(-1).body.chat.id, /^\d+$/)
   readable = false
   await assert.rejects(create(), status(422))
+})
+
+test('email: the inbox unless told otherwise, received folders only, no file links, a sample without text', options, async () => {
+  ;[instance] = await sql`UPDATE app.instances SET kind = 'imap' WHERE id = ${instance.id} RETURNING *`
+  const { webhook } = await create()
+  assert.deepEqual(webhook.sources, ['INBOX'])
+  assert.equal((await create({ sources: null })).webhook.sources, null)
+  await assert.rejects(create({ sources: ['INBOX', 'Sent'] }), status(422))
+  await assert.rejects(update(webhook.id, { sources: ['Sent'] }), status(422))
+  await assert.rejects(create({ fileUrlHours: 1 }), status(422))
+  await assert.rejects(update(webhook.id, { fileUrlHours: 1 }), status(422))
+  assert.equal((await settings.listWebhooks(instance)).fileLinks, false)
+  await settings.testWebhook(instance, webhook.id)
+  const { body } = received.at(-1)
+  assert.equal(body.connection.type, 'email')
+  assert.equal(body.email.folder, 'INBOX')
+  assert.equal('chat' in body || 'text' in body.message, false)
 })

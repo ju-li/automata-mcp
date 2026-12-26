@@ -40,7 +40,8 @@ const settings = {
 
 export const webhookCreateSchema = z.object({
   url: settings.url,
-  sources: settings.sources.default(null),
+  /** Left out: the kind's own default, every chat or a mailbox's INBOX. */
+  sources: settings.sources.optional(),
   textOnly: settings.textOnly.default(false),
   includeText: settings.includeText.default(true),
   fileUrlHours: settings.fileUrlHours.default(null),
@@ -97,18 +98,36 @@ async function readWebhooks(db: Db, instanceId: string, webhookId?: string): Pro
 
 /** The connection of a webhook route: a kind that has webhooks, and managers only. */
 export async function requireWebhookInstance(event: H3Event) {
-  return await requireManagedInstanceOfKinds(event, getRouterParam(event, 'id'), ['whatsapp', 'telegram'])
+  return await requireManagedInstanceOfKinds(event, getRouterParam(event, 'id'), ['whatsapp', 'telegram', 'imap'])
 }
 
-/** What differs between the kinds that have webhooks. Undefined for one that has none yet (#502). */
-function webhookKind(instance: AppInstance): { readable: boolean, chatId: RegExp, sampleChat: string } | undefined {
+interface WebhookKind {
+  readable: boolean
+  /** The shape of what `sources` holds: chat ids, or folder paths. */
+  source: RegExp
+  defaultSources: string[] | null
+  /** Whether payloads can link to files. */
+  files: boolean
+  /** What a test sends instead of a chat message in this chat. */
+  sample: Pick<WebhookMessage, 'chat' | 'email'>
+}
+
+/** What differs between the kinds that have webhooks. Undefined for one that has none. */
+function webhookKind(instance: AppInstance): WebhookKind | undefined {
   const kind = instanceKind(instance)
   switch (kind) {
     case 'whatsapp':
-      return { readable: canReadMessages(instance), chatId: /@/, sampleChat: '12025550123@s.whatsapp.net' }
+      return { readable: canReadMessages(instance), source: /@/, defaultSources: null, files: true, sample: sampleChat('12025550123@s.whatsapp.net') }
     case 'telegram':
-      return { readable: canReadTelegramMessages(instance), chatId: /^-?\d{1,18}$/, sampleChat: '1234567890' }
+      return { readable: canReadTelegramMessages(instance), source: /^-?\d{1,18}$/, defaultSources: null, files: true, sample: sampleChat('1234567890') }
     case 'imap':
+      return {
+        readable: true,
+        source: /./,
+        defaultSources: ['INBOX'],
+        files: false,
+        sample: { email: { folder: 'INBOX', subject: 'This is a test from Automata.', to: [{ address: 'you@example.com' }], cc: [] } },
+      }
     case 'postgres':
       return undefined
     default:
@@ -116,11 +135,19 @@ function webhookKind(instance: AppInstance): { readable: boolean, chatId: RegExp
   }
 }
 
-/** A chat id of the wrong shape would never match a message, or fail every read. */
-function assertSources(instance: AppInstance, sources: string[] | null | undefined): void {
-  const shape = webhookKind(instance)?.chatId
-  const wrong = sources?.find(source => !shape?.test(source))
+function sampleChat(id: string): WebhookKind['sample'] {
+  return { chat: { id, name: 'Test contact', type: 'direct' } }
+}
+
+/** A chat id of the wrong shape would never match a message, or fail every read. Nor does a folder that never receives any. */
+async function assertSources(instance: AppInstance, sources: string[] | null | undefined): Promise<void> {
+  if (!sources) return
+  const shape = webhookKind(instance)?.source
+  const wrong = sources.find(source => !shape?.test(source))
   if (wrong !== undefined) throw refused(`"${wrong}" is not a chat id.`)
+  if (instanceKind(instance) !== 'imap') return
+  const silent = await folderWithoutInbound(instance, sources)
+  if (silent !== undefined) throw refused(`Webhooks cannot send the folder "${silent}": it does not hold received email, or is not synced.`)
 }
 
 function notFound() {
@@ -149,7 +176,8 @@ function assertUsableHeader(name: string, value: string | undefined): void {
   if (problem) throw refused(problem)
 }
 
-function assertFileLinksPossible(hours: number | null | undefined): void {
+function assertFileLinksPossible(instance: AppInstance, hours: number | null | undefined): void {
+  if (hours && !webhookKind(instance)?.files) throw refused('Webhooks cannot make download links for email attachments.')
   const missing = hours ? mediaLinkBlocker() : undefined
   if (missing) throw refused(`This server cannot make download links: its operator has not set ${missing}.`)
 }
@@ -158,7 +186,7 @@ function assertFileLinksPossible(hours: number | null | undefined): void {
 export async function listWebhooks(instance: AppInstance): Promise<{ webhooks: PublicWebhook[], included: boolean, fileLinks: boolean }> {
   const sql = await appDb()
   const [rows, limits] = await Promise.all([readWebhooks(sql, instance.id), loadOrgLimits(sql, instance.org)])
-  return { webhooks: rows.map(toPublicWebhook), included: limits?.max_webhooks !== 0, fileLinks: !mediaLinkBlocker() }
+  return { webhooks: rows.map(toPublicWebhook), included: limits?.max_webhooks !== 0, fileLinks: Boolean(webhookKind(instance)?.files) && !mediaLinkBlocker() }
 }
 
 export async function createWebhook(
@@ -166,12 +194,14 @@ export async function createWebhook(
   actor: Actor,
   input: z.output<typeof webhookCreateSchema>,
 ): Promise<{ webhook: PublicWebhook, secret: string }> {
-  if (!webhookKind(instance)?.readable) {
+  const kind = webhookKind(instance)
+  if (!kind?.readable) {
     throw refused('This account\'s messages cannot be read here yet. Set its message database URL first.')
   }
-  assertSources(instance, input.sources)
+  const sources = input.sources === undefined ? kind.defaultSources : input.sources
+  await assertSources(instance, sources)
   if (input.header) assertUsableHeader(input.header.name, input.header.value)
-  assertFileLinksPossible(input.fileUrlHours)
+  assertFileLinksPossible(instance, input.fileUrlHours)
   await assertUsableUrl(input.url)
 
   const secret = mintWebhookSecret()
@@ -188,7 +218,7 @@ export async function createWebhook(
         instance: instance.id,
         created_by: actor.user.id,
         url: input.url,
-        sources: input.sources && [...new Set(input.sources)],
+        sources: sources && [...new Set(sources)],
         text_only: input.textOnly,
         include_text: input.includeText,
         file_url_hours: input.fileUrlHours,
@@ -210,8 +240,8 @@ export async function updateWebhook(
   webhookId: string | undefined,
   patch: z.output<typeof webhookPatchSchema>,
 ): Promise<PublicWebhook> {
-  assertSources(instance, patch.sources)
-  assertFileLinksPossible(patch.fileUrlHours)
+  await assertSources(instance, patch.sources)
+  assertFileLinksPossible(instance, patch.fileUrlHours)
   if (patch.url !== undefined) await assertUsableUrl(patch.url)
 
   const sql = await appDb()
@@ -298,14 +328,15 @@ const lastTested = new Map<string, number>()
 
 /** Fixed, so a test never shows a real conversation to an address nobody has checked yet. */
 function sampleMessage(instance: AppInstance, timestamp: string): WebhookMessage {
+  const sample = webhookKind(instance)?.sample
   return {
     plainText: true,
-    chat: { id: webhookKind(instance)?.sampleChat ?? 'TEST', name: 'Test contact', type: 'direct' },
+    ...sample,
     message: {
       id: 'TEST',
       timestamp,
       sender: { name: 'Test contact' },
-      text: 'This is a test from Automata.',
+      ...(!sample?.email && { text: 'This is a test from Automata.' }),
       attachments: [],
     },
   }

@@ -316,6 +316,8 @@ export async function resetIfIdentityChanged(instance: Pick<AppInstance, 'id'>, 
     const [state] = await tx<Array<{ identity: string }>>`
       SELECT identity FROM app.mail_sync_state WHERE instance_id = ${instance.id} FOR UPDATE`
     if (state && state.identity === identity) return
+    // Another mailbox: what it received before now is not new to its webhooks.
+    if (state?.identity) await tx`UPDATE app.webhooks SET starts_at = now() WHERE instance = ${instance.id}`
     await tx`DELETE FROM app.mail_folders WHERE instance_id = ${instance.id}`
     await tx`
       INSERT INTO app.mail_sync_state (instance_id, identity) VALUES (${instance.id}, ${identity})
@@ -1339,7 +1341,15 @@ async function storeMessages(
         console.error(`[imap-sync] connection ${instance.id}: stored ${degraded} message(s) without their headers, which the database refused`, cause)
       }
     }
+    announceMail(instance, rows)
   }
+}
+
+/** Have outgoing webhooks look at once, from the oldest recent arrival on. Older mail, a backfill's, says nothing. */
+function announceMail(instance: AppInstance, rows: MailRowInsert[]): void {
+  const now = Date.now()
+  const recent = rows.map(row => row.received_at.getTime()).filter(at => at >= now - SCAN_LOOKBACK_MS)
+  if (recent.length) hintNewMessage('imap', instance.id, withinLookback(Math.min(...recent), now))
 }
 
 async function upsertMessages(rows: MailRowInsert[]): Promise<void> {

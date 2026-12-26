@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
         if (throttled) throw fileBudgetError(throttled.retryAfterMs)
         return await sendTelegramFile(event, instance, chat, messageId)
       }
-      // Nothing makes links for these yet (#502).
+      // Nothing makes links for these.
       case 'imap':
       case 'postgres':
         throw createError({ statusCode: 404, statusMessage: 'Not Found' })

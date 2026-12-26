@@ -42,7 +42,7 @@ export function webhookFileMaxBytes(instance: AppInstance): number {
       return mediaMaxBytes()
     case 'telegram':
       return telegramMediaMaxBytes()
-    // No files in their payloads (#502).
+    // No links in an email's payload, and no messages in a database.
     case 'imap':
     case 'postgres':
       return 0

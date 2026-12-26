@@ -15,15 +15,22 @@ const emit = defineEmits<{ close: [], created: [secret: string], saved: [] }>()
 
 const { busy, run } = useApiAction()
 
+const isEmail = props.kind === 'imap'
+const noun = isEmail ? 'Email' : 'Message'
+
 const url = ref(props.webhook?.url ?? '')
 /** The only event there is, so it is not part of what is saved. */
 const newMessages = ref(true)
-const comingSoon = [
-  { id: 'webhook-event-edit', label: 'Message Edit' },
-  { id: 'webhook-event-delete', label: 'Message Delete' },
-]
-const allChats = ref(!props.webhook?.sources)
-const sources = ref<string[]>(props.webhook?.sources ?? [])
+/** An email is never edited, and one deleted is not something its receiver did. */
+const comingSoon = isEmail
+  ? []
+  : [
+      { id: 'webhook-event-edit', label: 'Message Edit' },
+      { id: 'webhook-event-delete', label: 'Message Delete' },
+    ]
+/** A new email webhook starts on the inbox: every folder includes newsletters filed away by a rule. */
+const allChats = ref(props.webhook ? !props.webhook.sources : !isEmail)
+const sources = ref<string[]>(props.webhook?.sources ?? (isEmail ? ['INBOX'] : []))
 const textOnly = ref(props.webhook?.textOnly ?? false)
 const idsOnly = ref(props.webhook ? !props.webhook.includeText : false)
 const fileUrls = ref(Boolean(props.webhook?.fileUrlHours))
@@ -33,7 +40,7 @@ const expiryChoices = [...new Set([1, 3, 6, 12, 24, Number(fileUrlHours.value)])
 const headerName = ref(props.webhook?.headerName ?? '')
 const headerValue = ref('')
 
-const picker = useChatPicker({ instanceId: props.instanceId, kind: props.kind, jids: sources })
+const picker = useChatPicker({ instanceId: props.instanceId, kind: props.kind, jids: sources, receivingOnly: true })
 
 const storedHeader = computed(() => Boolean(props.webhook?.headerName))
 
@@ -41,7 +48,7 @@ const storedHeader = computed(() => Boolean(props.webhook?.headerName))
 const missing = computed(() => {
   if (!url.value.trim()) return 'Enter a URL.'
   if (!newMessages.value) return 'Choose at least one event type.'
-  if (!allChats.value && !sources.value.length) return 'Choose at least one chat.'
+  if (!allChats.value && !sources.value.length) return `Choose at least one ${isEmail ? 'folder' : 'chat'}.`
   if (headerName.value.trim() && !headerValue.value.trim() && !storedHeader.value) return 'Enter the header\'s value.'
   if (!headerName.value.trim() && headerValue.value.trim()) return 'Enter the header\'s name.'
   return ''
@@ -88,7 +95,13 @@ async function save() {
       <DialogHeader>
         <DialogTitle>{{ webhook ? 'Edit webhook' : 'Add webhook' }}</DialogTitle>
         <DialogDescription>
-          Each new message this account receives is posted to your URL as JSON.
+          <template v-if="isEmail">
+            Each new email's subject, sender, recipients and attachment names are posted to your
+            URL as JSON. The email's text is not sent.
+          </template>
+          <template v-else>
+            Each new message this account receives is posted to your URL as JSON.
+          </template>
         </DialogDescription>
       </DialogHeader>
 
@@ -104,7 +117,7 @@ async function save() {
           </p>
           <div class="flex items-center gap-3">
             <Checkbox id="webhook-event-new" v-model="newMessages" />
-            <Label for="webhook-event-new" class="font-normal">New Message</Label>
+            <Label for="webhook-event-new" class="font-normal">New {{ noun }}</Label>
           </div>
           <div v-for="event in comingSoon" :key="event.id" class="flex items-center gap-3 opacity-50">
             <Checkbox :id="event.id" :model-value="false" disabled class="disabled:opacity-100" />
@@ -114,18 +127,18 @@ async function save() {
 
         <div class="space-y-3">
           <p class="text-sm font-medium">
-            Chats
+            {{ isEmail ? 'Folders' : 'Chats' }}
           </p>
           <ScopeModeRadio
             v-model="allChats"
             name="webhook-chats"
-            all-label="All chats"
-            some-label="Only selected chats"
+            :all-label="isEmail ? 'All folders except Sent and Drafts' : 'All chats'"
+            :some-label="isEmail ? 'Only selected folders' : 'Only selected chats'"
             :bulk="picker.bulk.value"
             @bulk="picker.applyBulk($event)"
           />
           <div v-if="!allChats" class="flex h-96 min-w-0 flex-col">
-            <ChatPicker :picker="picker" search-label="Search conversations" addable />
+            <ChatPicker :picker="picker" :search-label="isEmail ? 'Search folders' : 'Search conversations'" :addable="!isEmail" />
           </div>
         </div>
 
@@ -152,7 +165,7 @@ async function save() {
           <p class="text-sm font-medium">
             Advanced Options
           </p>
-          <div class="flex items-start gap-3">
+          <div v-if="!isEmail" class="flex items-start gap-3">
             <Checkbox id="webhook-text-only" v-model="textOnly" class="mt-0.5" />
             <div>
               <Label for="webhook-text-only" class="font-normal">Text messages only</Label>
@@ -166,12 +179,18 @@ async function save() {
             <div>
               <Label for="webhook-ids-only" class="font-normal">Send IDs only</Label>
               <p class="mt-0.5 text-xs text-muted-foreground">
-                Leaves out message text, contact and chat names, and file names. Your AI can read
-                the message by its chat and ID.
+                <template v-if="isEmail">
+                  Leaves out the subject, sender, recipients and file names. Your AI can read the
+                  email by its ID.
+                </template>
+                <template v-else>
+                  Leaves out message text, contact and chat names, and file names. Your AI can read
+                  the message by its chat and ID.
+                </template>
               </p>
             </div>
           </div>
-          <div class="flex items-start gap-3">
+          <div v-if="!isEmail" class="flex items-start gap-3">
             <Checkbox id="webhook-file-links" v-model="fileUrls" class="mt-0.5" :disabled="!fileLinks" />
             <div class="min-w-0 flex-1">
               <Label for="webhook-file-links" class="font-normal">Include File Download URL</Label>

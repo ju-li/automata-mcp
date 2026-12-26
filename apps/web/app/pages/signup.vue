@@ -74,7 +74,7 @@ const features: (Record<PlanChoice, string> & { notIn?: PlanChoice })[] = [
     pro: `Telegram history: last ${TELEGRAM_FULL_HISTORY_DAYS} days, ${perChat} messages per chat to start, load more any time`,
   },
   { free: `${FREE_STORAGE} storage`, pro: `${PRO_STORAGE} storage` },
-  { free: 'No webhooks', pro: 'Webhooks: new WhatsApp and Telegram messages sent to your own URL', notIn: 'free' },
+  { free: 'No webhooks', pro: 'Webhooks: new WhatsApp, Telegram and email messages sent to your own URL', notIn: 'free' },
   { free: 'Telemetry, stored for 30 days', pro: 'Telemetry off by default', notIn: 'pro' },
 ]
 const chosen = computed(() => plans.find(p => p.id === plan.value))

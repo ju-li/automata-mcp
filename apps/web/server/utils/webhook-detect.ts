@@ -1,5 +1,6 @@
 import type { AppInstance } from './app-db'
 import type { InboundMessageRef } from './evolution-db'
+import type { InboundMailRef } from './imap-db'
 import type { TelegramMessageRef } from './telegram-db'
 import { assertNever } from '#shared/connection'
 
@@ -68,8 +69,8 @@ export async function scanMessages(instance: AppInstance, since: number): Promis
       return await scanWhatsapp(instance, since)
     case 'telegram':
       return await scanTelegram(instance, since)
-    // Nothing detects messages for these yet (#502).
     case 'imap':
+      return await scanMail(instance, since)
     case 'postgres':
       return { queued: 0 }
     default:
@@ -104,6 +105,21 @@ async function scanTelegram(instance: AppInstance, since: number): Promise<ScanR
       at: ref.date.getTime(),
     }),
     onlyIfChosen: TELEGRAM_SERVICE_CHAT,
+  })
+}
+
+/** Email: `received_at` is when it arrived, so what a backfill stores is older than the webhook and stays out. */
+async function scanMail(instance: AppInstance, since: number): Promise<ScanResult> {
+  // Nothing is synced or readable without a key, which was said at startup.
+  if (!encryptionConfigured()) return { queued: 0 }
+  return await scanPages<InboundMailRef>(instance, since, {
+    read: ({ from, chats, cursor }) => listInboundMailRefs(instance, { since: new Date(from), folders: chats, cursor, limit: PAGE }),
+    found: ref => ({
+      key: ref.eventKey,
+      source: ref.folderPath,
+      messageId: ref.messageId,
+      at: Date.parse(ref.receivedAt),
+    }),
   })
 }
 
@@ -236,12 +252,13 @@ const MAX_NAME_LENGTH = 200
 
 const hinted = new Map<string, { since?: number }>()
 
-/** The kinds whose backend announces messages. */
-type HintedKind = 'whatsapp' | 'telegram'
+/** The kinds that announce messages: a backend's event, or our own mail sync. */
+type HintedKind = 'whatsapp' | 'telegram' | 'imap'
 
 /**
  * A message sent at `at` (epoch ms) arrived on the connection its backend calls
- * `name`: an Evolution instance name, or a Telegram bridge session id. Never
+ * `name`: an Evolution instance name, a Telegram bridge session id, or for
+ * email the connection's own id. Never
  * waits and never throws. However many arrive, and whoever sends them, one
  * connection is read at most once per `HINT_GAP_MS`.
  */
@@ -273,7 +290,7 @@ async function followHints(key: string, kind: HintedKind, name: string, entry: {
 
 async function scanHinted(kind: HintedKind, name: string, since: number): Promise<void> {
   const sql = await appDb()
-  const column = kind === 'telegram' ? sql`instance_id` : sql`name`
+  const column = { whatsapp: sql`name`, telegram: sql`instance_id`, imap: sql`id` }[kind]
   const [instance] = await sql<AppInstance[]>`SELECT * FROM app.instances WHERE ${column} = ${name} AND kind = ${kind}`
   if (instance) await scanMessages(instance, since)
 }

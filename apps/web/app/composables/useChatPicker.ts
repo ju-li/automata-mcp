@@ -46,13 +46,15 @@ export function applyBulk(picked: string[], state: BulkState, on: boolean): stri
  * picker between steps, and a chat added by number must still have its name on
  * the review step.
  */
-export function useChatPicker({ instanceId, kind, jids, enabled = true }: {
+export function useChatPicker({ instanceId, kind, jids, enabled = true, receivingOnly = false }: {
   instanceId: string
   kind: InstanceKind
   /** What is picked, as literal JIDs. */
   jids: WritableComputedRef<string[]> | Ref<string[]>
   /** False where the connection has no chats: asking would answer 404. */
   enabled?: boolean
+  /** Leave out a mailbox's folders that no received email is found in. */
+  receivingOnly?: boolean
 }) {
   const { data, status } = useFetch<{ chats: ScopedChat[] }>(
     () => `/api/instances/${instanceId}/chats`,
@@ -74,6 +76,7 @@ export function useChatPicker({ instanceId, kind, jids, enabled = true }: {
   const knownChats = computed<ScopedChat[]>(() => {
     const seen = new Map<string, ScopedChat>()
     for (const chat of [...(data.value?.chats ?? []), ...extraChats.value]) {
+      if (receivingOnly && (chat.outgoing || chat.synced === false)) continue
       if (!seen.has(chat.jid)) seen.set(chat.jid, chat)
     }
     return [...seen.values()]

@@ -1,10 +1,11 @@
 # Webhooks
 
-A webhook posts each new message a connection receives to a URL you choose, as
+A webhook posts each new message or email a connection receives to a URL you choose, as
 JSON. Use it to start an n8n, Zapier or Make workflow, or to feed your own
 server, without polling.
 
-For WhatsApp and Telegram connections. On the hosted service webhooks are part of
+For WhatsApp, Telegram and email connections. What differs for email is under
+[Email](#email). On the hosted service webhooks are part of
 Pro; self-hosted, there is no limit beyond 20 per connection.
 
 ## Setting one up
@@ -74,11 +75,11 @@ empty list. New fields may be added, so ignore ones you do not know.
 | `type` | yes | `message.received`, or `webhook.test` for **Send test** |
 | `delayed` | | `true` when the message reached Automata more than five minutes after it was sent, for example after the phone was offline |
 | `connection.id` | yes | The connection the message came from. Match on this, since the name can change |
-| `connection.type` | yes | `whatsapp` or `telegram` |
+| `connection.type` | yes | `whatsapp`, `telegram` or `email` |
 | `connection.name` | | The name you gave the connection in Automata |
-| `chat.id` | yes | The chat's `jid` on WhatsApp, its `chatId` on Telegram, as Automata's tools call them. Always a string |
+| `chat.id` | yes, except email | The chat's `jid` on WhatsApp, its `chatId` on Telegram, as Automata's tools call them. Always a string |
 | `chat.name` | | The contact's, group's or channel's name * |
-| `chat.type` | yes | `direct`, `group` or `channel` |
+| `chat.type` | yes, except email | `direct`, `group` or `channel` |
 | `message.id` | yes | The message's ID. Unique within its chat, so compare it together with `chat.id` |
 | `message.timestamp` | | When it was sent, in UTC |
 | `message.sender.id` | | Who wrote it, in a group: the same value is the same person, even without a name. In a direct chat, `chat.id` says who it is |
@@ -110,6 +111,61 @@ an HD one. Only the standard copy is sent to your URL, and `size`, `width` and
 `height` describe that copy.
 
 Photos sent together as an album are one delivery each.
+
+## Email
+
+A webhook on a mailbox posts what an email's headers say, never its text. Your
+AI can read the whole email with `read-email`, using `message.id` as the
+`emailId`.
+
+```json
+{
+  "id": "evt_91ab…",
+  "type": "message.received",
+  "connection": { "id": "7c2e…", "type": "email", "name": "Sales inbox" },
+  "message": {
+    "id": "WyJJTkJPWCIs…",
+    "timestamp": "2026-12-28T09:30:00.000Z",
+    "sender": { "id": "maria@example.com", "name": "Maria" },
+    "attachments": [
+      { "type": "document", "name": "invoice.pdf", "mimeType": "application/pdf", "size": 84211 }
+    ]
+  },
+  "email": {
+    "folder": "INBOX",
+    "subject": "Invoice 42",
+    "to": [{ "name": "Sales", "address": "sales@example.com" }],
+    "cc": []
+  }
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `message.id` | The email's ID in Automata. It changes when the email moves to another folder |
+| `message.timestamp` | When the mail server received it, in UTC |
+| `message.sender` | From: the address as `id`, and the name * |
+| `message.attachments` | Name, type and size. Pictures shown inside the text are left out |
+| `email.folder` | The folder it was found in |
+| `email.subject` | Empty when it has none * |
+| `email.to`, `email.cc` | Up to 50 addresses each * |
+
+\* Left out with **Send IDs only**, addresses included.
+
+- **There is no `chat` and no `message.text`.** Neither **Text messages only** nor
+  **Include File Download URL** applies.
+- **Folders instead of chats.** A new webhook starts with your inbox. Pick others,
+  or all of them. Sent and Drafts are never included, nor are folders Automata
+  does not sync, such as Junk and Trash.
+- **An email in several folders is sent once.** Moving an old email into a chosen
+  folder does not send it.
+- **It takes a few minutes at most, normally.** Automata checks mailboxes every two
+  minutes; one with a lot of mail to sync can take longer.
+- **An email deleted before it was sent to your URL is skipped.** One moved to
+  another synced folder is still sent.
+- **Connecting a different mailbox starts the webhook over from now.**
+- Anyone can write any address in From, so do not treat `message.sender` as proof
+  of who sent an email.
 
 ## Downloading files
 
@@ -143,7 +199,7 @@ Downloads on one connection run one at a time, so several at once take longer.
 
 ## What to expect
 
-- **Usually within a second or two.** If the event that announces a message is
+- **Usually within a second or two**, for WhatsApp and Telegram. If the event that announces a message is
   lost, within about a minute.
 - **Now and then a message is sent twice**, with the same `id` (also in the
   `webhook-id` header). Ignore an `id` you have already handled.
@@ -151,7 +207,7 @@ Downloads on one connection run one at a time, so several at once take longer.
 - **Only new messages.** A webhook starts from the moment it is added. It also
   starts over from now when you turn it back on, add chats to it, or upgrade
   after your plan stopped covering it. Messages from in between are not sent.
-- **Linking the account again catches up.** Messages from the last three days that
+- **Linking a WhatsApp or Telegram account again catches up.** Messages from the last three days that
   were missed while it was unlinked are sent, as far as WhatsApp or Telegram hands
   them over, but none from before the webhook started. If you link a different
   account to the connection, that includes its messages: pause the webhook first,
@@ -241,6 +297,7 @@ most languages. Checking a secret header is enough for most setups.
 - Run the Telegram bridge from the same release as the app. With an older one,
   messages are found once a minute, and joining a Telegram group sends what was
   written there in the three days before.
+- Email needs no setting beyond what [mailboxes](imap.md) need.
 - On an Evolution database with many messages, check that
   `message_instance_ts_idx` exists; see [whatsapp.md](whatsapp.md). The search
   for new messages uses it every minute.

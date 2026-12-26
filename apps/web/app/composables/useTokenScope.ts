@@ -42,6 +42,8 @@ export interface ScopedChat {
   messages?: number
   /** IMAP only: false for a folder that exists but is not synced (Junk, Trash, All Mail). */
   synced?: boolean
+  /** IMAP only: Sent or Drafts, which hold no received email. */
+  outgoing?: boolean
   /** Members in a group. Absent when the group lookup was skipped as unnecessary. */
   participantCount?: number
   profilePicUrl?: string
