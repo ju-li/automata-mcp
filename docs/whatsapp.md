@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.13**,
+The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.15**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server),
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
@@ -14,8 +14,9 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.3.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
-  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7, 7.2.4 in 3.6.8). On rc.9, one
+- **Baileys 7.3.1 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7, 7.2.4 in 3.6.8, 7.3.0 in
+  3.6.9–3.6.13). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -302,6 +303,27 @@ What the fork changes, and why we run it:
     saved, and pairing failed with "Couldn't log in" on the phone.
   - **Receipts that name no chat are kept** (3.6.13). Each used to fail and
     drop the other status updates that arrived with it.
+- **Security update, steadier restarts and less memory** (3.6.14–3.6.15, no
+  database migration). Stored sessions keep working, no QR scan.
+  - **Baileys 7.3.1** fixes six security advisories. Baileys' logs from earlier
+    versions can contain history media keys and account sync secrets, so treat
+    any you kept as private.
+  - **A restart with hundreds of accounts no longer leaves them disconnected for
+    minutes** (3.6.15). They used to connect all at once, time out together and
+    retry together. They now start 50 ms apart, about 35 seconds for 700
+    accounts, and read `connecting` until their turn.
+  - **A dropped connection shows at once** (3.6.14), as does a new QR code. Both
+    used to wait behind a history import still being stored.
+  - **Messages no longer wait minutes for contact pictures** (3.6.14). After
+    pairing, new messages could be stored up to 7 minutes late.
+  - **Each connection holds less memory** (3.6.14), and the log has a line with
+    the server's memory use every 5 minutes.
+  - **Stopping the container exits cleanly** (3.6.14). Railway reported each
+    replaced container as crashed; it can still do so once, for this update.
+  - **`DATABASE_SAVE_DATA_UNREAD=false` is new and optional** (3.6.14). It stops
+    Evolution tracking which received messages were read, which rewrites a
+    `"Message"` row per receipt. The app doesn't use it, so a large server can
+    turn it off and then drop `message_unread_ts_idx`, in that order.
 
 ### Moving from stock Evolution 2.3.7
 
@@ -735,7 +757,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS message_unread_ts_idx
   WHERE (key->>'fromMe')::boolean = false;
 ```
 
-Worth it on a large server; a small one won't notice.
+Worth it on a large server; a small one won't notice. With
+`DATABASE_SAVE_DATA_UNREAD=false` (fork 3.6.14 and later) nothing uses
+`message_unread_ts_idx`, so skip it.
 
 **Index `"IsOnWhatsapp"."jidOptions"` (stock 2.3.7 only).** With
 `DATABASE_SAVE_IS_ON_WHATSAPP` on, stock 2.3.7 looks numbers up with

@@ -2,4 +2,7 @@
 . /usr/local/bin/automata-env
 export HOME=/home/node
 cd /evolution
-exec s6-setuidgid node node dist/main
+# Same command as the ENTRYPOINT of the Evolution image, which this replaces. The
+# timeout (1 s, Node's default is 250 ms) keeps a busy start from failing
+# connections that did succeed.
+exec s6-setuidgid node node --network-family-autoselection-attempt-timeout=1000 dist/main
