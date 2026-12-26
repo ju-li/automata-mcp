@@ -62,6 +62,9 @@ plaintext instead. Folder names, dates, flags and sizes stay readable. Like
 every credential on a connection, the mailbox password is stored in clear in
 the app database and its backups.
 
+New emails can also be posted to your own URL, without their text: see
+[Webhooks](webhooks.md#email).
+
 ## What syncs
 
 - **Every folder except All Mail, Junk and Trash.** Gmail's All Mail would hold

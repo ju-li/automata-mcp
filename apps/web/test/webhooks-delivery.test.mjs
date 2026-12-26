@@ -85,7 +85,7 @@ before(async () => {
       }]))
     },
   })
-  for (const name of ['sealed-ref', 'redact', 'media', 'webhook-files']) Object.assign(globalThis, await import(`../server/utils/${name}.ts`))
+  for (const name of ['sealed-ref', 'redact', 'media', 'telegram-media', 'webhook-files']) Object.assign(globalThis, await import(`../server/utils/${name}.ts`))
   Object.assign(globalThis, { hostedMode: () => false, takeMcpBudget: async () => budget })
   files = await import('../server/utils/webhook-files.ts')
   webhooks = await import('../server/utils/webhooks.ts')
@@ -349,6 +349,10 @@ const refuses = code => error => error.statusCode === code
 test('file links: only when asked for, and not for a file over the limit', options, async () => {
   assert.deepEqual((await sendFile()).attachment, { type: 'document', name: 'a.pdf', size: 1000 })
   assert.equal((await sendFile({ file_url_hours: 1 }, { type: 'video', size: 90_000_000 })).attachment.url, undefined)
+  // Telegram's own ceiling can be lower than the configured one.
+  const link = (kind, size) => files.webhookFileLink({ file_url_hours: 1 }, { kind }, 'evt_1', { type: 'video', size })
+  assert.ok(link('telegram', 1000)?.url)
+  assert.equal(link('telegram', 90_000_000), undefined)
 
   const { attachment, blob } = await sendFile({ file_url_hours: 3, include_text: false })
   assert.ok(attachment.url.startsWith('https://app.example.com/mcp-media/webhook/'))

@@ -34,7 +34,8 @@ account linked by QR code, so it lives in this repo. It is built on
    `PORT=8080`, set `TELEGRAM_BRIDGE_PORT` so the app's URL keeps working.
 4. **Point the app at it:** `NUXT_TELEGRAM_URL` and
    `NUXT_TELEGRAM_DATABASE_URL`. The bridge reports a dropped or restored
-   connection to `NUXT_TELEGRAM_WEBHOOK_URL`, which drives disconnect alerts and
+   connection to `NUXT_TELEGRAM_WEBHOOK_URL`, which drives disconnect alerts,
+   lets [webhooks](webhooks.md) send within seconds, and
    defaults to `NUXT_PUBLIC_APP_URL` + `/api/webhook/telegram`; set it in
    development, where a bridge in a container cannot reach `localhost` on the
    host. `.env.example` has working development values.

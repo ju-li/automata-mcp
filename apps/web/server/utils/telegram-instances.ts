@@ -173,7 +173,8 @@ function telegramWebhookUrl(): string | undefined {
 }
 
 /**
- * Subscribe this connection's bridge session to its state changes.
+ * Subscribe this connection's bridge session to its state changes, and to new
+ * messages while an outgoing webhook wants them.
  *
  * The bridge's counterpart to `registerConnectionWebhook`, with the same
  * contract: idempotent, called at provision time and again on every sweep, and
@@ -203,7 +204,11 @@ export async function registerTelegramWebhook(instance: AppInstance): Promise<vo
   if (!creds) return
 
   const { webhookSecret } = useRuntimeConfig()
-  await createTelegramBridge(creds).webhook(url, webhookSecret ? { 'x-webhook-secret': webhookSecret } : {})
+  await createTelegramBridge(creds).webhook(
+    url,
+    webhookSecret ? { 'x-webhook-secret': webhookSecret } : {},
+    await hasActiveWebhook(instance.id),
+  )
 }
 
 /**
@@ -221,7 +226,7 @@ export async function registerTelegramWebhook(instance: AppInstance): Promise<vo
  * on). Handled errors never reach Nitro's log, so the cause is logged here.
  */
 export async function deleteTelegramSession(instance: AppInstance): Promise<void> {
-  await closeKeyedPool(`tg:${instance.id}`)
+  await closeTelegramPools(instance.id)
 
   const creds = telegramAdminCredentials(instance)
   if (!creds || !instance.instance_id) {

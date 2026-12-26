@@ -24,6 +24,8 @@ export interface ChatRow {
   is_forum: boolean
   participant_count: number | null
   migrated_to: string | null
+  /** When this account joined a channel or supergroup. NULL for other chats, and when the entity does not say. */
+  joined_at: Date | null
 }
 
 export interface UserRow {
@@ -127,6 +129,7 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       is_forum: false,
       participant_count: null,
       migrated_to: null,
+      joined_at: null,
     }
   }
   if (entity instanceof Api.Chat || entity instanceof Api.ChatForbidden) {
@@ -142,6 +145,7 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       is_forum: false,
       participant_count: entity instanceof Api.Chat ? entity.participantsCount ?? null : null,
       migrated_to: migratedTo,
+      joined_at: null,
     }
   }
   if (entity instanceof Api.Channel || entity instanceof Api.ChannelForbidden) {
@@ -155,6 +159,8 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       is_forum: Boolean(channel?.forum),
       participant_count: channel?.participantsCount ?? null,
       migrated_to: null,
+      // A `min` entity does not carry it; for a channel one is not in, it is the creation date.
+      joined_at: channel && !channel.min && !channel.left ? new Date(channel.date * 1000) : null,
     }
   }
   return undefined
@@ -194,7 +200,8 @@ export function messageRow(message: unknown, meId: string | null): MessageRow | 
   if (!(message instanceof Api.Message) && !(message instanceof Api.MessageService)) return undefined
 
   const chatId = markedId(message.peerId)
-  const fromMe = Boolean(message.out)
+  // In Saved Messages, Telegram does not mark the account's own messages `out`.
+  const fromMe = Boolean(message.out) || chatId === meId
   const senderId = message.fromId
     ? markedId(message.fromId)
     : fromMe ? meId : BigInt(chatId) > 0n ? chatId : null

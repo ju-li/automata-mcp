@@ -434,6 +434,20 @@ export async function requireManagedInstanceOfKind(
   return found
 }
 
+/** `requireManagedInstanceOfKind` for a route more than one kind serves. Same order, for the same reason. */
+export async function requireManagedInstanceOfKinds<const K extends InstanceKind>(
+  event: H3Event,
+  instanceId: string | undefined,
+  kinds: readonly K[],
+): Promise<{ instance: AppInstance, actor: Actor, kind: K }> {
+  const found = await requireManagedInstance(event, instanceId)
+  const kind = instanceKind(found.instance)
+  if (!(kinds as readonly InstanceKind[]).includes(kind)) {
+    throw createError({ statusCode: 404, statusMessage: 'Not found' })
+  }
+  return { ...found, kind: kind as K }
+}
+
 /** One row of the member list. */
 export interface OrgMember {
   membershipId: string

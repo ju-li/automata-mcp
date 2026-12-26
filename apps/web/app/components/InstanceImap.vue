@@ -338,6 +338,8 @@ async function syncNow() {
       :can-manage="canManage"
     />
 
+    <InstanceWebhooks v-if="canManage" :instance-id="id" kind="imap" />
+
     <template v-if="canManage">
       <Separator />
 

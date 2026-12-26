@@ -218,7 +218,7 @@ export async function deliverWebhook(webhookId: string): Promise<{ delivered: nu
 
         const body = JSON.stringify(webhookPayload(delivery, webhookConnection(instance), message, {
           includeText: webhook.include_text,
-          fileLink: file => webhookFileLink(webhook, delivery.id, file),
+          fileLink: file => webhookFileLink(webhook, instance, delivery.id, file),
         }))
         const answer = await postWebhook(webhook, delivery.id, body)
         if (verdictOf(answer) === 'delivered') {

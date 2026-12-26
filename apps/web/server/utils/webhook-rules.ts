@@ -163,8 +163,8 @@ export interface WebhookAttachment {
  * service. A kind with more to say (an email's subject and recipients) adds a
  * block of its own beside `message`; one without chats leaves `chat` out.
  *
- * A message always has `text`, an attachment or `unreadable`: an empty one
- * would read as a fault.
+ * A chat message always has `text`, an attachment or `unreadable`: an empty one
+ * would read as a fault. An email has none of them; its block says what it is.
  */
 export interface WebhookMessage {
   /**
@@ -172,8 +172,8 @@ export interface WebhookMessage {
    * downloaded, and a view-once photo is not one. Never sent.
    */
   plainText: boolean
-  /** `id` is what the kind calls it: a WhatsApp jid. */
-  chat: { id: string, name?: string, type: 'direct' | 'group' | 'channel' }
+  /** `id` is what the kind calls it: a WhatsApp jid, a Telegram chat id. Email has none. */
+  chat?: { id: string, name?: string, type: 'direct' | 'group' | 'channel' }
   message: {
     id: string
     timestamp?: string
@@ -185,6 +185,18 @@ export interface WebhookMessage {
     unreadable?: string
     attachments: WebhookAttachment[]
   }
+  /** Email only. */
+  email?: {
+    folder: string
+    subject: string
+    to: WebhookAddress[]
+    cc: WebhookAddress[]
+  }
+}
+
+export interface WebhookAddress {
+  name?: string
+  address?: string
 }
 
 /** The connection an event came from. `name` is the owner's own label for it, absent when blank. */
@@ -200,7 +212,8 @@ export interface WebhookConnection {
  * `includeText: false` is the "IDs only" switch: nothing anybody typed or named
  * leaves, so chat and sender names and file names go with the text. The connection's
  * name stays: it is the owner's label, and says which account to look at. So does
- * a file's link, which has a switch of its own.
+ * a file's link, which has a switch of its own. An email keeps its folder only:
+ * an address names a person as well as a name does.
  */
 export function webhookPayload(
   event: { id: string, event_type: string, occurred_at: string, created: string },
@@ -208,23 +221,24 @@ export function webhookPayload(
   content: WebhookMessage,
   options: { includeText: boolean, fileLink?: (file: WebhookAttachment) => Pick<WebhookAttachment, 'url' | 'urlExpiresAt'> | undefined },
 ) {
-  const { chat } = content
+  const { chat, email } = content
   const message = {
     ...content.message,
     attachments: content.message.attachments.map(file => ({ ...file, ...options.fileLink?.(file) })),
   }
   const delayed = Date.parse(event.created) - Date.parse(event.occurred_at) > DELAYED_AFTER_MS
   const base = { id: event.id, type: event.event_type, connection, ...(delayed && { delayed: true }) }
-  if (options.includeText) return { ...base, chat, message }
+  if (options.includeText) return { ...base, ...(chat && { chat }), message, ...(email && { email }) }
   const { text: _text, sender, attachments, ...ids } = message
   return {
     ...base,
-    chat: { id: chat.id, type: chat.type },
+    ...(chat && { chat: { id: chat.id, type: chat.type } }),
     message: {
       ...ids,
-      ...(sender?.id && { sender: { id: sender.id } }),
+      ...(sender?.id && !email && { sender: { id: sender.id } }),
       attachments: attachments.map(({ name: _name, ...file }) => file),
     },
+    ...(email && { email: { folder: email.folder } }),
   }
 }
 
@@ -278,7 +292,11 @@ export function hintedAt(data: unknown, now: number): number | undefined {
     messageTimestamp?: unknown
   }
   if (!key || key.fromMe === true || key.remoteJid === 'status@broadcast') return undefined
-  const at = Number(messageTimestamp) * 1000
+  return withinLookback(Number(messageTimestamp) * 1000, now)
+}
+
+/** A send time (epoch ms) a delivery claims, held to the look-back. Unreadable: now. */
+export function withinLookback(at: number, now: number): number {
   if (!Number.isFinite(at) || at <= 0) return now
   return Math.min(now, Math.max(at, now - SCAN_LOOKBACK_MS))
 }

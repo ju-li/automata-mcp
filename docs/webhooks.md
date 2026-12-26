@@ -1,10 +1,11 @@
 # Webhooks
 
-A webhook posts each new message a connection receives to a URL you choose, as
+A webhook posts each new message or email a connection receives to a URL you choose, as
 JSON. Use it to start an n8n, Zapier or Make workflow, or to feed your own
 server, without polling.
 
-WhatsApp connections only for now. On the hosted service webhooks are part of
+For WhatsApp, Telegram and email connections. What differs for email is under
+[Email](#email). On the hosted service webhooks are part of
 Pro; self-hosted, there is no limit beyond 20 per connection.
 
 ## Setting one up
@@ -15,7 +16,9 @@ admin can do this, or the member who created the connection.
 - **URL.** Must be `https://`. Self-hosted with `ALLOW_PRIVATE_TARGETS=true`,
   plain `http://` and private addresses work too.
 - **Event Type.** New messages. Edits and deletions are coming soon.
-- **Chats.** All of them, or only the ones you pick.
+- **Chats.** All of them, or only the ones you pick. On Telegram, "all" leaves
+  out Telegram's own account (chat `777000`), which sends login codes. Pick that
+  chat to get those too.
 - **Header.** An optional name and value sent with every request, so your URL can
   refuse everyone else.
 
@@ -72,23 +75,23 @@ empty list. New fields may be added, so ignore ones you do not know.
 | `type` | yes | `message.received`, or `webhook.test` for **Send test** |
 | `delayed` | | `true` when the message reached Automata more than five minutes after it was sent, for example after the phone was offline |
 | `connection.id` | yes | The connection the message came from. Match on this, since the name can change |
-| `connection.type` | yes | `whatsapp` for now |
+| `connection.type` | yes | `whatsapp`, `telegram` or `email` |
 | `connection.name` | | The name you gave the connection in Automata |
-| `chat.id` | yes | The chat's `jid`, as Automata's WhatsApp tools call it |
-| `chat.name` | | The contact's or group's name * |
-| `chat.type` | yes | `direct`, `group` or `channel` |
+| `chat.id` | yes, except email | The chat's `jid` on WhatsApp, its `chatId` on Telegram, as Automata's tools call them. Always a string |
+| `chat.name` | | The contact's, group's or channel's name * |
+| `chat.type` | yes, except email | `direct`, `group` or `channel` |
 | `message.id` | yes | The message's ID. Unique within its chat, so compare it together with `chat.id` |
 | `message.timestamp` | | When it was sent, in UTC |
 | `message.sender.id` | | Who wrote it, in a group: the same value is the same person, even without a name. In a direct chat, `chat.id` says who it is |
 | `message.sender.name` | | The sender's name * |
 | `message.text` | | The text, or a file's caption * |
-| `message.unreadable` | | Why there is no text and no attachment: `unsupported` for content webhooks do not carry, such as polls, locations and view-once photos, or `encrypted-content` |
+| `message.unreadable` | | Why there is no text and no attachment: `unsupported` for content webhooks do not carry, such as polls, locations and view-once or self-destructing photos, or `encrypted-content` |
 | `message.attachments[].type` | yes | `image`, `video`, `video-note`, `audio`, `voice`, `document` or `sticker` |
 | `message.attachments[].name` | | The file's name * |
-| `message.attachments[].mimeType` | | As the sender's phone reported it |
-| `message.attachments[].size` | | In bytes, as the sender's phone reported it |
-| `message.attachments[].durationSeconds` | | Length of a video or audio file, as the sender's phone reported it |
-| `message.attachments[].width` | | In pixels, as the sender's phone reported it. Comes together with `height` |
+| `message.attachments[].mimeType` | | As the sender's app reported it, as are the fields below |
+| `message.attachments[].size` | | In bytes |
+| `message.attachments[].durationSeconds` | | Length of a video or audio file |
+| `message.attachments[].width` | | In pixels. Comes together with `height` |
 | `message.attachments[].height` | | In pixels |
 | `message.attachments[].url` | | Where to download the file, with **Include File Download URL** on. Left out when the file is known to be too large to download |
 | `message.attachments[].urlExpiresAt` | | When that link stops working, in UTC |
@@ -96,16 +99,73 @@ empty list. New fields may be added, so ignore ones you do not know.
 \* Left out with **Send IDs only**.
 
 - Attachments describe the file. The file itself is never in the payload.
-- A `chat.id` ending in `@lid` is WhatsApp's private alias for a person, and
+- On WhatsApp, a `chat.id` ending in `@lid` is WhatsApp's private alias for a person, and
   `message.sender.id` can be one too. Their digits are not a phone number.
 
-Not sent: messages from the account itself, edits, reactions, deletions and
-status updates.
+Not sent: messages from the account itself, edits, reactions, deletions, WhatsApp
+status updates, and Telegram service messages such as someone joining. Telegram
+secret chats never reach Automata.
 
-A photo or video sent in HD reaches WhatsApp as two messages, a standard copy and
+On WhatsApp, a photo or video sent in HD reaches WhatsApp as two messages, a standard copy and
 an HD one. Only the standard copy is sent to your URL, and `size`, `width` and
-`height` describe that copy. Photos sent together as an album are one delivery
-each.
+`height` describe that copy.
+
+Photos sent together as an album are one delivery each.
+
+## Email
+
+A webhook on a mailbox posts what an email's headers say, never its text. Your
+AI can read the whole email with `read-email`, using `message.id` as the
+`emailId`.
+
+```json
+{
+  "id": "evt_91ab…",
+  "type": "message.received",
+  "connection": { "id": "7c2e…", "type": "email", "name": "Sales inbox" },
+  "message": {
+    "id": "WyJJTkJPWCIs…",
+    "timestamp": "2026-12-28T09:30:00.000Z",
+    "sender": { "id": "maria@example.com", "name": "Maria" },
+    "attachments": [
+      { "type": "document", "name": "invoice.pdf", "mimeType": "application/pdf", "size": 84211 }
+    ]
+  },
+  "email": {
+    "folder": "INBOX",
+    "subject": "Invoice 42",
+    "to": [{ "name": "Sales", "address": "sales@example.com" }],
+    "cc": []
+  }
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `message.id` | The email's ID in Automata. It changes when the email moves to another folder |
+| `message.timestamp` | When the mail server received it, in UTC |
+| `message.sender` | From: the address as `id`, and the name * |
+| `message.attachments` | Name, type and size. Pictures shown inside the text are left out |
+| `email.folder` | The folder it was found in |
+| `email.subject` | Empty when it has none * |
+| `email.to`, `email.cc` | Up to 50 addresses each * |
+
+\* Left out with **Send IDs only**, addresses included.
+
+- **There is no `chat` and no `message.text`.** Neither **Text messages only** nor
+  **Include File Download URL** applies.
+- **Folders instead of chats.** A new webhook starts with your inbox. Pick others,
+  or all of them. Sent and Drafts are never included, nor are folders Automata
+  does not sync, such as Junk and Trash.
+- **An email in several folders is sent once.** Moving an old email into a chosen
+  folder does not send it.
+- **It takes a few minutes at most, normally.** Automata checks mailboxes every two
+  minutes; one with a lot of mail to sync can take longer.
+- **An email deleted before it was sent to your URL is skipped.** One moved to
+  another synced folder is still sent.
+- **Connecting a different mailbox starts the webhook over from now.**
+- Anyone can write any address in From, so do not treat `message.sender` as proof
+  of who sent an email.
 
 ## Downloading files
 
@@ -118,12 +178,12 @@ on it answers with the file.
   In n8n, use an **HTTP Request** node with the same Header Auth credential as
   the Webhook node, and set **Response Format** to **File**.
 - **Download soon.** Automata keeps no copy and fetches the file from WhatsApp
-  each time. Old files expire there.
+  or Telegram each time. On WhatsApp, old files expire.
 - **Links end early** when you turn the option off, delete the webhook or take
   the chat off its list, or when your plan stops covering webhooks. Changing the
   header changes what a download must send.
-- Files over 25 MB (`MEDIA_MAX_BYTES` when self-hosted) and view-once photos
-  cannot be downloaded.
+- Files over 25 MB (`MEDIA_MAX_BYTES` when self-hosted, at most 50 MB on
+  Telegram) and view-once photos cannot be downloaded.
 
 | Answer | What it means |
 | --- | --- |
@@ -133,20 +193,30 @@ on it answers with the file.
 | 413 | The file is too large |
 | 422 | WhatsApp no longer has the file |
 | 429 | Too many downloads at once. Try again after `Retry-After` seconds |
-| 503 | WhatsApp could not be reached. Try again |
+| 502, 503 | WhatsApp or Telegram could not be reached. Try again |
 
 Downloads on one connection run one at a time, so several at once take longer.
 
 ## What to expect
 
-- **Usually within a second or two.** If WhatsApp's event is lost, within about a
-  minute.
+- **Usually within a second or two**, for WhatsApp and Telegram. If the event that announces a message is
+  lost, within about a minute.
 - **Now and then a message is sent twice**, with the same `id` (also in the
   `webhook-id` header). Ignore an `id` you have already handled.
 - **Order is not guaranteed.** Sort by `message.timestamp` if it matters.
 - **Only new messages.** A webhook starts from the moment it is added. It also
   starts over from now when you turn it back on, add chats to it, or upgrade
   after your plan stopped covering it. Messages from in between are not sent.
+- **Linking a WhatsApp or Telegram account again catches up.** Messages from the last three days that
+  were missed while it was unlinked are sent, as far as WhatsApp or Telegram hands
+  them over, but none from before the webhook started. If you link a different
+  account to the connection, that includes its messages: pause the webhook first,
+  and turn it back on once the account's history has synced.
+- **Joining a Telegram group or channel** does not send what was written there
+  before.
+- **A Telegram group can change its ID.** Telegram turns a basic group into a
+  supergroup when it grows or changes some settings, and that is a new chat with a
+  new `chat.id`. If you picked the group, pick the new one.
 - **Edits and deletions are not sent yet.** A message deleted before it was sent
   to your URL is skipped. Otherwise your URL gets a message once, normally as
   it was first written. If someone sends "10 units" and changes it to "100", your
@@ -192,7 +262,7 @@ fetch them instead:
 1. Fix the cause and choose **Turn on**, so new messages arrive again.
 2. In **Recent deliveries**, find when messages stopped being delivered. The log
    goes back a week.
-3. Ask an AI connected to this WhatsApp connection to read the missed messages.
+3. Ask an AI connected to this connection to read the missed messages.
    It needs access to the same chats as the webhook. For example:
 
    > Read all messages received in my Orders chat from December 28, 9:00 to
@@ -218,10 +288,16 @@ most languages. Checking a secret header is enough for most setups.
 
 ## Self-hosting
 
-- Messages are found in Evolution's database, so
-  `NUXT_EVOLUTION_DATABASE_URL` must be set, as for reading messages.
-- `NUXT_WEBHOOK_URL` lets Evolution announce new messages. Without it they are
-  found once a minute.
+- Messages are found in Evolution's or the Telegram bridge's database, so
+  `NUXT_EVOLUTION_DATABASE_URL` or `NUXT_TELEGRAM_DATABASE_URL` must be set, as for
+  reading messages.
+- `NUXT_WEBHOOK_URL` lets Evolution announce new messages, and
+  `NUXT_TELEGRAM_WEBHOOK_URL` (or `NUXT_PUBLIC_APP_URL`) the Telegram bridge.
+  Without them they are found once a minute.
+- Run the Telegram bridge from the same release as the app. With an older one,
+  messages are found once a minute, and joining a Telegram group sends what was
+  written there in the three days before.
+- Email needs no setting beyond what [mailboxes](imap.md) need.
 - On an Evolution database with many messages, check that
   `message_instance_ts_idx` exists; see [whatsapp.md](whatsapp.md). The search
   for new messages uses it every minute.

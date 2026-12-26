@@ -71,7 +71,7 @@ export function webhookOutcome(status?: number, error?: string): string {
     case 'timeout': return 'No answer within 10 seconds'
     case 'unreachable': return 'Could not connect to the URL'
     case 'refused_address': return 'The URL points to an address this server does not connect to'
-    case 'filtered': return 'Does not match this webhook\'s chats or message types'
+    case 'filtered': return 'Does not match this webhook\'s chats, folders or message types'
     case 'message_gone': return 'Message deleted, or not one to send'
     case 'webhook_stopped': return 'The webhook was paused or turned off first'
     case 'plan_limit': return 'Not in your plan at the time'

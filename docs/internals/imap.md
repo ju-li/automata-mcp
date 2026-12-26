@@ -35,4 +35,6 @@ Rules easy to undo:
 - **Flag refresh writes only changed rows** (`IS DISTINCT FROM`); `flagList()` sorts, since array comparison order-sensitive — unsorted = every row rewritten every run.
 - Tool result with `content: [...]` passes through toolkit's `normalizeToolResult` untouched — how attachments return `image` / `resource` blocks. Never return plain object with array `content` key from other tools.
 
+**Outgoing webhooks (#502)** read `mail_messages` by `received_at`; `storeMessages` hints them for mail arrived within 72 h. Changing what `received_at` holds changes what counts as new. Rules: root `CLAUDE.md` "Outgoing webhooks".
+
 Not alertable yet (`alertableKind` → `undefined`); `auth_failed` = signal that would drive it. OAuth (Gmail/Microsoft XOAUTH2) not supported.

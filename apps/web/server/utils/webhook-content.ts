@@ -1,6 +1,9 @@
 import type { AppInstance, AppWebhookDelivery } from './app-db'
+import type { TelegramChatType } from './telegram-db'
 import type { WebhookConnection, WebhookMessage } from './webhook-rules'
 import { assertNever, type InstanceKind } from '#shared/connection'
+
+type ChatType = NonNullable<WebhookMessage['chat']>['type']
 
 /** A kind's name outside this app. A receiver matches on it, so never change one. */
 const PUBLIC_KIND: Record<InstanceKind, string> = {
@@ -33,9 +36,11 @@ export async function readWebhookContent(
   switch (kind) {
     case 'whatsapp':
       return await readWhatsappContent(instance, deliveries)
-    // Nothing queues events for these yet (#272).
     case 'telegram':
+      return await readTelegramContent(instance, deliveries)
     case 'imap':
+      return await readMailContent(instance, deliveries)
+    // Has no messages.
     case 'postgres':
       return new Map()
     default:
@@ -100,7 +105,113 @@ async function readWhatsappContent(
   return content
 }
 
-function chatTypeOf(jid: string): WebhookMessage['chat']['type'] {
+function chatTypeOf(jid: string): ChatType {
   if (jid.endsWith('@g.us')) return 'group'
   return jid.endsWith('@newsletter') ? 'channel' : 'direct'
+}
+
+async function readTelegramContent(
+  instance: AppInstance,
+  deliveries: AppWebhookDelivery[],
+): Promise<Map<string, WebhookMessage>> {
+  const messages = await readTelegramMessagesById(
+    instance,
+    deliveries.map(delivery => ({ chatId: delivery.source, messageId: delivery.message_id })),
+  )
+  const content = new Map<string, WebhookMessage>()
+  for (const delivery of deliveries) {
+    const message = messages.get(telegramMessageKey(delivery.source, delivery.message_id))
+    // Deleted since it was queued: nothing to send.
+    if (!message || message.fromMe || message.service) continue
+    const type = telegramChatTypeOf(message.chatType)
+    const name = message.chatTitle ?? (message.chatUsername && `@${message.chatUsername}`)
+    const senderId = type === 'direct' ? undefined : message.senderId
+    // Only a file that can be downloaded has a `mediaType`: a poll, a location
+    // or a self-destructing photo has none.
+    const attachments = message.mediaType
+      ? [{
+          type: message.mediaType === 'photo' ? 'image' : message.mediaType,
+          name: message.fileName,
+          mimeType: message.mimetype,
+          size: message.fileSize,
+          durationSeconds: message.durationSeconds,
+          width: message.width,
+          height: message.height,
+        }]
+      : []
+    content.set(delivery.id, {
+      // A link's preview counts as media in Telegram, not to anyone reading it.
+      plainText: Boolean(message.text) && (!message.media || message.media === 'webPage'),
+      chat: { id: message.chatId, ...(name && { name }), type },
+      message: {
+        id: String(message.id),
+        timestamp: message.timestamp,
+        ...((senderId || message.author) && { sender: { id: senderId, name: message.author } }),
+        ...(message.text && { text: message.text }),
+        ...(!message.text && !attachments.length && { unreadable: 'unsupported' }),
+        attachments,
+      },
+    })
+  }
+  return content
+}
+
+function telegramChatTypeOf(type: TelegramChatType): ChatType {
+  switch (type) {
+    case 'private':
+    case 'bot':
+      return 'direct'
+    case 'group':
+    case 'supergroup':
+      return 'group'
+    case 'channel':
+      return 'channel'
+    default:
+      return assertNever(type)
+  }
+}
+
+/**
+ * An email's headers, never its body: bodies are private, often large, and
+ * only on the mail server. `message.id` is what `read-email` takes.
+ */
+async function readMailContent(
+  instance: AppInstance,
+  deliveries: AppWebhookDelivery[],
+): Promise<Map<string, WebhookMessage>> {
+  const emails = await readInboundMail(instance, deliveries.map(delivery => ({
+    folderPath: delivery.source,
+    messageId: delivery.message_id,
+    receivedAt: delivery.occurred_at,
+  })))
+  const content = new Map<string, WebhookMessage>()
+  for (const delivery of deliveries) {
+    const email = emails.get(delivery.message_id)
+    // Deleted, or moved where nothing is synced, since it was queued.
+    if (!email) continue
+    const [from] = email.from
+    content.set(delivery.id, {
+      // "Text only" is about chats.
+      plainText: true,
+      message: {
+        id: encodeEmailId(email),
+        timestamp: email.receivedAt,
+        ...(from && { sender: { id: from.address, name: from.name } }),
+        // A picture shown inside the text is mostly a signature's logo.
+        attachments: email.attachments.filter(file => !(file.inline && file.mimeType.startsWith('image/'))).map(file => ({
+          type: attachmentTypeOf(file.mimeType),
+          name: file.filename,
+          mimeType: file.mimeType,
+          size: file.size,
+        })),
+      },
+      email: { folder: email.folderPath, subject: email.subject, to: email.to, cc: email.cc },
+    })
+  }
+  return content
+}
+
+function attachmentTypeOf(mimeType: string): string {
+  const [family = ''] = mimeType.toLowerCase().split('/')
+  return ['image', 'video', 'audio'].includes(family) ? family : 'document'
 }

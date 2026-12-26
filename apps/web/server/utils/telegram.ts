@@ -318,7 +318,9 @@ export function createTelegramBridge(creds: TelegramCredentials) {
       timeout: BRIDGE_MEDIA_DEADLINE_MS,
       ...(signal && { signal }),
     }),
-    webhook: (url: string, headers: Record<string, string>) => client(`${session}/webhook`, { method: 'PUT', body: { url, headers } }),
+    // `messages`: announce new messages too. A bridge older than that ignores it.
+    webhook: (url: string, headers: Record<string, string>, messages: boolean) =>
+      client(`${session}/webhook`, { method: 'PUT', body: { url, headers, messages } }),
   }
 }
 

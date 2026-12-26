@@ -10,7 +10,7 @@ import { assertNever } from '#shared/connection'
  * credential, is redacted from logs.
  *
  * Charged to the connection's costly budget like the download tool: the fetch
- * lands on the same WhatsApp server, whoever asked.
+ * lands on the same WhatsApp server or Telegram bridge, whoever asked.
  */
 export default defineEventHandler(async (event) => {
   try {
@@ -25,8 +25,12 @@ export default defineEventHandler(async (event) => {
         if (throttled) throw fileBudgetError(throttled.retryAfterMs)
         return await sendWhatsappFile(event, instance, chat, messageId)
       }
-      // Nothing makes links for these yet (#272).
-      case 'telegram':
+      case 'telegram': {
+        const throttled = await takeMcpBudget(costlyChargeFor({ instance }, [{ name: mediaToolFor(kind), args: {} }]))
+        if (throttled) throw fileBudgetError(throttled.retryAfterMs)
+        return await sendTelegramFile(event, instance, chat, messageId)
+      }
+      // Nothing makes links for these.
       case 'imap':
       case 'postgres':
         throw createError({ statusCode: 404, statusMessage: 'Not Found' })
@@ -47,7 +51,7 @@ async function sendWhatsappFile(event: H3Event, instance: AppInstance, chat: str
   const row = evolution && (await readMessagesById(instance, [chat], [messageId])).get(messageId)
   if (!row || row.deleted) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
 
-  const maxBytes = mediaMaxBytes()
+  const maxBytes = webhookFileMaxBytes(instance)
   const target = mediaTargetOf(row)
   if (target.meta.size !== undefined && target.meta.size > maxBytes) {
     throw createError({ statusCode: 413, statusMessage: 'This file is larger than this server fetches.' })
@@ -59,6 +63,29 @@ async function sendWhatsappFile(event: H3Event, instance: AppInstance, chat: str
     const file = await fetchWhatsappMedia({ instance, evolution }, target, maxBytes)
     setMediaHeaders(event, file.mimeType, file.fileName, file.data.length)
     await pipeMediaToResponse(event, file.data, maxBytes, file.data.length)
+  }
+  finally {
+    release()
+  }
+}
+
+/** Piped straight through from the bridge: the file is never held here. */
+async function sendTelegramFile(event: H3Event, instance: AppInstance, chat: string, messageId: string): Promise<void> {
+  const telegram = telegramCredentialsForInstance(instance)
+  const message = telegram
+    && (await readTelegramMessagesById(instance, [{ chatId: chat, messageId }])).get(telegramMessageKey(chat, messageId))
+  if (!telegram || !message?.mediaType) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
+
+  const signal = requestAbortSignal(event)
+  const release = await waitForMediaSlot(instance.id, signal)
+  try {
+    const { meta, body, cap } = await openTelegramMedia({ instance, telegram }, chat, message.id, webhookFileMaxBytes(instance), signal)
+    if (meta.size !== undefined && meta.size > cap) {
+      await body.cancel().catch(() => {})
+      throw createError({ statusCode: 413, statusMessage: 'This file is larger than this server fetches.' })
+    }
+    setMediaHeaders(event, meta.mimeType, meta.fileName, meta.size)
+    await pipeMediaToResponse(event, body, cap, meta.size)
   }
   finally {
     release()

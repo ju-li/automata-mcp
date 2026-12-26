@@ -50,7 +50,9 @@ before(async () => {
     PRIMARY_BACKEND: 'default',
     canReadMessages: () => readable,
     mediaLinkBlocker: () => linkBlocker,
-    registerConnectionWebhook: async ({ id }) => { registered.push(id) },
+    canReadTelegramMessages: () => readable,
+    folderWithoutInbound: async (_, paths) => paths.find(path => path === 'Sent'),
+    registerWebhookFor: async ({ id }) => { registered.push(id) },
   })
   for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'pinned-fetch', 'entitlements', 'webhook-request', 'org']) {
     Object.assign(globalThis, await load(name))
@@ -272,4 +274,36 @@ test('new organizations are born without webhooks', options, async () => {
   await plans.writeEntitlementDefaults(sql)
   const [defaults] = await sql`SELECT max_webhooks FROM app.entitlement_defaults`
   assert.equal(defaults.max_webhooks, 0)
+})
+
+test('chats are held to the shape of the connection\'s kind', options, async () => {
+  await assert.rejects(create({ sources: ['-1001234567890'] }), status(422))
+  assert.deepEqual((await create({ sources: ['a@g.us'] })).webhook.sources, ['a@g.us'])
+
+  ;[instance] = await sql`UPDATE app.instances SET kind = 'telegram' WHERE id = ${instance.id} RETURNING *`
+  await assert.rejects(create({ sources: ['a@g.us'] }), status(422))
+  const { webhook } = await create({ sources: ['-1001234567890', '42'] })
+  await assert.rejects(update(webhook.id, { sources: ['99999999999999999999'] }), status(422))
+  await settings.testWebhook(instance, webhook.id)
+  assert.equal(received.at(-1).body.connection.type, 'telegram')
+  assert.match(received.at(-1).body.chat.id, /^\d+$/)
+  readable = false
+  await assert.rejects(create(), status(422))
+})
+
+test('email: the inbox unless told otherwise, received folders only, no file links, a sample without text', options, async () => {
+  ;[instance] = await sql`UPDATE app.instances SET kind = 'imap' WHERE id = ${instance.id} RETURNING *`
+  const { webhook } = await create()
+  assert.deepEqual(webhook.sources, ['INBOX'])
+  assert.equal((await create({ sources: null })).webhook.sources, null)
+  await assert.rejects(create({ sources: ['INBOX', 'Sent'] }), status(422))
+  await assert.rejects(update(webhook.id, { sources: ['Sent'] }), status(422))
+  await assert.rejects(create({ fileUrlHours: 1 }), status(422))
+  await assert.rejects(update(webhook.id, { fileUrlHours: 1 }), status(422))
+  assert.equal((await settings.listWebhooks(instance)).fileLinks, false)
+  await settings.testWebhook(instance, webhook.id)
+  const { body } = received.at(-1)
+  assert.equal(body.connection.type, 'email')
+  assert.equal(body.email.folder, 'INBOX')
+  assert.equal('chat' in body || 'text' in body.message, false)
 })

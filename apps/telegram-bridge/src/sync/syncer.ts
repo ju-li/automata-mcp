@@ -126,6 +126,8 @@ const WRITE_RETRY_MS = [2_000, 5_000]
 const LOGGED_CHATS = 10
 /** How often backfill looks again while the client is disconnected. */
 const DISCONNECTED_WAIT_MS = 30_000
+/** Messages older than this are not announced: the app looks no further back for new ones. */
+const ANNOUNCE_MAX_AGE_MS = 3 * 86_400_000
 /** Telegram's answer for history this account cannot read any more. */
 const INACCESSIBLE = new Set(['CHANNEL_PRIVATE', 'CHANNEL_INVALID', 'PEER_ID_INVALID', 'CHAT_ID_INVALID', 'CHAT_FORBIDDEN'])
 
@@ -154,6 +156,8 @@ export class SessionSync {
   private readonly options: BackfillOptions
   private readonly sessionId: string
   private readonly meId: string | null
+  /** Told the oldest send time among messages just stored that someone else sent. Must not throw. */
+  private readonly onReceived: ((since: Date) => void) | undefined
   private readonly rawEvent = new events.Raw({})
   private readonly onUpdate = (update: unknown) => { this.enqueue(update) }
   /** The live queue, from `head`; applied entries are cleared so their memory goes. */
@@ -179,12 +183,20 @@ export class SessionSync {
   private reconcileTimer: NodeJS.Timeout | undefined
   private backfilling = false
 
-  constructor(client: TelegramClient, sql: Sql, sessionId: string, meId: string | null, options: BackfillOptions) {
+  constructor(
+    client: TelegramClient,
+    sql: Sql,
+    sessionId: string,
+    meId: string | null,
+    options: BackfillOptions,
+    onReceived?: (since: Date) => void,
+  ) {
     this.client = client
     this.store = new SyncStore(sql, sessionId)
     this.sessionId = sessionId
     this.meId = meId
     this.options = options
+    this.onReceived = onReceived
   }
 
   /** Before connecting, so nothing teleproto dispatches during catch-up is missed. */
@@ -252,8 +264,12 @@ export class SessionSync {
     return this.client.updateManager.state
   }
 
-  /** Store messages and the chats they belong to. Used by live updates, history pages and sends. */
-  async saveMessages(messages: unknown[], entities?: EntityMap): Promise<void> {
+  /**
+   * Store messages and the chats they belong to. Used by live updates, history
+   * pages and sends. `announce` is off for older history and edits, which are not
+   * new messages.
+   */
+  async saveMessages(messages: unknown[], entities?: EntityMap, announce = true): Promise<void> {
     const rows = messages.flatMap((message) => {
       const row = messageRow(message, this.meId)
       return row ? [row] : []
@@ -265,6 +281,17 @@ export class SessionSync {
       messages: rows,
       migrations: messages.flatMap(message => migrationOf(message) ?? []),
     })
+    if (announce) this.announce(rows)
+  }
+
+  /** Say that messages from others were stored, after they were. */
+  private announce(rows: MessageRow[]): void {
+    if (!this.onReceived) return
+    const oldest = Date.now() - ANNOUNCE_MAX_AGE_MS
+    const times = rows
+      .filter(row => !row.from_me && !row.service_action && row.date.getTime() >= oldest)
+      .map(row => row.date.getTime())
+    if (times.length > 0) this.onReceived(new Date(Math.min(...times)))
   }
 
   // ── live ───────────────────────────────────────────────────────────────────
@@ -531,6 +558,7 @@ export class SessionSync {
     const users: UserRow[] = []
     const chats: ChatOp[] = []
     const messages: MessageRow[] = []
+    const received: MessageRow[] = []
     const channelPts = new Map<string, number>()
 
     for (const update of updates) {
@@ -546,12 +574,14 @@ export class SessionSync {
       if (row) {
         chats.push(chatOp(row.chat_id, entities))
         messages.push(row)
+        if (!isEdit(update)) received.push(row)
       }
       const pts = channelPtsOf(update)
       if (pts) channelPts.set(pts.chatId, Math.max(channelPts.get(pts.chatId) ?? 0, pts.pts))
     }
 
     await this.store.writeBatch({ users, chats, messages, channelPts })
+    this.announce(received)
   }
 
   /**
@@ -564,7 +594,7 @@ export class SessionSync {
     if (entities) await this.absorb(entities.values())
 
     if (isMessageUpdate(update)) {
-      await this.saveMessages([update.message], entities)
+      await this.saveMessages([update.message], entities, !isEdit(update))
       const pts = channelPtsOf(update)
       if (pts) await this.store.setChannelPts(pts.chatId, pts.pts, false)
     }
@@ -572,6 +602,7 @@ export class SessionSync {
       const row = shortMessageRow(update, this.meId)
       await this.store.ensureChats([row.chat_id])
       await this.store.upsertMessages([row])
+      this.announce([row])
     }
     else if (update instanceof Api.UpdateDeleteMessages) {
       await this.store.tombstoneCommon(update.messages)
@@ -948,7 +979,7 @@ export class SessionSync {
     // The page that crosses the window's edge is cut at it, so `days` is where
     // stored history ends rather than roughly where the last page did.
     const kept = result.messages.filter(message => this.withinWindow(message))
-    await this.saveMessages(kept, result.entities)
+    await this.saveMessages(kept, result.entities, false)
 
     const dates = kept.flatMap(message => dateOf(message) ?? [])
     const oldest = dates.length > 0 ? new Date(Math.min(...dates) * 1000) : null
@@ -1038,6 +1069,10 @@ function isChannelMessageUpdate(update: unknown): update is Api.UpdateNewChannel
 
 function isMessageUpdate(update: unknown): update is MessageUpdate {
   return update instanceof Api.UpdateNewMessage || update instanceof Api.UpdateEditMessage || isChannelMessageUpdate(update)
+}
+
+function isEdit(update: MessageUpdate): boolean {
+  return update instanceof Api.UpdateEditMessage || update instanceof Api.UpdateEditChannelMessage
 }
 
 /**

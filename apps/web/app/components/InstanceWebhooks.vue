@@ -30,7 +30,7 @@ function ask(action: 'delete' | 'rotate', webhook: WebhookRow) {
 
 function sends(hook: WebhookRow): string {
   return [
-    hook.sources ? 'Selected chats' : 'All chats',
+    `${hook.sources ? 'Selected' : 'All'} ${props.kind === 'imap' ? 'folders' : 'chats'}`,
     hook.textOnly && 'text only',
     !hook.includeText && 'IDs only',
   ].filter(Boolean).join(', ')
@@ -86,7 +86,7 @@ async function confirm() {
           Webhooks
         </h2>
         <p class="text-sm text-muted-foreground">
-          Send new messages to n8n, Zapier or your own server as they arrive.
+          Send new {{ kind === 'imap' ? 'emails' : 'messages' }} to n8n, Zapier or your own server as they arrive.
           <template v-if="!included">
             Not in your plan.
             <UpgradeLink> to use webhooks.</UpgradeLink>

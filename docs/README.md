@@ -18,7 +18,7 @@ here are about running and developing this repository.
 - [Telegram connections](telegram.md) — setting up the bridge, what syncs, bringing your own bridge
 - [Database connections](postgres.md) — what the table allowlist does and does not close, least-privilege roles
 - [Email (IMAP) connections](imap.md) — what syncs and what stays on the mail server, app passwords, attachments, searching message text
-- [Webhooks](webhooks.md) — new WhatsApp messages posted to your own URL: n8n setup, what is sent, retries, signatures
+- [Webhooks](webhooks.md) — new WhatsApp, Telegram and email messages posted to your own URL: n8n setup, what is sent, retries, signatures
 - [Connection alerts](alerts.md) — disconnect emails and the five-minute sweep, reconnect-loop reports to the operator, account emails (verification, invitations, password reset, app sign-ins)
 - [Two-factor authentication](two-factor.md) — authenticator apps and passkeys, the `NUXT_PUBLIC_APP_URL` dependency, resetting a lost factor
 

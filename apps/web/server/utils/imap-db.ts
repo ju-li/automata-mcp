@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { AppInstance } from './app-db'
 import type { BodySearchForm, BodySearchVerdict } from './imap-body-search'
 import type { MailAttachment } from './imap-client'
@@ -737,11 +738,145 @@ export async function getMailRow(
   return row ? toMailRow(keys, row) : undefined
 }
 
+/** Folders holding what the owner wrote: never "received", so webhooks leave them out. */
+const OUTGOING_FOLDERS = ['\\Sent', '\\Drafts']
+
+/** One received email as a webhook scan finds it, and where the next page starts. */
+export interface InboundMailRef {
+  folderPath: string
+  /** What the delivery queue keeps to find it again (`readInboundMail`). */
+  messageId: string
+  receivedAt: string
+  uid: string
+  /**
+   * The same for every copy of one email, so it is sent once however many
+   * folders it is in. Message-ID with the server's arrival time and size, for
+   * `sameMessageSql`'s reason: alone, the ID is the sender's to write, and a
+   * forged one would silence somebody else's email.
+   *
+   * A plain hash rather than the stored `message_key`: that one changes when
+   * the encryption key is rotated, which would send three days of email again.
+   */
+  eventKey: string
+}
+
+interface InboundDbRow {
+  folder_path: string
+  uidvalidity: string
+  uid: string
+  message_key?: string
+  received_at: string
+  size?: number
+  headers_enc: Buffer
+}
+
+/** Rows of a folder that is synced and holds received mail. Over `m` and `f`. */
+function receivedMail(sql: Awaited<ReturnType<typeof appDb>>) {
+  return sql`f.synced AND f.unsyncable IS NULL
+    AND NOT (COALESCE(f.special_use, '') = ANY(${OUTGOING_FOLDERS}::text[]))
+    AND NOT ('\\Draft' = ANY(m.flags))`
+}
+
+/**
+ * One page of received email in arrival order, for webhooks (#502).
+ *
+ * By arrival (INTERNALDATE), not by when the sync stored it: a backfill and a
+ * message moved between folders keep theirs, so neither looks new. Gmail also
+ * files the owner's own replies under a thread's label: a copy in Sent with
+ * none in INBOX says so.
+ */
+export async function listInboundMailRefs(
+  instance: Pick<AppInstance, 'id'>,
+  options: { since: Date, folders?: readonly string[], cursor?: InboundMailRef, limit: number },
+): Promise<InboundMailRef[]> {
+  const keys = contentKeysFor(instance.id)
+  const sql = await appDb()
+  const { since, folders, cursor, limit } = options
+  const rows = await sql<InboundDbRow[]>`
+    SELECT m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.message_key::text AS message_key,
+           m.received_at, m.size, m.headers_enc
+    FROM app.mail_messages m
+    JOIN app.mail_folders f ON f.instance_id = m.instance_id AND f.path = m.folder_path
+    WHERE m.instance_id = ${instance.id} AND m.received_at >= ${cursor ? cursor.receivedAt : since}
+      ${cursor ? sql`AND (m.received_at, m.uid, m.folder_path) > (${cursor.receivedAt}::timestamptz, ${cursor.uid}::bigint, ${cursor.folderPath}::text)` : sql``}
+      ${folders ? sql`AND m.folder_path = ANY(${[...folders]}::text[])` : sql``}
+      AND ${receivedMail(sql)}
+      AND (upper(m.folder_path) = 'INBOX' OR m.message_key IS NULL OR NOT EXISTS (
+        SELECT 1 FROM app.mail_messages c
+        JOIN app.mail_folders cf ON cf.instance_id = c.instance_id AND cf.path = c.folder_path
+        WHERE c.instance_id = m.instance_id AND c.message_key = m.message_key
+        HAVING bool_or(cf.special_use = '\\Sent') AND NOT bool_or(upper(c.folder_path) = 'INBOX')
+      ))
+    ORDER BY m.received_at, m.uid, m.folder_path
+    LIMIT ${limit}`
+  return rows.map((row) => {
+    const { messageId } = openMailHeaders(keys, row.headers_enc)
+    const identity = messageId && row.size !== undefined
+      ? [messageId, row.received_at, row.size]
+      : [row.folder_path, row.uidvalidity, row.uid]
+    return {
+      folderPath: row.folder_path,
+      messageId: `${row.uidvalidity}:${row.uid}:${row.message_key ?? ''}`,
+      receivedAt: row.received_at,
+      uid: row.uid,
+      eventKey: createHash('sha256').update(JSON.stringify(identity)).digest('base64url'),
+    }
+  })
+}
+
+/**
+ * The emails queued as `refs`, keyed by `messageId`. One moved to another
+ * synced folder since is found there: a retry can be hours later, and filing
+ * an email is not deleting it. The arrival time must match too, so a
+ * renumbered folder or a different mailbox never answers with another email.
+ */
+export async function readInboundMail(
+  instance: Pick<AppInstance, 'id'>,
+  refs: ReadonlyArray<{ folderPath: string, messageId: string, receivedAt: string }>,
+): Promise<Map<string, MailRow>> {
+  const found = new Map<string, MailRow>()
+  if (!refs.length) return found
+  const wanted = refs.map((ref) => {
+    const [uidvalidity = '', uid = '', key = ''] = ref.messageId.split(':')
+    return { ...ref, uidvalidity, uid, key, at: Date.parse(ref.receivedAt) }
+  })
+  const contentKeys = contentKeysFor(instance.id)
+  const sql = await appDb()
+  const rows = await sql<Array<MessageDbRow & { message_key?: string }>>`
+    SELECT m.folder_path, m.uidvalidity::text AS uidvalidity, m.uid::text AS uid, m.message_key::text AS message_key,
+           m.headers_enc, m.sent_at, m.received_at, m.flags, m.size, m.text_part, m.html_part
+    FROM app.mail_messages m
+    JOIN app.mail_folders f ON f.instance_id = m.instance_id AND f.path = m.folder_path
+    WHERE m.instance_id = ${instance.id} AND ${receivedMail(sql)}
+      AND ((m.folder_path, m.uid) IN (
+          SELECT * FROM unnest(${wanted.map(ref => ref.folderPath)}::text[], ${wanted.map(ref => ref.uid)}::bigint[]))
+        OR m.message_key = ANY(${wanted.flatMap(ref => ref.key || [])}::bigint[]))
+    ORDER BY (upper(m.folder_path) = 'INBOX') DESC, m.folder_path, m.uid`
+  for (const ref of wanted) {
+    const same = rows.filter(row => Date.parse(row.received_at) === ref.at)
+    const row = same.find(row => row.folder_path === ref.folderPath && row.uid === ref.uid && row.uidvalidity === ref.uidvalidity)
+      ?? same.find(row => ref.key && row.message_key === ref.key)
+    if (row) found.set(ref.messageId, toMailRow(contentKeys, row))
+  }
+  return found
+}
+
+/** Of `paths`, the first that never receives a webhook's emails: Sent, Drafts, or a folder that is not synced. */
+export async function folderWithoutInbound(instance: Pick<AppInstance, 'id'>, paths: string[]): Promise<string | undefined> {
+  const sql = await appDb()
+  const [row] = await sql<{ path: string }[]>`
+    SELECT path FROM app.mail_folders
+    WHERE instance_id = ${instance.id} AND path = ANY(${paths}::text[])
+      AND (NOT synced OR COALESCE(special_use, '') = ANY(${OUTGOING_FOLDERS}::text[]))
+    ORDER BY path LIMIT 1`
+  return row?.path
+}
+
 /** Folders in the scope picker's row shape — `jid` carries the path. */
 export async function listMailFoldersForPicker(
   instance: Pick<AppInstance, 'id'>,
   q?: string,
-): Promise<{ chats: Array<{ jid: string, name: string, isGroup: false, messages: number, synced: boolean }>, hasMore: false, total: number }> {
+): Promise<{ chats: Array<{ jid: string, name: string, isGroup: false, messages: number, synced: boolean, outgoing: boolean }>, hasMore: false, total: number }> {
   const folders = await listMailFolders(instance, { q })
   return {
     hasMore: false,
@@ -752,6 +887,7 @@ export async function listMailFoldersForPicker(
       isGroup: false,
       messages: folder.syncedMessages,
       synced: folder.synced,
+      outgoing: OUTGOING_FOLDERS.includes(folder.specialUse ?? ''),
     })),
   }
 }

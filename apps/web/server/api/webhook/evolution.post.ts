@@ -97,7 +97,7 @@ export default defineEventHandler(async (event) => {
   // the hint resolves the connection once per scan instead.
   if (kind === 'messages.upsert') {
     const at = hintedAt(payload?.data, Date.now())
-    if (at !== undefined) hintNewMessage(name, at)
+    if (at !== undefined) hintNewMessage('whatsapp', name, at)
     return { ok: true }
   }
 

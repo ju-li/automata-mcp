@@ -76,7 +76,7 @@ pnpm test:send-file       # file sniffing by magic bytes, send file names, photo
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
-pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:webhooks        # outgoing webhooks, WhatsApp + Telegram + email: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:inbound-webhook # inbound webhooks: secret before body, large-body budget, oversized Evolution delivery discarded + acked, rename vs full group list (node --test)
 pnpm test:agent-setup     # /agent-setup/prompt.md text: URLs, no credential, nothing from the query but id + kind (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
@@ -442,19 +442,21 @@ Two independent reasons per-instance route works:
 
 Global path had second gate worth remembering if re-enabled: `WEBHOOK_GLOBAL_ENABLED` + `WEBHOOK_GLOBAL_URL` deliver nothing alone, since Evolution also checks matching `WEBHOOK_EVENTS_<EVENT>` flag, all default false.
 
-## Outgoing webhooks (#272)
+## Outgoing webhooks (#272, #502)
 
-New messages posted to user's URL. WhatsApp only so far; user docs `docs/webhooks.md`. `webhook-settings.ts` = manager's side (create, edit, pause, test; routes `api/instances/[id]/webhooks/`, managers only), `webhook-detect.ts` queues, `webhooks.ts` sends, `webhook-content.ts` reads text, `webhook-rules.ts` = pure rules. Rules easy to undo:
+New messages posted to user's URL. WhatsApp, Telegram, email (`webhookKind()` in `webhook-settings.ts` = what differs); user docs `docs/webhooks.md`. `webhook-settings.ts` = manager's side (create, edit, pause, test; routes `api/instances/[id]/webhooks/`, managers only), `webhook-detect.ts` queues, `webhooks.ts` sends, `webhook-content.ts` reads text, `webhook-rules.ts` = pure rules. Rules easy to undo:
 
-- **Event = hint, message DB = fact.** Hint payload gives only send time (how far back to look). `"Message"` has no stored-at column, only send time, so three reads: hint (from its send time; finds late messages), minute sweep (from `scanned_to` − 10 min), hourly whole look-back (`SCAN_LOOKBACK_MS` 72 h).
+- **Event = hint, message DB = fact.** Hint payload gives only send time (how far back to look). Neither message table has stored-at column, only send time, so three reads: hint (from its send time; finds late messages), minute sweep (from `scanned_to` − 10 min), hourly whole look-back (`SCAN_LOOKBACK_MS` 72 h).
 - **Look-back < delivery log retention** (`LOG_DAYS` 7): log's unique `(webhook, event_key)` = only thing stopping second send.
 - **`starts_at` keeps history imports out.** Re-enabling webhook, adding chats, **upgrade after lapse** all move it to now, else hourly read sends up to 3 days of old messages. Upgrade case: `restartLapsedWebhooks()` keeps it at now every minute **while** plan doesn't cover webhook, so cloud knows nothing about webhooks but number.
 - **Secrets one way**: signing secret answered once (create, rotate); header value never, and refused (422) on move to another origin without retyping — else second manager reads it on own server. `created_by` moves to whoever changes URL or turns it on, since sending stops when that person stops managing.
 - **Plan**: `max_webhooks` (Free 0, Pro and self-hosted NULL), 402 on create, resume and test; 20 per connection for everyone.
 - **Payload = one shape for every kind** (`WebhookMessage`, `docs/webhooks.md` field table = contract): add fields, never rename or remove; nothing named after one service. Kind's extras = own block beside `message`; `connection.type` = `PUBLIC_KIND`, never internal kind (`imap` → `email`). `text` = what sender wrote, never `[image]` placeholder; message has text, attachment or `unreadable`.
 - **File links** (`webhook-files.ts`, route `mcp-media/webhook/[blob]`, `file_url_hours` 1–24, NULL = off): sealed claim names delivery id only (log 7 days > 24 h), own seal purpose (`sealed-ref.ts`), minted per attempt. Following re-asks `webhookStanding` (plan, creator), option on, chat chosen. Webhook has header → download must send it; claim's `h` keeps old links shut after header removed. `whf:<webhook>` 60/min charged **before** header check = guess bound. Waits for media slot (album = parallel downloads), unlike MCP.
+- **Telegram** (`listInboundTelegramRefs`, `readTelegramMessagesById` in `telegram-db.ts`; `pnpm test:webhooks`): event key `chat:message` (id unique only within chat). History kept out once more: `date >= chats.joined_at` (joining supergroup fetches what was written before). Relinking leaves `starts_at` alone, as on WhatsApp: messages missed while unlinked are sent, log's unique key stops ones already sent. `777000` (login codes) only to webhook naming it. Hint = bridge's `messages.new`, asked for at registration only while `hasActiveWebhook`. File link cap per kind = `webhookFileMaxBytes`.
+- **Email** (`listInboundMailRefs`, `readInboundMail` in `imap-db.ts`): `sources` = folder paths, new webhook = `INBOX`. **Headers only, never body** (decided); `email` block beside `message`, no `chat`; IDs-only drops addresses too. New = `received_at` (INTERNALDATE) ≥ `starts_at`, so backfill + moved old mail stay out. Event key = plain SHA-256 of Message-ID + arrival + size (same for every folder copy; never Message-ID alone, never stored `message_key` — rotation changes it = 3 days sent again). Sent/Drafts never, nor a labelled copy of own reply (copy in Sent, none in INBOX). Hint = `announceMail` in `storeMessages`. Moved while waiting = found by `message_key` + same arrival. Different mailbox → `starts_at` now (`resetIfIdentityChanged`). No file links.
 - Queue holds ids, never text. Plan, creator's access, chats, pause re-checked before every send.
-- Scans on own background pool (`webhook-scan`), never MCP readers' pool.
+- Scans on own background pool (`webhook-scan`), sending on `webhooks`, never MCP readers' pool; own-DB rows' pools closed by `closeTelegramPools` / `BACKGROUND_POOLS`.
 
 ## Disconnect alerts
 

@@ -163,6 +163,12 @@ interface Runtime {
   lastError?: string
   /** Signature of the last state sent to the webhook, to send each change once. */
   lastPublished?: string
+  /** The session's webhook asked for `messages.new` too. */
+  wantsMessages?: boolean
+  /** Received messages not yet announced: the oldest one's send time. */
+  receivedSince?: Date
+  /** `announce` is running for this session. */
+  announcing?: boolean
   /** When the running client was first seen not answering. Cleared once it answers, and on dispose. */
   downSince?: number
   /** Connects in a row that failed since a probe last answered. Drives the back-off. */
@@ -185,6 +191,7 @@ interface SessionRow {
   revoked_at: Date | null
   webhook_url: string | null
   webhook_headers_enc: string | null
+  webhook_messages: boolean
   update_pts: number | null
   update_qts: number | null
   update_date: number | null
@@ -196,13 +203,17 @@ interface SessionRow {
 
 const SESSION_COLUMNS = [
   'id', 'session_enc', 'me_id', 'me_username', 'me_name', 'me_phone', 'revoked_at', 'webhook_url',
-  'webhook_headers_enc', 'update_pts', 'update_qts', 'update_date', 'update_seq', 'data_user_id',
+  'webhook_headers_enc', 'webhook_messages', 'update_pts', 'update_qts', 'update_date', 'update_seq', 'data_user_id',
   'dialogs_synced_at', 'backfill_days',
 ]
 
 /** How long a QR flow may wait for a scan (and a password) before it is abandoned. */
 const PAIRING_WINDOW_MS = 5 * 60_000
 const HEARTBEAT_MS = 30_000
+/** Between two `messages.new` deliveries of one session… */
+const ANNOUNCE_GAP_MS = 1_000
+/** …and after one that failed, so an app that is down is not asked per message. */
+const ANNOUNCE_RETRY_MS = 30_000
 const PROBE_TIMEOUT_MS = 20_000
 const DISPOSE_TIMEOUT_MS = 10_000
 /**
@@ -553,19 +564,21 @@ export class SessionManager {
     this.counts.delete(id)
   }
 
-  async setWebhook(id: string, url: string | null, headers: Record<string, string>): Promise<void> {
+  async setWebhook(id: string, url: string | null, headers: Record<string, string>, messages: boolean): Promise<void> {
     const previous = await this.row(id)
     const sealed = url && Object.keys(headers).length > 0
       ? seal(this.config.sealKey, JSON.stringify(headers), webhookContext(id))
       : null
     await this.sql`
-      UPDATE sessions SET webhook_url = ${url}, webhook_headers_enc = ${sealed}, updated_at = now()
+      UPDATE sessions SET webhook_url = ${url}, webhook_headers_enc = ${sealed},
+        webhook_messages = ${messages}, updated_at = now()
       WHERE id = ${id}`
+    const rt = this.runtime(id)
+    rt.wantsMessages = url !== null && messages
     // A new destination gets the current state even if it has not changed. The
     // same destination does not: the app re-registers every hour, and a delivery
     // per re-registration would run a second health check beside its own sweep.
     if (previous.webhook_url === url) return
-    const rt = this.runtime(id)
     rt.lastPublished = undefined
     this.publish(rt)
   }
@@ -1108,7 +1121,10 @@ export class SessionManager {
       await this.claimData(rt.id, meId)
 
       const linked = await this.findRow(rt.id)
-      const sync = new SessionSync(client, this.sql, rt.id, meId, this.backfillFor(linked ?? { backfill_days: null }))
+      rt.wantsMessages = wantsMessages(linked)
+      const sync = new SessionSync(
+        client, this.sql, rt.id, meId, this.backfillFor(linked ?? { backfill_days: null }), since => { this.announce(rt, since) },
+      )
       sync.attach()
       rt.client = client
       rt.sync = sync
@@ -1185,7 +1201,10 @@ export class SessionManager {
       })
     }
     // Attached before connect, so the catch-up difference has somewhere to go.
-    const sync = new SessionSync(client, this.sql, rt.id, row.me_id, this.backfillFor(row))
+    rt.wantsMessages = wantsMessages(row)
+    const sync = new SessionSync(
+      client, this.sql, rt.id, row.me_id, this.backfillFor(row), since => { this.announce(rt, since) },
+    )
     sync.attach()
     rt.client = client
     rt.sync = sync
@@ -1551,10 +1570,7 @@ export class SessionManager {
         if (signature === rt.lastPublished) return
         rt.lastPublished = signature
 
-        const headers = row.webhook_headers_enc
-          ? JSON.parse(unseal(this.config.sealKey, row.webhook_headers_enc, webhookContext(rt.id))) as Record<string, string>
-          : {}
-        await deliverWebhook(row.webhook_url, headers, {
+        await deliverWebhook(row.webhook_url, this.webhookHeaders(row), {
           event: 'connection.update',
           sessionId: rt.id,
           state: state.state,
@@ -1567,6 +1583,51 @@ export class SessionManager {
       }
     })()
   }
+
+  private webhookHeaders(row: SessionRow): Record<string, string> {
+    if (!row.webhook_headers_enc) return {}
+    return JSON.parse(unseal(this.config.sealKey, row.webhook_headers_enc, webhookContext(row.id))) as Record<string, string>
+  }
+
+  /**
+   * Tell the session's webhook that messages arrived, sent from `since` on, if it
+   * asked. At most one delivery per ANNOUNCE_GAP_MS; what arrives meanwhile goes
+   * into the next. Holds a time, never content: the app reads the messages from
+   * the database. Never throws; one that is lost is found by the app's own pass.
+   */
+  private announce(rt: Runtime, since: Date): void {
+    if (!rt.wantsMessages) return
+    if (!rt.receivedSince || since < rt.receivedSince) rt.receivedSince = since
+    if (rt.announcing) return
+    rt.announcing = true
+    void this.sendAnnouncements(rt).finally(() => { rt.announcing = false })
+  }
+
+  private async sendAnnouncements(rt: Runtime): Promise<void> {
+    while (rt.receivedSince) {
+      const since = rt.receivedSince
+      rt.receivedSince = undefined
+      let wait = ANNOUNCE_GAP_MS
+      try {
+        const row = await this.findRow(rt.id)
+        if (!row?.webhook_url || !wantsMessages(row)) return
+        await deliverWebhook(row.webhook_url, this.webhookHeaders(row), {
+          event: 'messages.new',
+          sessionId: rt.id,
+          since: since.toISOString(),
+        })
+      }
+      catch (error) {
+        console.error(`[webhook] ${rt.id}: could not announce new messages: ${describeError(error)}`)
+        wait = ANNOUNCE_RETRY_MS
+      }
+      await new Promise(resolve => setTimeout(resolve, wait).unref())
+    }
+  }
+}
+
+function wantsMessages(row: Pick<SessionRow, 'webhook_url' | 'webhook_messages'> | undefined): boolean {
+  return Boolean(row?.webhook_url && row.webhook_messages)
 }
 
 /**
