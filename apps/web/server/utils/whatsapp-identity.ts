@@ -14,20 +14,23 @@ import { staleWhileFailing } from './lookup-cache'
  * who moved from one to the other is two chats in `"Message"`, each holding part
  * of the conversation (#118).
  *
- * **Only links WhatsApp gave us, never constructed.** The sole source is
- * `key.remoteJidAlt` on this account's own 1:1 rows (`readLidLinks`). Nothing is
- * derived from digits, names or another account's data, and the shape checks
- * below validate a stored value — they never build one. "Never normalise JIDs
- * locally" stands.
+ * **Only links WhatsApp gave us, never constructed.** Two sources, both about
+ * a LID chat itself: `key.remoteJidAlt` on that chat's own rows
+ * (`readLidLinks`), and, for LID chats whose rows carry none, Baileys' LID →
+ * phone-number mapping through the fork's `POST /chat/lidMapping/{instance}`
+ * (#117, `mappedLinks`). Nothing is derived from digits, names or another
+ * account's data, and the shape checks in `lid-link-rules.ts` validate a value —
+ * they never build one. "Never normalise JIDs locally" stands.
  *
- * **Partial by construction (#116).** History import never carries the
- * alternate form, so a LID chat with only imported messages has no link, and
- * absence here means "unknown", never "this person has no phone number".
+ * **Can be partial (#116).** History import never carries the alternate form,
+ * stock Evolution has no mapping route, and Baileys answers `null` for a LID it
+ * never learned (mostly older accounts). Absence here means "unknown", never
+ * "this person has no phone number".
  *
- * **A link is acted on only when it is one-to-one both ways.** A LID seen with
- * two numbers (a number re-registered, say) or a number seen with two LIDs is
- * dropped from every use — merging, `phoneNumber`, scope messages — rather than
- * guessed between. Measured on a production account: none.
+ * **A link is acted on only when it is one-to-one both ways**, over both sources
+ * pooled. A LID seen with two numbers (a number re-registered, or rows and
+ * mapping disagreeing) or a number seen with two LIDs is dropped from every use —
+ * merging, `phoneNumber`, scope messages — rather than guessed between.
  *
  * Nothing here decides scope. A link says two ids are one person; whether a
  * token may read either is still `mcp-scope.ts`, over literal JIDs.
@@ -52,9 +55,9 @@ const NO_LINKS: LidLinks = { pnOf: new Map(), lidOf: new Map(), unlinkedLids: 0,
 /**
  * Thirty minutes. The read is a walk of the account's chats plus a small
  * partial index — or, without the indexes docs/whatsapp.md recommends, a scan of
- * every LID-chat row (#130, #222) — and what it finds changes rarely: links appear only when live traffic carries one
- * (history never does, #116), and a chat that shows up merged half an hour late
- * costs nothing. Every surface — listing, reading, searching, the picker — reads
+ * every LID-chat row (#130, #222) — plus the mapping batches, and what it finds
+ * changes rarely: links appear when live traffic carries one or Baileys learns
+ * one, and a chat that shows up merged half an hour late costs nothing. Every surface — listing, reading, searching, the picker — reads
  * through this one cache, so within a snapshot they all agree on who is linked.
  * A failed read is retried after a minute, not half an hour.
  */
