@@ -92,10 +92,10 @@ test('payload: full by default', () => {
 })
 
 test('payload: IDs only carries nothing anybody wrote or is called', () => {
-  const file = { ...content, message: { ...content.message, attachments: [{ type: 'document', name: 'Acme invoice.pdf', size: 1234 }] } }
+  const file = { ...content, message: { ...content.message, attachments: [{ type: 'document', name: 'Acme invoice.pdf', size: 1234, width: 480, height: 848 }] } }
   const sent = JSON.stringify(webhookPayload(event, conn, file, { includeText: false }))
   for (const leak of ['Invoice 12', 'Invoices', 'Sam', 'Acme']) assert.ok(!sent.includes(leak), leak)
-  for (const kept of ['120363@g.us', 'ABC', 'evt_1', '7997', 'document', '1234', 'Sales phone']) assert.ok(sent.includes(kept), kept)
+  for (const kept of ['120363@g.us', 'ABC', 'evt_1', '7997', 'document', '1234', '848', 'Sales phone']) assert.ok(sent.includes(kept), kept)
 })
 
 test('payload: a message that reached us late says so', () => {

@@ -81,6 +81,17 @@ test('a file carries its caption as text, never a placeholder', async () => {
   assert.equal(bare.message.unreadable, undefined)
 })
 
+test('a file has its duration and dimensions, and no such field when the sender did not say', async () => {
+  const video = await read({ videoMessage: { ...file, mimetype: 'video/mp4', fileLength: '900', seconds: 34, width: 480, height: 848 } })
+  assert.deepEqual(video.message.attachments, [
+    { type: 'video', mimeType: 'video/mp4', size: 900, durationSeconds: 34, width: 480, height: 848 },
+  ])
+  const voice = await read({ audioMessage: { ...file, ptt: true, seconds: 7 } })
+  assert.deepEqual(voice.message.attachments, [{ type: 'voice', durationSeconds: 7 }])
+  const silent = await read({ videoMessage: { ...file, seconds: 0, width: 0, height: 0 } })
+  assert.deepEqual(silent.message.attachments, [{ type: 'video' }])
+})
+
 test('a document keeps its name and its caption apart', async () => {
   const { message } = await read({
     documentWithCaptionMessage: { message: { documentMessage: { ...file, mimetype: 'application/pdf', fileName: 'invoice.pdf', caption: 'For December' } } },

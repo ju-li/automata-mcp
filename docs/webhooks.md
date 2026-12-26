@@ -87,6 +87,9 @@ empty list. New fields may be added, so ignore ones you do not know.
 | `message.attachments[].name` | | The file's name * |
 | `message.attachments[].mimeType` | | As the sender's phone reported it |
 | `message.attachments[].size` | | In bytes, as the sender's phone reported it |
+| `message.attachments[].durationSeconds` | | Length of a video or audio file, as the sender's phone reported it |
+| `message.attachments[].width` | | In pixels, as the sender's phone reported it. Comes together with `height` |
+| `message.attachments[].height` | | In pixels |
 | `message.attachments[].url` | | Where to download the file, with **Include File Download URL** on. Left out when the file is known to be too large to download |
 | `message.attachments[].urlExpiresAt` | | When that link stops working, in UTC |
 
@@ -100,8 +103,9 @@ Not sent: messages from the account itself, edits, reactions, deletions and
 status updates.
 
 A photo or video sent in HD reaches WhatsApp as two messages, a standard copy and
-an HD one. Only the standard copy is sent to your URL. Photos sent together as an
-album are one delivery each.
+an HD one. Only the standard copy is sent to your URL, and `size`, `width` and
+`height` describe that copy. Photos sent together as an album are one delivery
+each.
 
 ## Downloading files
 

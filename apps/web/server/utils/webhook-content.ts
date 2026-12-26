@@ -68,7 +68,15 @@ async function readWhatsappContent(
     // `text` describes a file ("[image]"); a receiver gets what the sender wrote.
     const text = whatsappMediaOf(payload).node ? message.caption : message.text
     const attachments = message.mediaType
-      ? [{ type: message.mediaType, name: message.fileName, mimeType: message.mimetype, size: message.fileSize }]
+      ? [{
+          type: message.mediaType,
+          name: message.fileName,
+          mimeType: message.mimetype,
+          size: message.fileSize,
+          durationSeconds: message.durationSeconds,
+          width: message.width,
+          height: message.height,
+        }]
       : []
     content.set(delivery.id, {
       plainText: plainTextOf(payload) !== undefined,
