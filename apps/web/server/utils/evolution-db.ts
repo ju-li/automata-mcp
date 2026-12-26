@@ -1626,11 +1626,13 @@ export interface StoredMessage {
  * newest is taken, deterministically, unless one is marked deleted. Its full key (`remoteJid`, `id`,
  * `fromMe`) is what goes to Evolution: stock 2.3.7 downloads from the payload
  * sent with it, and automata-whatsapp-server from 3.3.2 reloads by that key.
+ * `tag` names the caller in the log on failure.
  */
 export async function findMessageInChats(
   instance: AppInstance,
   jids: readonly [string, ...string[]],
   messageId: string,
+  tag = '[media]',
 ): Promise<StoredMessage | undefined> {
   const { query } = await evolutionDbFor(instance)
   const instanceId = await resolveEvolutionInstanceId(instance)
@@ -1648,7 +1650,7 @@ export async function findMessageInChats(
     `)
   }
   catch (error) {
-    throw readFailure('[media]', 'Reading the message is temporarily unavailable', error)
+    throw readFailure(tag, 'Reading the message is temporarily unavailable', error)
   }
   return rows[0]
 }

@@ -54,6 +54,22 @@ export interface MediaVersion {
  * is a different photo, and a motion photo's clip (12) a different kind of file.
  */
 export function mediaVersionOf(message: unknown): MediaVersion | undefined {
+  const version = versionIn(message)
+  return version && { versionOf: version.versionOf, ...(HD_TYPES.includes(version.type) && { hd: true as const }) }
+}
+
+/**
+ * The `id` of the first copy when this row is the HD copy of a **photo**, or
+ * undefined. WhatsApp shows the pair as the first copy, so a reaction to the HD
+ * copy is accepted and never appears (#428). Photos only: that is what was seen
+ * on a real account, and nothing has shown how the video versions behave.
+ */
+export function hdPhotoOriginalOf(message: unknown): string | undefined {
+  const version = versionIn(message)
+  return version?.type === HD_IMAGE_DUAL_UPLOAD ? version.versionOf : undefined
+}
+
+function versionIn(message: unknown): { type: number, versionOf: string } | undefined {
   const payload = record(message)
   const association = associationIn(payload)
     ?? associationIn(record(record(payload?.associatedChildMessage)?.message))
@@ -62,8 +78,7 @@ export function mediaVersionOf(message: unknown): MediaVersion | undefined {
   const type = associationType(association.associationType)
   const versionOf = record(association.parentMessageKey)?.id
   if (type === undefined || typeof versionOf !== 'string' || !versionOf) return undefined
-
-  return { versionOf, ...(HD_TYPES.includes(type) && { hd: true as const }) }
+  return { type, versionOf }
 }
 
 function associationIn(payload: Record<string, unknown> | undefined): Record<string, unknown> | undefined {

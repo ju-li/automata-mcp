@@ -101,16 +101,38 @@ export async function storedMessageKeys(jid: string, messageIds: readonly string
   const found = await findMessageKeysInChats(instance, chat.jids, ids, tag)
 
   const missing = ids.filter(id => !found.get(id)?.remoteJid)
-  if (missing.length) {
-    const named = missing.slice(0, MISSING_IDS_NAMED).join(', ')
-    const more = missing.length > MISSING_IDS_NAMED ? ` and ${missing.length - MISSING_IDS_NAMED} more` : ''
-    throw createError({
-      statusCode: 404,
-      message: `No message with id ${named}${more} in this chat. Pass message ids exactly as read-messages returned them, with the same jid. Nothing was changed.`,
-    })
-  }
-  return ids.map((id) => {
-    const { remoteJid, fromMe, participant } = found.get(id)!
-    return { id, remoteJid: remoteJid!, fromMe: Boolean(fromMe), ...(participant && { participant }) }
+  if (missing.length) throw messagesNotFound(missing)
+  return ids.map(id => writeKey(id, found.get(id)!))
+}
+
+/**
+ * The key a reaction to `messageId` goes to, found under the same rules as
+ * `storedMessageKeys`: the message's own, or for the HD copy of a photo the
+ * first copy's, the one WhatsApp shows (`hdPhotoOriginalOf`).
+ *
+ * Only the first copy's `id` comes from the payload. Chat, direction and
+ * participant come from the HD copy's stored key, since both are one sender's
+ * messages in one chat: `parentMessageKey` is written from the sender's side
+ * (`fromMe: true` on a photo we received), and a reaction keyed with that never
+ * appears either. It also keeps a sender from pointing us at another chat.
+ */
+export async function reactionTargetKey(jid: string, messageId: string): Promise<StoredMessageKey> {
+  const { instance, scope } = useMcpAuth()
+  const chat = expandChat(scope, await lidLinks(instance), jid)
+  const row = await findMessageInChats(instance, chat.jids, messageId, '[reaction]')
+  if (!row?.key?.remoteJid) throw messagesNotFound([messageId])
+  return writeKey(hdPhotoOriginalOf(row.message) ?? messageId, row.key)
+}
+
+function writeKey(id: string, { remoteJid, fromMe, participant }: MessageKey): StoredMessageKey {
+  return { id, remoteJid: remoteJid!, fromMe: Boolean(fromMe), ...(participant && { participant }) }
+}
+
+function messagesNotFound(missing: readonly string[]) {
+  const named = missing.slice(0, MISSING_IDS_NAMED).join(', ')
+  const more = missing.length > MISSING_IDS_NAMED ? ` and ${missing.length - MISSING_IDS_NAMED} more` : ''
+  return createError({
+    statusCode: 404,
+    message: `No message with id ${named}${more} in this chat. Pass message ids exactly as read-messages returned them, with the same jid. Nothing was changed.`,
   })
 }
