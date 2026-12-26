@@ -6,8 +6,7 @@ import { PRO_STATUSES } from './plans.ts'
 /**
  * Brevo: the only file that talks to the CRM, the way billing.ts is the only
  * one that talks to Stripe. Plain fetch, no SDK — a handful of endpoints.
- * `docs/plans/brevo-crm-sync.md` is the design; `docs/billing.md` the
- * operator's side.
+ * `docs/billing.md` is the operator's side.
  *
  * Rules that hold it up:
  *
