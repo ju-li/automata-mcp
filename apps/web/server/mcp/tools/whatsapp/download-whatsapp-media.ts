@@ -40,7 +40,8 @@ export default defineKindTool({
     + 'download it. '
     + '`delivery` chooses: `auto` (default) inlines small files, `url` always returns a link '
     + '(the file is fetched when the link is followed), `inline` never does. View-once media is '
-    + 'not downloadable. Old media may have expired on WhatsApp\'s servers; it can then be '
+    + 'not downloadable. When read-messages gives a photo or video an `hdVersion`, pass that id '
+    + 'for the HD copy. Old media may have expired on WhatsApp\'s servers; it can then be '
     + 'fetched only while the phone is online. Fetch only what the task needs: each download — '
     + 'inline, or a link followed — fetches the file again.',
   annotations: {

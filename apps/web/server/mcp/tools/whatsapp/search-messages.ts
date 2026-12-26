@@ -45,7 +45,9 @@ export default defineKindTool({
     + 'as edited. An edit that came with imported history is its own hit with '
     + '`editOf`, the id of the message it replaces — which may be a separate hit '
     + 'here still carrying its old wording, so prefer the edit when the two '
-    + 'disagree. Messages deleted for everyone are never matched. An '
+    + 'disagree. Messages deleted for everyone are never matched. A photo '
+    + 'or video sent in HD is stored twice, so its HD copy can be a separate hit, marked '
+    + '`versionOf` with the id of the first copy. An '
     + 'edit WhatsApp encrypted for the chat\'s participants '
     + 'is not searchable at all: its text is unknown to this connector, so a '
     + 'search finding nothing is not proof a message does not exist. Use this '
@@ -126,6 +128,7 @@ export default defineKindTool({
         type: messageTypeOf(hit.wrapped, hit.type),
         text: applyMentions(hit.text, hit.mentioned, directory) ?? hit.text,
         ...(hit.editOf && { editOf: hit.editOf }),
+        ...mediaVersionOf(hit.wrapped),
         chatName: names.get(hit.jid),
       })),
       count: hits.length,

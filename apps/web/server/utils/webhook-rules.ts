@@ -147,6 +147,11 @@ export interface WebhookAttachment {
   name?: string
   mimeType?: string
   size?: number
+  /** Length of a video or audio file. */
+  durationSeconds?: number
+  /** Pixels. Both or neither. */
+  width?: number
+  height?: number
   /** Where to download it, when the webhook asks for links. Added at sending (`webhook-files.ts`). */
   url?: string
   urlExpiresAt?: string
