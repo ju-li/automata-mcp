@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import postgres from 'postgres'
-import { mediaDetailsOf, mediaVersionOf } from '../server/utils/whatsapp-versions.ts'
+import { hdPhotoOriginalOf, mediaDetailsOf, mediaVersionOf } from '../server/utils/whatsapp-versions.ts'
 
 const child = (associationType, extra = {}) => ({
   messageContextInfo: {
@@ -64,6 +64,13 @@ test('no parent id, no association, no payload: nothing', () => {
   for (const empty of [undefined, null, 'x', [], {}]) assert.equal(mediaVersionOf(empty), undefined)
 })
 
+test('only the HD copy of a photo sends a reaction to its first copy', () => {
+  assert.equal(hdPhotoOriginalOf(child(10)), 'PARENT')
+  assert.equal(hdPhotoOriginalOf(child('HD_IMAGE_DUAL_UPLOAD')), 'PARENT')
+  for (const type of [1, 5, 12, 19, 21, 22, 23]) assert.equal(hdPhotoOriginalOf(child(type)), undefined, String(type))
+  assert.equal(hdPhotoOriginalOf(null), undefined)
+})
+
 test('duration and dimensions, only where the sender said', () => {
   assert.deepEqual(mediaDetailsOf({ seconds: 34, width: 720, height: 1280 }), { durationSeconds: 34, width: 720, height: 1280 })
   assert.deepEqual(mediaDetailsOf({ seconds: 7 }), { durationSeconds: 7 })
@@ -94,7 +101,7 @@ const CHAT = '7997@lid'
 const OTHER = '12025550123@s.whatsapp.net'
 const T0 = 1_798_000_000
 const instance = { id: 'c1', kind: 'whatsapp', name: 'wa', instance_id: 'evo1' }
-let admin, sql, chats
+let admin, sql, chats, actions
 
 before(async () => {
   if (!url) return
@@ -120,6 +127,7 @@ before(async () => {
     PRIMARY_BACKEND: 'default',
     instanceKind: row => row.kind,
     lidLinks: async () => ({ available: true, unlinkedLids: 0 }),
+    useMcpAuth: () => ({ instance, scope: {} }),
     expandChat: (_scope, _links, jid) => ({ jids: [jid], outOfScope: 0 }),
   })
   const load = name => import(`../server/utils/${name}.ts`)
@@ -127,6 +135,8 @@ before(async () => {
     Object.assign(globalThis, await load(name))
   }
   chats = await load('chats')
+  globalThis.hdPhotoOriginalOf = hdPhotoOriginalOf
+  actions = await load('whatsapp-actions')
 })
 
 after(async () => {
@@ -213,4 +223,24 @@ test('a deleted message links to nothing', options, async () => {
   const page = await read({ includeDeleted: true })
   assert.equal(page.get('sd').deleted, true)
   assert.equal('hdVersion' in page.get('sd') || 'width' in page.get('sd'), false)
+})
+
+test('a reaction to an HD photo goes to the first copy, keyed from our side', options, async () => {
+  const group = '1203630@g.us'
+  const insert = (id, key, message) => sql`INSERT INTO "Message" ${sql({
+    key: sql.json({ id, remoteJid: group, fromMe: false, participant: '55@lid', ...key }), messageType: 'associatedChildMessage',
+    message: sql.json(message), messageTimestamp: T0, instanceId: 'evo1',
+  })}`
+  // As a sender writes it: their own message, and a chat of their choosing.
+  const pointing = type => ({
+    messageContextInfo: { messageAssociation: { associationType: type, parentMessageKey: { id: 'sd', fromMe: true, remoteJid: OTHER, participant: '66@lid' } } },
+  })
+  await insert('hd', {}, pointing(10))
+  await insert('mine', { fromMe: true, participant: undefined }, pointing(10))
+  await insert('video', {}, pointing(5))
+
+  assert.deepEqual(await actions.reactionTargetKey(group, 'hd'), { id: 'sd', remoteJid: group, fromMe: false, participant: '55@lid' })
+  assert.deepEqual(await actions.reactionTargetKey(group, 'mine'), { id: 'sd', remoteJid: group, fromMe: true })
+  assert.deepEqual(await actions.reactionTargetKey(group, 'video'), { id: 'video', remoteJid: group, fromMe: false, participant: '55@lid' })
+  await assert.rejects(actions.reactionTargetKey(CHAT, 'hd'), { statusCode: 404 })
 })

@@ -914,6 +914,10 @@ A file without `hd` is not necessarily low quality, so compare `width` and
 `height`. The same video in another encoding (HEVC, AV1) carries `versionOf`
 without `hd`.
 
+WhatsApp shows an HD photo as its first copy, and a reaction to the HD copy never
+appears. `send-whatsapp-reaction` therefore sends a reaction to either copy to
+the first one. This covers photos only, not videos.
+
 ## Downloading media
 
 `read-messages` marks a message that carries a file with `hasMedia: true`,
