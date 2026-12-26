@@ -62,6 +62,7 @@ pnpm test:evolution-servers # which Evolution servers are the deployment's (node
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
 pnpm test:telegram-sent     # Telegram send with no message id: answered as sent, never an error; its message refetched (node --test)
+pnpm test:telegram-media-info  # Telegram file details from TL object to read-telegram-messages, deletions, bridge without the column; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:deleted     # WhatsApp deleted messages in reads, search, downloads; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dimensions; lookup cases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
