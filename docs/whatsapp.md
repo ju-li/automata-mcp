@@ -1083,7 +1083,7 @@ What it can't do yet:
 - **Tell you the phone number behind every LID.** On stock Evolution 2.3.7
   the link comes only from some live messages, never from imported history. On
   our fork the library's mapping fills most of the gap, but a LID it never
-  learned stays unknown, and the app asks about at most 2,000 LID chats per
+  learned stays unknown, and the app asks about at most 5,000 LID chats per
   connection per half hour. So `phoneNumber` can be partial, and the model is
   told its absence means "unknown", not "none". It also needs the message
   database: a connection without one never shows it.

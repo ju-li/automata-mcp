@@ -85,12 +85,13 @@ export async function lidLinks(instance: AppInstance): Promise<LidLinks> {
 }
 
 /**
- * Most LID chats asked about per refresh, and the batch the route accepts. Ten
- * batches is ten fast reads of Baileys' local store, not WhatsApp lookups; past
- * that the rest stay unlinked until the next refresh asks about the same sorted
- * chats again, so a very large account links the same subset, never a random one.
+ * Most LID chats asked about per refresh, and the batch the route accepts. These
+ * are reads of Baileys' stored mapping, not WhatsApp lookups: 25 batches took
+ * about 0.5 s on both hosted servers (2026-12-26). Chats past the cap are never
+ * asked about, since every refresh takes the same sorted ones, so keep it above
+ * the largest accounts: 2,000 was not (one had 3,091 LID chats).
  */
-const MAX_MAPPED_LIDS = 2000
+const MAX_MAPPED_LIDS = 5000
 const MAPPING_BATCH = 200
 /** The whole mapping read, every batch included. A refresh is awaited by readers. */
 const MAPPING_BUDGET_MS = 8_000
