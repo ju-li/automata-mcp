@@ -77,6 +77,7 @@ pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node -
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm test:webhooks        # outgoing webhooks: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:inbound-webhook # inbound webhooks: secret before body, large-body budget, oversized Evolution delivery discarded + acked, rename vs full group list (node --test)
 pnpm test:agent-setup     # /agent-setup/prompt.md text: URLs, no credential, nothing from the query but id + kind (node --test)
 pnpm test:imap-body-search  # IMAP body search probe: word choice, control, verdict, when due (node --test)
 pnpm test:imap-body-store   # stored email text: clip, token cap, bytes, refill horizon (node --test)
@@ -319,7 +320,7 @@ OAuth flow, rules easy to undo:
 
 **Token redaction:** `server/plugins/redact-mcp.ts` scrubs `event.node.req.originalUrl` (what Nitro's error handler reads — scrubbing `event.path` alone insufficient) and sets `event.context.noLog`. `mcp.logging` off for same reason. Route any added error reporter/logger through `redactPath` / `redactHeaders` in `server/utils/redact.ts`.
 
-**Request bodies capped before buffering** (`body-limit.ts`): `middleware/00-body-limit.ts` reads every non-MCP body into h3's raw-body cache under per-path cap (64 KiB; token scope 1 MiB; webhooks 256 KiB) → 413, so later `readBody` replays bounded buffer. `/mcp` capped in `server/mcp/index.ts` *after* auth (2 MiB). Never attach own `data` listener; `mcp.logging` stays off also because toolkit's evlog tag reads body before auth.
+**Request bodies capped before buffering** (`body-limit.ts`): `middleware/00-body-limit.ts` reads every non-MCP body into h3's raw-body cache under per-path cap (64 KiB; token scope 1 MiB; webhooks 256 KiB) → 413, so later `readBody` replays bounded buffer. Webhook secret checked before body read (`inbound-webhook.ts`). Evolution route with secret set: 16 MiB per delivery, 64 MiB in flight per process (`evolutionBodyLimit`); no secret = 256 KiB. **Over that (≤ 64 MiB) discarded while streaming, logged, answered 200, never 413** — Evolution retries 413 ten times (#503). Big one = `groups.update` with every group's full metadata, emitted when WhatsApp marks groups dirty. Entry with `participants` = full metadata, not rename: name compared with ours (`requestListedRenames`), only differing groups queued. `/mcp` capped in `server/mcp/index.ts` *after* auth (2 MiB). Never attach own `data` listener; `mcp.logging` stays off also because toolkit's evlog tag reads body before auth.
 
 ## Media downloads
 

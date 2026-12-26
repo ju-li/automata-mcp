@@ -25,14 +25,7 @@ const COOLDOWN_MS = 30_000
 const lastChecked = new Map<string, number>()
 
 export default defineEventHandler(async (event) => {
-  const { webhookSecret } = useRuntimeConfig()
-
-  if (webhookSecret) {
-    const presented = getRequestHeader(event, 'x-webhook-secret')
-    if (presented !== webhookSecret) {
-      throw createError({ statusCode: 401, statusMessage: 'Invalid webhook secret' })
-    }
-  }
+  assertWebhookSecret(event)
 
   const payload = await readBody<{ event?: string, sessionId?: string }>(event).catch(() => undefined)
 

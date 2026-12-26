@@ -13,8 +13,8 @@ import type { AppInstance } from '~~/server/utils/app-db'
  *   - `connection.update`: a connection's state may have changed — hand it to
  *     `evaluateConnectionHealth`.
  *   - `groups.update`: a group's subject may have changed (a rename) — hand the
- *     group ids whose entry carries a `subject` to `requestGroupRefresh`, which
- *     puts them first in the account's next paced lookup. The subject in the
+ *     group ids that look renamed (`groupUpdates`) to whatsapp-groups.ts, which puts
+ *     them first in the account's next paced lookup. The subject in the
  *     payload is never stored; the name is read from WhatsApp.
  *
  *   - `messages.upsert`: a message arrived, sent only for a connection with an
@@ -42,6 +42,9 @@ import type { AppInstance } from '~~/server/utils/app-db'
  * that every connection is registered individually with the header, the secret
  * should be set. If both webhooks are somehow live at once, the global copy
  * fails this check and the per-instance copy carries the event.
+ *
+ * A delivery over `evolutionBodyLimit` never gets here: the body middleware
+ * throws it away and acks it (middleware/00-body-limit.ts).
  *
  * Always acks 200, including for a secret-less unknown instance: a non-2xx puts
  * Evolution into a ten-attempt retry ladder for a delivery nothing wanted.
@@ -80,14 +83,7 @@ function groupUpdateAllowed(instanceId: string, now: number): boolean {
 }
 
 export default defineEventHandler(async (event) => {
-  const { webhookSecret } = useRuntimeConfig()
-
-  if (webhookSecret) {
-    const presented = getRequestHeader(event, 'x-webhook-secret')
-    if (presented !== webhookSecret) {
-      throw createError({ statusCode: 401, statusMessage: 'Invalid webhook secret' })
-    }
-  }
+  assertWebhookSecret(event)
 
   const payload = await readBody<{ event?: string, instance?: string, data?: unknown }>(event)
 
@@ -113,10 +109,11 @@ export default defineEventHandler(async (event) => {
   if (!instance) return { ok: true }
 
   if (kind === 'groups.update') {
-    const renamed = renamedGroupIds(payload?.data)
-    if (renamed.length && groupUpdateAllowed(instance.id, Date.now())) {
+    const { renamed, listed } = groupUpdates(payload?.data)
+    if ((renamed.length || listed.size) && groupUpdateAllowed(instance.id, Date.now())) {
       try {
-        await requestGroupRefresh(instance, renamed)
+        if (renamed.length) await requestGroupRefresh(instance, renamed)
+        if (listed.size) await requestListedRenames(instance, listed)
       }
       catch (error) {
         console.error(`[webhook] could not queue a group name refresh for connection ${instance.id}:`, error)
@@ -142,24 +139,6 @@ export default defineEventHandler(async (event) => {
 
   return { ok: true }
 })
-
-/**
- * The group ids in a `groups.update` delivery whose entry carries a `subject` —
- * Baileys' shape for a rename (`Partial<GroupMetadata>[]`). Description,
- * announcement and other setting changes arrive without one and are not
- * looked up. Ids only: whether they are groups of this account, and what they
- * are called now, are decided by `requestGroupRefresh` and WhatsApp.
- */
-function renamedGroupIds(data: unknown): string[] {
-  if (!Array.isArray(data)) return []
-  const ids: string[] = []
-  for (const entry of data.slice(0, 100)) {
-    if (!entry || typeof entry !== 'object') continue
-    const { id, subject } = entry as { id?: unknown, subject?: unknown }
-    if (typeof id === 'string' && typeof subject === 'string') ids.push(id)
-  }
-  return ids
-}
 
 /**
  * Name is unique on `instances` (`instances_name_key`), and it is Evolution's
