@@ -846,7 +846,8 @@ Worth knowing before you go looking for a bug:
   shows within about 15 minutes instead of a week: **Refresh name** (the small
   arrow beside a group in the dashboard's Chats list, open to anyone who can
   see the connection), and Evolution's `groups.update` webhook, which it sends
-  when a group is renamed. Neither asks WhatsApp anything itself — the next
+  when a group is renamed. It also sends the full group list whenever WhatsApp asks for
+  a refresh, and only groups whose name differs from the one shown are moved up. Neither asks WhatsApp anything itself — the next
   paced run does, at the same rate as always — and the webhook's payload is
   only a hint: the name shown is the one WhatsApp gives that lookup. The
   webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a

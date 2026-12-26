@@ -59,7 +59,8 @@ import { rememberBounded } from './lookup-cache'
  * **A rename can jump the queue, never the pacing** (`requestGroupRefresh`).
  * Two things ask: the Refresh name button in the dashboard's Chats list, and
  * Evolution's `groups.update` webhook, which Baileys emits when a group's
- * subject changes. Either writes `requested_at`; a request newer than the
+ * subject changes (or with every group's subject after a full fetch, compared
+ * with the names held: `requestListedRenames`). Either writes `requested_at`; a request newer than the
  * group's last lookup puts it first in the next run — ahead of unnamed groups,
  * past the seven-day wait and past `gone_at` (an event about the group says the
  * account may be back in it). The run itself is the same: same lease, same
@@ -282,6 +283,28 @@ export async function requestGroupRefresh(instance: AppInstance, jids: readonly 
     await groupNamesFor(instance, createEvolutionClient(creds), [])
   }
   return wanted.length
+}
+
+/**
+ * Queue the groups whose subject in a full group list differs from the name we
+ * hold — a rename that happened while the account was offline has no event of
+ * its own. Same rules as `requestGroupRefresh`, which does the queueing: the
+ * listed subject is only compared, never stored. Groups we hold no name for are
+ * left to the ordinary queue, which already puts them first, and one with a
+ * request still open is not asked for again.
+ */
+export async function requestListedRenames(instance: AppInstance, listed: ReadonlyMap<string, string>): Promise<number | undefined> {
+  const sources = await groupSources(instance)
+  if (!sources) return undefined
+  const changed: string[] = []
+  for (const [jid, { subject }] of sources.merged) {
+    const now = listed.get(jid)?.trim()
+    if (!now || !subject || now === subject.trim()) continue
+    const { requestedAt, checkedAt } = sources.stored.get(jid) ?? {}
+    if (requestedAt && !(checkedAt && Date.parse(checkedAt) >= Date.parse(requestedAt))) continue
+    changed.push(jid)
+  }
+  return changed.length ? await requestGroupRefresh(instance, changed) : 0
 }
 
 // ── sources ─────────────────────────────────────────────────────────────────

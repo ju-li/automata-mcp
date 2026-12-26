@@ -306,7 +306,12 @@ through `redactPath` / `redactHeaders` in `server/utils/redact.ts`.
 Request bodies are capped before they are buffered (`server/utils/body-limit.ts`):
 64 KiB for `/api`, 1 MiB for token create and scope edits, 256 KiB for webhooks,
 and 2 MiB for `/mcp`, checked after the token authenticates. A new route that
-needs a larger body needs its own entry there, or it answers 413.
+needs a larger body needs its own entry there, or it answers 413. Webhooks check
+`NUXT_WEBHOOK_SECRET` before the body is read. With a
+secret set, Evolution's may be up to 16 MiB each and 64 MiB at once: its
+`groups.update` can list every group with its members. One over that is thrown
+away as it arrives and answered 200, with a log line naming the event, connection
+and size, because Evolution retries a 413 ten times.
 
 ## Adding tools
 

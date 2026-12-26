@@ -59,7 +59,7 @@ before(async () => {
     defineEventHandler: handler => handler,
     readBody: async () => body,
   })
-  for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'keyed-resource', 'pg-pool', 'evolution-db']) {
+  for (const name of ['webhook-rules', 'deadline', 'net-guard', 'app-db', 'lookup-cache', 'keyed-resource', 'pg-pool', 'evolution-db', 'inbound-webhook']) {
     Object.assign(globalThis, await load(name))
   }
   queue = await load('webhooks')
@@ -73,11 +73,13 @@ before(async () => {
       if (refuseGroups && body.webhook.events.includes('GROUPS_UPDATE')) throw createError({ statusCode: 400 })
     },
   })
+  Object.assign(globalThis, await load('whatsapp-groups'))
   instances = await load('instances')
   route = (await import('../server/api/webhook/evolution.post.ts')).default
   sql = await appDb()
   // The columns of Evolution's "Message" that detection reads, and the index docs/whatsapp.md asks for.
   await sql.unsafe(`
+    CREATE TABLE "Chat" ("instanceId" text NOT NULL, "remoteJid" text NOT NULL, name text);
     CREATE TABLE "Message" (id text PRIMARY KEY DEFAULT gen_random_uuid()::text, key jsonb NOT NULL,
       "messageType" varchar(100) NOT NULL, message jsonb NOT NULL, "messageTimestamp" integer NOT NULL, "instanceId" text NOT NULL);
     CREATE INDEX message_instance_ts_idx ON "Message" ("instanceId", "messageTimestamp" DESC);
@@ -304,4 +306,18 @@ test('Evolution is asked for message events only while a webhook is active', opt
     ['CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'GROUPS_UPDATE'], ['CONNECTION_UPDATE', 'MESSAGES_UPSERT'],
     ['CONNECTION_UPDATE', 'GROUPS_UPDATE'],
   ])
+})
+
+test('a full group list queues only groups whose name differs from ours, once', options, async () => {
+  for (const [jid, name] of [['1-1@g.us', 'Same'], ['1-2@g.us', 'Old'], ['1-3@g.us', null]]) {
+    await sql`INSERT INTO "Chat" VALUES (${ids.evolution}, ${jid}, ${name})`
+  }
+  const full = (id, subject) => ({ id, subject, participants: [] })
+  body = { event: 'groups.update', instance: ids.name, data: [full('1-1@g.us', 'Same '), full('1-2@g.us', 'New'), full('1-3@g.us', 'Unnamed'), full('1-4@g.us', 'Stranger')] }
+  const requests = () => sql`SELECT jid, subject, requested_at FROM app.whatsapp_groups WHERE instance_id = ${ids.instance}`
+  assert.deepEqual(await route({ node: { req: { headers: {} } } }), { ok: true })
+  const first = await requests()
+  assert.deepEqual(first.map(r => [r.jid, r.subject]), [['1-2@g.us', undefined]])
+  await route({ node: { req: { headers: {} } } })
+  assert.deepEqual(await requests(), first)
 })
