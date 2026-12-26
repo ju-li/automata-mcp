@@ -1,6 +1,7 @@
 import type { AppInstance } from './app-db'
 import { canReadMessages, readLidLinks } from './evolution-db'
-import type { LidLinkRow } from './evolution-db'
+import { createEvolutionClient, credentialsForInstance } from './evolution'
+import { lidsWithoutRowLink, mappedPairs, shapeLinks } from './lid-link-rules'
 import { staleWhileFailing } from './lookup-cache'
 
 /**
@@ -46,9 +47,6 @@ export interface LidLinks {
   available: boolean
 }
 
-const LID = /^\d+@lid$/
-const PHONE = /^\d+@s\.whatsapp\.net$/
-
 const NO_LINKS: LidLinks = { pnOf: new Map(), lidOf: new Map(), unlinkedLids: 0, available: false }
 
 /**
@@ -77,7 +75,7 @@ export async function lidLinks(instance: AppInstance): Promise<LidLinks> {
 
   return await resolveLinks(instance.id, async () => {
     try {
-      return shapeLinks(await readLidLinks(instance))
+      return await readLinks(instance)
     }
     catch (error) {
       console.error(`[identity] could not read LID links for connection ${instance.id}:`, error)
@@ -86,47 +84,96 @@ export async function lidLinks(instance: AppInstance): Promise<LidLinks> {
   })
 }
 
-function shapeLinks(rows: LidLinkRow[]): LidLinks {
-  const lidChats = new Set<string>()
-  const numbersOfLid = new Map<string, Set<string>>()
-  const lidsOfNumber = new Map<string, Set<string>>()
+/**
+ * Most LID chats asked about per refresh, and the batch the route accepts. Ten
+ * batches is ten fast reads of Baileys' local store, not WhatsApp lookups; past
+ * that the rest stay unlinked until the next refresh asks about the same sorted
+ * chats again, so a very large account links the same subset, never a random one.
+ */
+const MAX_MAPPED_LIDS = 2000
+const MAPPING_BATCH = 200
+/** The whole mapping read, every batch included. A refresh is awaited by readers. */
+const MAPPING_BUDGET_MS = 8_000
 
-  const note = (lid: string, pn: string) => {
-    numbersOfLid.set(lid, (numbersOfLid.get(lid) ?? new Set()).add(pn))
-    lidsOfNumber.set(pn, (lidsOfNumber.get(pn) ?? new Set()).add(lid))
-  }
+/** Connections whose server has no mapping route: stock Evolution. */
+const noMappingRoute = new Set<string>()
 
-  // Only the LID side's rows count as evidence. A phone-number chat's row can
-  // carry its LID as `remoteJidAlt` too (none did, measured), but a link taken
-  // from there would show a token scoped to the LID chat a phone number read out
-  // of a chat it is not scoped to. Keeping the evidence on the LID chat's own
-  // rows is what lets `phoneNumber` follow that chat's scope and nothing else.
-  for (const { jid, alt } of rows) {
-    if (!LID.test(jid)) continue
-    lidChats.add(jid)
-    if (alt && PHONE.test(alt)) note(jid, alt)
-  }
+/**
+ * Baileys' LID → phone-number mapping for `lids`, through the fork's
+ * `POST /chat/lidMapping/{instance}` (#117). Never throws: any failure answers
+ * with whatever batches already came back, and the links fall back to rows.
+ *
+ * Authenticated with the connection's own key, like every other per-account
+ * call — never a global key. Only LID → phone number is asked, which reads the
+ * stored mapping and works while a session is loaded; the other direction can
+ * make WhatsApp lookups and is not needed here.
+ */
+async function mappedLinks(instance: AppInstance, lids: readonly string[]): Promise<Map<string, string>> {
+  const pairs = new Map<string, string>()
+  if (lids.length === 0 || noMappingRoute.has(instance.id)) return pairs
 
-  const pnOf = new Map<string, string>()
-  const lidOf = new Map<string, string>()
-  let ambiguous = 0
+  const creds = credentialsForInstance(instance)
+  if (!creds) return pairs
+  const client = createEvolutionClient(creds)
+  const deadline = Date.now() + MAPPING_BUDGET_MS
+  const asked = lids.slice(0, MAX_MAPPED_LIDS)
 
-  for (const [lid, numbers] of numbersOfLid) {
-    const [pn] = numbers
-    if (numbers.size !== 1 || lidsOfNumber.get(pn!)?.size !== 1) {
-      ambiguous++
-      continue
+  for (let i = 0; i < asked.length; i += MAPPING_BATCH) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      console.warn(`[identity] LID mapping for connection ${instance.id} stopped at ${i} of ${asked.length}: out of time`)
+      break
     }
-    pnOf.set(lid, pn!)
-    lidOf.set(pn!, lid)
+    const batch = asked.slice(i, i + MAPPING_BATCH)
+    try {
+      const body = await client(`/chat/lidMapping/${encodeURIComponent(instance.name)}`, {
+        method: 'POST',
+        body: { lids: batch },
+        timeout: remaining,
+      })
+      for (const [lid, pn] of mappedPairs(batch, body)) pairs.set(lid, pn)
+    }
+    catch (error) {
+      const status = (error as { statusCode?: number })?.statusCode
+      if (status === 404 && isMissingRoute(error)) {
+        // No such route: a stock server. Asked once per process, not every refresh.
+        noMappingRoute.add(instance.id)
+        console.info(`[identity] connection ${instance.id}: Evolution server has no LID mapping route; links come from message rows only`)
+      }
+      else {
+        console.warn(`[identity] LID mapping for connection ${instance.id} failed (${status ?? 'no answer'}); links come from message rows only`)
+      }
+      break
+    }
   }
+
+  if (lids.length > MAX_MAPPED_LIDS) {
+    console.warn(`[identity] connection ${instance.id}: ${lids.length - MAX_MAPPED_LIDS} LID chat(s) not asked about (cap ${MAX_MAPPED_LIDS})`)
+  }
+  return pairs
+}
+
+/**
+ * Whether a 404 means "this server has no such route" rather than "no such
+ * instance". Stock 2.3.7 and the fork answer both with the same body shape from
+ * one catch-all (`src/main.ts`), told apart only by the text: an unknown route
+ * is `Cannot POST <path>`, a missing instance `The "<name>" instance does not
+ * exist` (fork checked live, 2.3.7 from its source, 2026-12-25).
+ */
+function isMissingRoute(error: unknown): boolean {
+  const message = (error as { data?: { response?: { message?: unknown } } })?.data?.response?.message
+  const first = Array.isArray(message) ? message[0] : undefined
+  return typeof first === 'string' && first.startsWith('Cannot POST ')
+}
+
+async function readLinks(instance: AppInstance): Promise<LidLinks> {
+  const rows = await readLidLinks(instance)
+  const mapping = await mappedLinks(instance, lidsWithoutRowLink(rows))
+  const { pnOf, lidOf, unlinkedLids, ambiguous } = shapeLinks(rows, mapping)
 
   // Counted, never named: the ids are personal data and a count is what an
   // operator needs to know the rule fired.
   if (ambiguous) console.warn(`[identity] ${ambiguous} LID link(s) left unlinked: seen with more than one counterpart`)
-
-  let unlinkedLids = 0
-  for (const lid of lidChats) if (!pnOf.has(lid)) unlinkedLids++
 
   return { pnOf, lidOf, unlinkedLids, available: true }
 }

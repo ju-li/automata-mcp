@@ -1032,11 +1032,15 @@ What the connector does with them:
 - **Phone numbers** are shown as `number` only for chats addressed by phone
   number. A LID chat has no `number`; instead it carries `phoneNumber` in
   `list-chats` (and shows it in the dashboard's Chats table, marked "via LID")
-  **when WhatsApp has revealed it**: Evolution keeps the phone-number form as
-  `remoteJidAlt` on some live messages in the LID chat. History import never
-  carries it, so a LID chat with only imported messages shows no number even
-  when the phone itself shows one. A LID seen with more than one number (or a
-  number with more than one LID) is left unlinked rather than guessed. Nothing
+  **when WhatsApp has revealed it** to this account. Two places say so:
+  Evolution keeps the phone-number form as `remoteJidAlt` on some live messages
+  in the LID chat, and, on our Evolution server (the fork, see "Which
+  Evolution"), the WhatsApp library's own LID → phone-number mapping, which
+  usually covers history-only chats too. Stock Evolution 2.3.7 has only the
+  first, and history import never carries it there, so a LID chat with only
+  imported messages shows no number even when the phone itself shows one. A LID
+  seen with more than one number (including the two places disagreeing), or a
+  number with more than one LID, is left unlinked rather than guessed. Nothing
   else is consulted — not contact names, not the alias's own digits, not data
   from other accounts on the same Evolution server. The chat is still the LID:
   replies and token scope follow its JID, not the number.
@@ -1054,9 +1058,11 @@ What the connector does with them:
 
 What it can't do yet:
 
-- **Tell you the phone number behind every LID.** WhatsApp reveals the link
-  only on some live messages, never on imported history, and Evolution has no
-  API for Baileys' own mapping. So `phoneNumber` is partial, and the model is
+- **Tell you the phone number behind every LID.** On stock Evolution 2.3.7
+  the link comes only from some live messages, never from imported history. On
+  our fork the library's mapping fills most of the gap, but a LID it never
+  learned stays unknown, and the app asks about at most 2,000 LID chats per
+  connection per half hour. So `phoneNumber` can be partial, and the model is
   told its absence means "unknown", not "none". It also needs the message
   database: a connection without one never shows it.
 - **Link chats it has no link for.** A LID chat with no revealed number stays
