@@ -31,6 +31,7 @@
     "test:versions": "node --test apps/web/test/whatsapp-versions.test.mjs",
     "test:interactive": "node --test apps/web/test/whatsapp-interactive.test.mjs",
     "test:jid": "node --test apps/web/test/chat-jid.test.mjs",
+    "test:lid-links": "node --test apps/web/test/lid-links.test.mjs",
     "test:pairing-number": "node --test apps/web/test/pairing-number.test.mjs",
     "test:whatsapp-logout": "node --test apps/web/test/whatsapp-logout.test.mjs",
     "test:group-lookup": "node --test apps/web/test/group-lookup-failure.test.mjs",

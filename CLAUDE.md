@@ -66,6 +66,7 @@ pnpm test:deleted     # WhatsApp deleted messages in reads, search, downloads; n
 pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dimensions; lookup cases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
 pnpm test:jid         # WhatsApp read/search/media-download refuse a bare number as jid (node --test)
+pnpm test:lid-links   # WhatsApp LID ↔ phone links: rows + fork mapping pooled, 1:1 both ways (node --test)
 pnpm test:pairing-number  # phone number for a WhatsApp pairing code: formatting dropped, nothing guessed; refusal wording (node --test)
 pnpm test:whatsapp-logout # why WhatsApp ended a session, from Evolution's stored close (node --test)
 pnpm test:group-lookup    # what a failed WhatsApp group lookup says, both Evolution answer shapes (node --test)
@@ -414,6 +415,7 @@ Full rules: `docs/internals/whatsapp-state.md`. **Read before touching** `getIns
 
 - `state` from live `connectionState`, never `fetchInstances` column; `unknown` when live read fails. Counts from SQL, never request-path scans of large accounts.
 - `sessionLost` = `isSessionLost()`, one rule for stock and fork.
+- Live `open` just after our own logout may be old session (`openIsFromBeforeLogout()`) — reads `connecting`, never clears `logged_out_at`.
 - Never send `POST /instance/restart`. Every `connect` in `close` claims `connect_hold_until` first. QR poll never runs against lost session. Evolution 200 with `{ error: true }` = failure.
 - `flapping` from `"Instance"."updatedAt"` churn; `stalled` from socket evidence (definitive Baileys texts or unacked sends, never webhook payload). Both → restart-Evolution wording, never Reconnect.
 - `lastInboundAt` = the one read for "still receiving".
@@ -424,7 +426,7 @@ Full rules: `docs/internals/whatsapp-identity.md`. **Read before touching** `men
 
 - Mentions rewritten only from `contextInfo.mentionedJid` (column, not payload), one pass, longest first.
 - Names: group participants, then contacts, then sender push names (gaps only, built in background). `pushName` never over directory; number/JID never shown as name; `fromMe` has no author.
-- **LID digits are never a phone number.** `number` only for `@s.whatsapp.net`; send by full JID; bare LID digits refused at send. LID↔phone links 1:1 only, never from `"IsOnWhatsapp"`; scope stays literal JIDs.
+- **LID digits are never a phone number.** `number` only for `@s.whatsapp.net`; send by full JID; bare LID digits refused at send. LID↔phone links from LID chat's own rows + fork's `/chat/lidMapping` (stock: rows only), pooled, 1:1 only, never from `"IsOnWhatsapp"`; scope stays literal JIDs.
 - All best effort: raw id honest, wrong name = the failure.
 
 ## Webhooks are registered per instance, and the global one is off

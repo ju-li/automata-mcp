@@ -398,7 +398,7 @@ function formatLastActivity(chat: ScopedChat): string {
                         v-if="!chat.number && chat.phoneNumber"
                         :title="(chat.jids?.length ?? 0) > 1
                           ? 'WhatsApp stored this person\'s messages under two ids, their privacy alias (LID) and their phone number. Both are shown here as one conversation.'
-                          : 'This chat is addressed by a WhatsApp privacy alias (LID). WhatsApp revealed this number on a message in it.'"
+                          : 'This chat is addressed by a WhatsApp privacy alias (LID). WhatsApp revealed this number to this account.'"
                       >
                         +{{ chat.phoneNumber }}
                         <span class="text-xs text-muted-foreground">{{ (chat.jids?.length ?? 0) > 1 ? '2 ids' : 'via LID' }}</span>
