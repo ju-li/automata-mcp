@@ -1303,8 +1303,8 @@ once a day, then offline again:
 | connection ids, separated by commas | Only these. The id is in the address of the connection's page. |
 | `on` | Every linked connection, bring-your-own Evolution servers included. |
 
-Where it is not automatic, whoever manages the connection can do it once: **Go
-online briefly**, at the bottom of the connection's page, at most once a minute.
+Where it is not automatic, whoever manages the connection can do it once: **Ping
+Online**, under Manage on the connection's page, at most once a minute.
 
 Try it on a spare number first. What it changes for that account:
 

@@ -19,23 +19,13 @@ function goOnline() {
 </script>
 
 <template>
-  <section class="space-y-4">
-    <div class="space-y-1">
-      <h2 class="font-heading text-lg font-semibold">
-        WhatsApp says "Logging out today"?
-      </h2>
-      <p class="text-sm text-muted-foreground">
-        WhatsApp can log out linked devices it considers inactive, even when your AI uses this
-        connection every day. Going online for about 10 seconds may stop that, but we can't
-        promise it. Contacts who can see when you're online or last seen will see it.
-      </p>
-    </div>
-    <Button variant="outline" :disabled="busy || disabled" @click="goOnline">
-      <Loader2Icon v-if="busy" class="size-4 animate-spin" />
-      {{ busy ? 'Online for a few seconds…' : 'Go online briefly' }}
-    </Button>
-    <p v-if="disabled" class="text-xs text-muted-foreground">
-      Available while the account is connected.
-    </p>
-  </section>
+  <Button
+    variant="outline"
+    :disabled="busy || disabled"
+    title="Shows this account as online for about 10 seconds. May help if WhatsApp warns it is logging this device out."
+    @click="goOnline"
+  >
+    <Loader2Icon v-if="busy" class="size-4 animate-spin" />
+    Ping Online
+  </Button>
 </template>

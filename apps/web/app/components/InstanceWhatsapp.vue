@@ -1099,16 +1099,17 @@ const importHistory = () => backToPairing(
             linking and unlinking a number risks it being banned by WhatsApp.
           </ConfirmAction>
 
+          <OnlinePulse
+            v-if="connected && data?.onlinePulseAutomatic === false"
+            :id="id"
+            :disabled="flapping || socketStuck"
+          />
+
           <AssignConnectionDialog :id="id" kind="whatsapp" />
 
           <DeleteConnectionDialog :id="id" :label="data?.instance.label" kind="whatsapp" />
         </div>
       </section>
-
-      <template v-if="(mode === 'connected' || mode === 'lost') && data?.onlinePulseAutomatic === false">
-        <Separator />
-        <OnlinePulse :id="id" :disabled="!connected || flapping || socketStuck" />
-      </template>
     </template>
     </template>
   </div>
