@@ -1436,4 +1436,14 @@ export const APP_MIGRATIONS: AppMigration[] = [
       ALTER TABLE app.webhooks ADD COLUMN file_url_hours integer CHECK (file_url_hours BETWEEN 1 AND 24);
     `,
   },
+  {
+    name: '0046_online_pulse',
+    sql: /* sql */ `
+      -- WhatsApp's daily online pulse (server/utils/online-pulse.ts): when it was
+      -- last claimed, and since when the account has been shown online. The second
+      -- is set only during a pulse; left behind, a later run ends it.
+      ALTER TABLE app.instances ADD COLUMN online_pulse_at timestamptz;
+      ALTER TABLE app.instances ADD COLUMN online_since timestamptz;
+    `,
+  },
 ]

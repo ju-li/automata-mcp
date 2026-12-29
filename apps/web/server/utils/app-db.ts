@@ -475,6 +475,13 @@ export interface AppInstance {
    * account — see `claimConnect` in instances.ts, its only writer.
    */
   connect_hold_until?: string
+  /**
+   * WhatsApp only: when the daily online pulse last showed this account online,
+   * and since when it has been online (set only during a pulse). Written only by
+   * online-pulse.ts.
+   */
+  online_pulse_at?: string
+  online_since?: string
 }
 
 export interface AppMcpToken {

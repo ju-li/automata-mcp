@@ -1285,6 +1285,40 @@ A server without the report (stock 2.3.7, the fork before 3.3.0, a rollback)
 always keeps the app's own signals, whatever the setting. So does a report the
 app cannot read. Evolution not answering at all is `unknown`, as before.
 
+## Daily online pulse
+
+WhatsApp [logs linked devices out after 30 days of inactivity](https://faq.whatsapp.com/378279804439436)
+and warns on the phone first: "Logging out today. Open WhatsApp for Web on this
+device to stay logged in." It does that to connections in daily use too, because
+a connection never shows as online. One second online made the warning go away on
+a real account.
+
+So every day at midnight UTC, each linked account is shown online for a second,
+then offline again: ten accounts at a time, two seconds between batches. There is
+nothing to turn on.
+
+- Contacts allowed to see "last seen" and "online" can see it.
+- The phone may stay silent for a message arriving in that second. An account
+  left online by a crash or a failed request is taken offline by a pass every
+  ten minutes.
+- Skipped: accounts not connected at that moment, and those set to
+  `alwaysOnline` in Evolution.
+
+Each run ends with one `[online-pulse] done` log line.
+
+**Running it now.** Set `NUXT_OPS_KEY` on the web service (`OPS_KEY` in the
+self-host compose `.env`) to a generated key, `openssl rand -hex 32`, and restart.
+Then:
+
+```bash
+curl -X POST https://<your app>/api/ops/online-pulse -H "Authorization: Bearer $NUXT_OPS_KEY"
+```
+
+It answers at once with how many connections are due and works through them in
+the background. Accounts already done in the last hour are left out, so running
+it again only retries the ones that were skipped or failed. Without a key the
+address answers 404.
+
 ## Pairing with a phone-number code
 
 Under the QR, **Having trouble connecting?** → **3. Link with phone number instead** pairs by code: the owner types

@@ -93,7 +93,11 @@ export default defineNuxtConfig({
       '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour (leased per row), and
       // upload links an hour past expiry (idempotent). Replicas are fine.
-      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune'],
+      // Also accounts an interrupted online pulse left online.
+      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune', 'instances:finish-online-pulse'],
+      // Every linked WhatsApp account online for a second, ten at a time.
+      // Claimed per row, so replicas are fine.
+      '0 0 * * *': ['instances:online-pulse'],
     },
   },
 
@@ -140,6 +144,9 @@ export default defineNuxtConfig({
     // empty sends no operator mail. On the hosted offering, setting it is what
     // lets the customer-facing wording say the fix is on us. See alerts.ts.
     opsAlertEmail: '',
+    // Lets whoever runs this deployment call /api/ops/* with it as a bearer
+    // token (32+ characters). Empty = those routes answer 404. See ops-auth.ts.
+    opsKey: '',
 
     // The *default* Evolution server, used by any WhatsApp connection that did
     // not bring its own. Optional: with these unset the app still runs, and the

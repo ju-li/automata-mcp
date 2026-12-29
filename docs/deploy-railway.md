@@ -182,6 +182,7 @@ NUXT_SMTP_FALLBACK_USERNAME=
 NUXT_SMTP_FALLBACK_PASSWORD=
 NUXT_SMTP_FALLBACK_TLS=true
 NUXT_OPS_ALERT_EMAIL=<your address>   # optional; reconnect loops and stuck sessions on the WhatsApp Bridge (alerts.md)
+NUXT_OPS_KEY=                          # optional; openssl rand -hex 32. Lets you start operator jobs (whatsapp.md, "Daily online pulse")
 NUXT_PUBLIC_STATUS_NOTE=               # optional; banner on every page while set (outages, maintenance). Plain text; saving it redeploys
 
 # Checked on both bridges' webhooks
