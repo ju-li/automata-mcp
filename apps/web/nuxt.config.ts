@@ -34,6 +34,10 @@ export default defineNuxtConfig({
   modules: ['shadcn-nuxt', '@nuxtjs/mcp-toolkit'],
 
   routeRules: {
+    // An app, not a site: nothing here belongs in search results (the marketing
+    // site is separate). robots.txt must keep allowing crawls — a crawler that
+    // is blocked never sees this header, and can still list the bare URL.
+    '/**': { headers: { 'x-robots-tag': 'noindex, nofollow' } },
     // The OAuth consent screen and endpoints (#413). Never framed (a framed
     // consent screen is a clickjacking kit for "Allow access"), never cached,
     // and no Referer: the page URL carries the request's state and PKCE
