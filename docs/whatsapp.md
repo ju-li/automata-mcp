@@ -1023,6 +1023,22 @@ files of any size, including ones too large to download.
   expired media, which works only while the phone is online and still has it.
   In testing, most media more than a couple of weeks old had expired.
 
+## Replying to a message
+
+`send-text-message` takes `replyToMessageId`, the `id` of a message in the same
+chat, and WhatsApp shows the reply with that message quoted above it. `number`
+must then be the chat's full `jid`, not a phone number. When reading,
+`read-messages` puts `replyTo` on a reply: the `id` of the message it quotes,
+which may be on an older page.
+
+- **Refused, and nothing is sent:** an `id` that is not in that chat; a deleted,
+  view-once or encrypted message; a reaction or an edit record; and a group
+  message whose sender WhatsApp did not record, which is rare.
+- **HD photos** are quoted as their first copy, the one WhatsApp shows.
+- **No `replyTo`** on an answer to a status, or on a private answer to a group
+  message: what they quote is in another chat.
+- Text only. Files, polls and locations can't quote a message.
+
 ## Sending files
 
 `send-whatsapp-media` sends 1–5 photos or documents to one chat, in the order
