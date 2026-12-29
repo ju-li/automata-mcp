@@ -79,6 +79,7 @@ pnpm test:mentions        # WhatsApp @mention checks: jid shape, text carries ea
 pnpm test:send-file       # file sniffing by magic bytes, send file names, photo cap (node --test)
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
+pnpm test:imap-sync       # IMAP sync: messages entering a folder below last_uid (sent drafts, moves); needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm test:webhooks        # outgoing webhooks, WhatsApp + Telegram + email: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:inbound-webhook # inbound webhooks: secret before body, large-body budget, oversized Evolution delivery discarded + acked, rename vs full group list (node --test)
@@ -586,6 +587,7 @@ Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read bef
 - Headers synced into `app.mail_*`, **sealed** (see "Content encryption"); bodies and attachments fetched live, **never stored** — except sealed text (+ tag `b` tokens) in `app.mail_bodies` once the owner turns on email text storage (#331), never HTML or attachments; then `search-emails` `text` searches that index, bounded per org (oldest dropped). Text fetched in batches (`downloadTextParts`: few FETCHes per 50 messages), never one `download` per message — that took an hour per 2,000 on Lark. Offered right after a mailbox is added (Test connection step, `POST /imap/test`, live probe, records decided verdicts only) and as the Manage toggle. Copies of one message = Message-ID + INTERNALDATE + size (`sameMessageSql`), never Message-ID alone (sender writes it).
 - Read-only everywhere (EXAMINE, BODY.PEEK) except one APPEND in `create-email-draft`, never retried; no SMTP, no send path.
 - Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`; searches only via `boundedUidSearch`, never `client.search()`.
+- `last_uid` never proves nothing is missing below it (Lark: sent draft keeps its old UID) — `storeSkipped` compares and fetches.
 - Completeness decided by date, never UID position; UIDVALIDITY checked before every folder and fetch.
 - `auth_failed` stops scheduled sync (backoff for credentials that worked before) — retrying refused passwords locks accounts.
 - Body search probed by the sync right after INBOX, never assumed (#330): server that finds nothing for a word in the text = `unsupported`, and `search-emails` then never sends `text` to it (says so) rather than answer "no match".

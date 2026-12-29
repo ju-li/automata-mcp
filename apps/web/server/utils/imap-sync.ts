@@ -7,6 +7,7 @@ import { bodyStoreHorizon, clipBodyText } from './imap-body-store'
 import type { BodyProbeCandidate, ImapTarget } from './imap-client'
 import type { MailBody, MailHeaders, SealedBodyColumns, SealedHeaderColumns } from './imap-db'
 import { headerAddressWords, openMailBody, openMailHeaders, orgBodyUsage, sameMessageSql, sealMailBody, sealMailHeaders } from './imap-db'
+import type { UidRange } from './imap-uid-search'
 import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-crypto'
 
 /**
@@ -40,6 +41,11 @@ import { KEY_ID_BYTES, KEY_ID_SQL_START, type AccountKeys } from './message-cryp
  *   the stop is final. Credentials that never logged in stop at the first
  *   refusal. Only a refusal counts: a timeout proves nothing about the
  *   password, so it neither adds to nor clears `auth_failures`.
+ * - **`last_uid` finds new mail quickly; it does not prove nothing is missing
+ *   below it.** Some servers (Lark) number messages across the whole mailbox
+ *   and keep the number when a message changes folder, so a draft sent today
+ *   lands in Sent under a UID older than mail already synced there.
+ *   `storeSkipped` compares the folder with the stored rows and fetches those.
  * - **Every write is an idempotent upsert**, so a run that dies halfway leaves
  *   nothing a later run cannot redo.
  * - **Gmail's All Mail, Junk and Trash are listed but not synced.** All Mail
@@ -79,7 +85,7 @@ const FLAG_BATCH = 1000
 const FLAG_BATCH_CHARS = 1024 * 1024
 /** Mailboxes synced at once by one process. */
 const CONCURRENCY = 4
-/** A full UID listing to find expunged messages, every Nth run — and always when counts disagree. */
+/** A full UID listing to find expunged and skipped messages, every Nth run — and always when counts disagree. */
 const EXPUNGE_EVERY = 5
 
 /**
@@ -991,6 +997,8 @@ interface FolderStateRow {
   last_uid: string
   oldest_uid?: string
   highest_modseq?: string
+  /** How many messages the folder held at the end of the last run. */
+  server_messages?: number
 }
 
 async function syncFolder(instance: AppInstance, client: ImapFlow, path: string, lease: Lease, deadline: number): Promise<void> {
@@ -1020,7 +1028,7 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
 
     const [stored] = await sql<FolderStateRow[]>`
       SELECT uidvalidity::text AS uidvalidity, last_uid::text AS last_uid, oldest_uid::text AS oldest_uid,
-             highest_modseq::text AS highest_modseq
+             highest_modseq::text AS highest_modseq, server_messages
       FROM app.mail_folders WHERE instance_id = ${instance.id} AND path = ${path}`
     let state: FolderStateRow = stored ?? { last_uid: '0' }
 
@@ -1043,6 +1051,8 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
 
     // ── first sight of this folder: the newest chunk inside the age limit ──
     const topUid = Number(mailbox.uidNext) - 1
+    /** Messages found above `last_uid` this run. */
+    let arrived = 0
     if (oldestUid === undefined) {
       const recent = await uidSearchWindowed(client, mailbox.exists, { since: cutoff }, 1, topUid, { descending: true, enough: BACKFILL_CHUNK })
       const newest = recent.sort((a, b) => b - a).slice(0, BACKFILL_CHUNK)
@@ -1058,6 +1068,7 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
         .sort((a, b) => a - b)
         .slice(0, NEW_CHUNK)
       await storeMessages(instance, client, path, uidvalidity, fresh)
+      arrived = fresh.length
       if (fresh.length) lastUid = fresh[fresh.length - 1]!
       // Nothing above lastUid any more (they were expunged before we saw them).
       if (fresh.length < NEW_CHUNK) lastUid = Math.max(lastUid, topUid)
@@ -1073,6 +1084,22 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
     let storedCount = Number(counted?.count ?? 0)
     if (lease.runs % EXPUNGE_EVERY === 0 || storedCount > mailbox.exists) {
       storedCount -= await deleteExpunged(instance, client, path, mailbox.exists)
+    }
+
+    // ── messages that appeared below last_uid ──
+    //
+    // The folder grew by more than what arrived above the cursor: something
+    // landed under it, so look now. A deletion in the same two minutes hides
+    // that, and so does a skip from before this check; the Nth run finds both.
+    const grewBelow = state.server_messages !== undefined && mailbox.exists > state.server_messages + arrived
+    if ((grewBelow || lease.runs % EXPUNGE_EVERY === 0) && Date.now() < deadline) {
+      storedCount += await storeSkipped(instance, client, path, uidvalidity, {
+        exists: mailbox.exists,
+        cutoff,
+        range: { low: oldestUid, high: lastUid },
+        room: limits.max - storedCount,
+        deadline,
+      })
     }
 
     // ── backfill, newest first, inside the limits ──
@@ -1201,6 +1228,66 @@ async function deleteExpunged(instance: AppInstance, client: ImapFlow, path: str
     deleted += result.count
   }
   return deleted
+}
+
+/**
+ * Fetch messages the server holds in the range already synced, but no row
+ * does; answers how many were asked for.
+ *
+ * A message can enter a folder under a UID below `last_uid`: Lark numbers
+ * messages across the whole mailbox and keeps the number when one moves, so a
+ * sent draft or a mail moved to another folder arrives "in the past", where
+ * the search for new mail never looks. `range` is what the cursors claim is
+ * synced: below it is the backfill's, above it is new mail.
+ *
+ * Only mail inside the age limit, as everywhere: older messages in the range
+ * were left out on purpose. Newest first, at most `NEW_CHUNK` a run and never
+ * past `room`, the per-folder limit.
+ *
+ * A folder too large for one answer is compared window by window, where rows
+ * are stored, as `deleteExpunged` does: walking a sparse range up to a
+ * server-claimed UID could take thousands of searches. A message alone in a
+ * window without a single row is not found there.
+ */
+async function storeSkipped(
+  instance: AppInstance,
+  client: ImapFlow,
+  path: string,
+  uidvalidity: string,
+  options: { exists: number, cutoff: Date, range: UidRange, room: number, deadline: number },
+): Promise<number> {
+  const { exists, cutoff, range, deadline } = options
+  if (range.high < range.low) return 0
+  const sql = await appDb()
+  const windows = exists <= SEARCH_UID_WINDOW
+    ? [range]
+    : (await sql<Array<{ bucket: string }>>`
+        SELECT (uid / ${SEARCH_UID_WINDOW}::bigint)::text AS bucket
+        FROM app.mail_messages WHERE instance_id = ${instance.id} AND folder_path = ${path}
+        GROUP BY 1 ORDER BY max(uid) DESC`).map(({ bucket }) => ({
+        low: Math.max(range.low, Number(bucket) * SEARCH_UID_WINDOW),
+        high: Math.min(range.high, (Number(bucket) + 1) * SEARCH_UID_WINDOW - 1),
+      }))
+
+  let left = Math.min(NEW_CHUNK, options.room)
+  let asked = 0
+  for (const window of windows) {
+    if (left <= 0 || Date.now() > deadline) break
+    if (window.high < window.low) continue
+    const present = await boundedUidSearch(client, { since: cutoff }, window)
+    if (!present.length) continue
+    const missing = await sql<Array<{ uid: string }>>`
+      SELECT p.uid::text AS uid FROM unnest(${present}::bigint[]) AS p(uid)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM app.mail_messages m
+        WHERE m.instance_id = ${instance.id} AND m.folder_path = ${path} AND m.uid = p.uid)
+      ORDER BY p.uid DESC LIMIT ${left}`
+    await storeMessages(instance, client, path, uidvalidity, missing.map(row => Number(row.uid)))
+    left -= missing.length
+    asked += missing.length
+  }
+  if (asked) console.info(`[imap-sync] connection ${instance.id}: fetched ${asked} message(s) that appeared below a folder's newest UID`)
+  return asked
 }
 
 /**
