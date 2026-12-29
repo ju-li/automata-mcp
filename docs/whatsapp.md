@@ -1285,6 +1285,35 @@ A server without the report (stock 2.3.7, the fork before 3.3.0, a rollback)
 always keeps the app's own signals, whatever the setting. So does a report the
 app cannot read. Evolution not answering at all is `unknown`, as before.
 
+## Daily online pulse
+
+WhatsApp [logs linked devices out after 30 days of inactivity](https://faq.whatsapp.com/378279804439436)
+and can warn on the phone first: "Logging out today. Open WhatsApp for Web on
+this device to stay logged in." One user got that warning on a connection in
+daily use. A connection never shows as online, so WhatsApp may be counting it as
+unused. That is a guess: WhatsApp does not say what counts as activity.
+
+`NUXT_WHATSAPP_ONLINE_PULSE` (`WHATSAPP_ONLINE_PULSE` in the self-host compose
+`.env`) shows an account as online for about 10 seconds
+once a day, then offline again:
+
+| Value | Meaning |
+|---|---|
+| `off` | Default. |
+| connection ids, separated by commas | Only these. The id is in the address of the connection's page. |
+| `on` | Every linked connection, bring-your-own Evolution servers included. |
+
+Try it on a spare number first. What it changes for that account:
+
+- Contacts allowed to see "last seen" and "online" can see it, at any hour.
+- The phone may stay silent for a message arriving in those seconds. An account
+  left online by a crash or a failed request is taken offline by a later run,
+  usually within about ten minutes.
+
+An account set to `alwaysOnline` in Evolution, or not connected, is skipped.
+`app.instances.online_pulse_at` says when an account was last taken; each run
+that did something logs one `[online-pulse]` line.
+
 ## Pairing with a phone-number code
 
 Under the QR, **Having trouble connecting?** → **3. Link with phone number instead** pairs by code: the owner types

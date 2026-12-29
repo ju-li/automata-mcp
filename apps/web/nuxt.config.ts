@@ -92,8 +92,9 @@ export default defineNuxtConfig({
       // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
       '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour (leased per row), and
-      // upload links an hour past expiry (idempotent). Replicas are fine.
-      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune'],
+      // upload links an hour past expiry (idempotent), and the daily online
+      // pulse (off by default, claimed per row). Replicas are fine.
+      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune', 'instances:online-pulse'],
     },
   },
 
@@ -173,6 +174,10 @@ export default defineNuxtConfig({
     // disagreement with Evolution's report; `use` lets the report decide. See
     // server/utils/evolution-health.ts and ju-li/automata-mcp#306.
     evolutionHealth: 'compare',
+    // Show linked WhatsApp accounts as online for a few seconds once a day, so
+    // WhatsApp may not log them out as inactive: `off` (default), `on`, or
+    // connection ids separated by commas. See server/utils/online-pulse.ts.
+    whatsappOnlinePulse: 'off',
 
     // The *default* Telegram bridge (apps/telegram-bridge), for Telegram
     // connections that did not bring their own. Optional, like Evolution's.

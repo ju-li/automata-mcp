@@ -71,6 +71,7 @@ pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dim
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
 pnpm test:jid         # WhatsApp read/search/media-download refuse a bare number as jid (node --test)
 pnpm test:lid-links   # WhatsApp LID ↔ phone links: rows + fork mapping pooled, 1:1 both ways (node --test)
+pnpm test:online-pulse    # daily online pulse: setting, once a day, never left online; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:pairing-number  # phone number for a WhatsApp pairing code: formatting dropped, nothing guessed; refusal wording (node --test)
 pnpm test:whatsapp-logout # why WhatsApp ended a session, from Evolution's stored close (node --test)
 pnpm test:group-lookup    # what a failed WhatsApp group lookup says, both Evolution answer shapes (node --test)
@@ -482,6 +483,10 @@ Rules easy to undo:
 - **Live re-check before every delete** (`pairingEvidence`): `open`, `ownerJid`, or any `"Message"` row → record `paired_at`, keep. Any read failing → `unknown`, keep. Only Evolution answering without link (incl. 404 = instance gone) deletes. Messages check = second line for row that lost `ownerJid` some other way.
 - **Only via `deleteInstance()`**; no admin key for its server → kept, logged (deleting row would orphan QR churn). Bring-your-own servers included. Telegram excluded (unlinked session holds nothing).
 - **Leased per row** (`reap_lease_until`, conditional UPDATE) — replica-safe. Outbox `connection.deleted` with `reason: 'unpaired_expired'` in row delete's transaction (`deleteInstance`'s `event` option; user delete passes `reason: 'user'`).
+
+## Daily online pulse (WhatsApp, off by default)
+
+`server/utils/online-pulse.ts`, task `instances:online-pulse`, `NUXT_WHATSAPP_ONLINE_PULSE` = `off` | `on` | connection ids (unreadable = off + log). Shows account online ~10 s once a day, against WhatsApp's "Logging out today" inactivity warning — cause unconfirmed, keep off by default until seen working. Never leave account online (mutes phone's notifications): `online_since` stored before, cleared only once offline accepted or socket not open, leftovers finished by later run even when setting off. `alwaysOnline` accounts skipped. Never calls `connect`.
 
 ## Organizations and roles
 

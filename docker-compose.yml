@@ -72,6 +72,9 @@ services:
       NUXT_EVOLUTION_ADMIN_KEY: ${EVOLUTION_API_KEY:?set EVOLUTION_API_KEY in .env}
       NUXT_EVOLUTION_DATABASE_URL: *database-url
       NUXT_WEBHOOK_URL: http://web:3000/api/webhook/evolution
+      # Experimental, off unless set: `on`, or connection ids separated by
+      # commas. See docs/whatsapp.md "Daily online pulse".
+      NUXT_WHATSAPP_ONLINE_PULSE: ${WHATSAPP_ONLINE_PULSE:-off}
 
       # Telegram. Same: harmless without the telegram profile.
       NUXT_TELEGRAM_URL: http://telegram-bridge:8095
