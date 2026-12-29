@@ -87,6 +87,7 @@ export function staleSyncNote(sync: MailSyncState | undefined): string | undefin
 const STOPPED_BECAUSE: Record<NonNullable<MailFolder['history']['stopped']>, string> = {
   days: 'they are older than the period this connection syncs',
   count: 'the folder holds more messages than this connection syncs per folder',
+  server: 'the mail server shows only the newest 10,000 emails of a folder',
 }
 
 /**
@@ -102,7 +103,7 @@ export function unsyncedHistoryNote(folders: MailFolder[]): string | undefined {
       ? STOPPED_BECAUSE[folder.history.stopped]
       : 'older mail is still being synced, so more may appear later'
     const oldest = folder.history.oldestSyncedAt ? ` (oldest synced: ${folder.history.oldestSyncedAt})` : ''
-    return `"${folder.path}"${oldest} has older mail that is not synced because ${why}`
+    return `"${folder.path}"${oldest} ${folder.history.stopped === 'server' ? 'may have' : 'has'} older mail that is not synced because ${why}`
   })
   return `${parts.join('; ')}. You have reached the oldest synced email, not the oldest email in the mailbox — `
     + 'say so rather than treating this as the full history.'

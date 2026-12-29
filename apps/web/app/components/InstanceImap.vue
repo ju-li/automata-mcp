@@ -38,7 +38,7 @@ interface MailFolderRow {
   syncedMessages: number
   unread: number
   lastSyncedAt?: string
-  history: { complete: boolean, stopped?: 'days' | 'count', oldestSyncedAt?: string }
+  history: { complete: boolean, stopped?: 'days' | 'count' | 'server', oldestSyncedAt?: string }
 }
 
 interface MailboxResponse {
@@ -119,6 +119,7 @@ function folderProgress(folder: MailFolderRow): string {
   if (folder.history.complete) return `${synced} synced`
   if (folder.history.stopped === 'days') return `${synced} synced · older than ${mailbox.value?.limits.days} days skipped`
   if (folder.history.stopped === 'count') return `${synced} synced · limit reached`
+  if (folder.history.stopped === 'server') return `${synced} synced · the mail server shows only the newest 10,000`
   const total = folder.serverMessages === undefined ? '' : ` of ~${folder.serverMessages.toLocaleString()}`
   return `${synced}${total} synced · syncing older mail`
 }

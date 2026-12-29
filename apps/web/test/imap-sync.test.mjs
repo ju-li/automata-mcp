@@ -30,8 +30,13 @@ const config = { allowPrivateTargets: true, encryptionMasterKey, imapBackfillMax
 let admin, sql, sync, instance
 /** path → { specialUse, messages: Map(uid → message), exists? } */
 let mailbox
+/** Yahoo's MESSAGELIMIT: a search with a date looks at the newest this many only, and says OK. */
+let messageLimit = false
+/** Searches answer at most this many UIDs, whatever is asked. */
+let listingCut = Infinity
 /** UIDs whose headers were fetched, and searches sent, since last cleared. */
 let fetched = []
+let dated = []
 let searches = []
 
 function put(path, uid, ageMs = 0) {
@@ -49,7 +54,7 @@ function move(uid, from, to) {
 
 function fakeClient() {
   const client = {
-    usable: true, capabilities: new Map([['X-GM-EXT-1', true]]), enabled: new Set(), mailbox: undefined,
+    usable: true, messageLimit, capabilities: new Map([['X-GM-EXT-1', true]]), enabled: new Set(), mailbox: undefined,
     list: async () => [...mailbox].map(([path, { specialUse }]) => ({ path, name: path, delimiter: '/', flags: new Set(), specialUse })),
     getMailboxLock: async (path) => {
       const { messages, exists } = mailbox.get(path)
@@ -61,6 +66,7 @@ function fakeClient() {
     async* fetch(uids, query) {
       for (const uid of uids) {
         if (query.envelope) fetched.push(uid)
+        if (query.internalDate && !query.envelope) dated.push(uid)
         if (client.messages.has(uid)) yield client.messages.get(uid)
       }
     },
@@ -97,10 +103,14 @@ before(async () => {
     probeBodySearch: async () => ({ verdict: 'supported', form: 'gmail', outcomes: [] }),
     boundedUidSearch: async (client, query, { low, high }) => {
       searches.push({ path: client.path, low, high, since: Boolean(query.since) })
-      return [...client.messages.values()]
+      const all = [...client.messages.values()]
+      const seen = messageLimit && (query.since || query.before)
+        ? all.sort((a, b) => b.internalDate - a.internalDate).slice(0, messageLimit)
+        : all
+      return seen
         .filter(({ uid, internalDate }) => uid >= low && uid <= high
           && (!query.since || internalDate >= query.since) && (!query.before || internalDate < query.before))
-        .map(({ uid }) => uid).sort((a, b) => a - b)
+        .map(({ uid }) => uid).sort((a, b) => a - b).slice(-listingCut)
     },
   })
   sync = await load('imap-sync')
@@ -117,6 +127,8 @@ after(async () => {
 beforeEach(async () => {
   if (!url) return
   config.imapBackfillMax = undefined
+  messageLimit = false
+  listingCut = Infinity
   mailbox = new Map([['INBOX', undefined], ['Sent', '\\Sent'], ['Drafts', '\\Drafts']]
     .map(([path, specialUse]) => [path, { specialUse, messages: new Map() }]))
   await sql`DELETE FROM app.instances`
@@ -128,11 +140,12 @@ beforeEach(async () => {
 })
 
 /** One run, as the task does it. `full` makes it the Nth, which compares every folder. */
-async function run({ full = false } = {}) {
+async function run({ full = false, runs = full ? 4 : 0 } = {}) {
   await sql`
-    INSERT INTO app.mail_sync_state (instance_id, runs) VALUES (${instance.id}, ${full ? 4 : 0})
+    INSERT INTO app.mail_sync_state (instance_id, runs) VALUES (${instance.id}, ${runs})
     ON CONFLICT (instance_id) DO UPDATE SET runs = EXCLUDED.runs`
   fetched = []
+  dated = []
   searches = []
   assert.equal(await sync.syncMailbox(instance), 'synced')
 }
@@ -219,4 +232,82 @@ test('a folder too large for one answer is compared only in the windows where ro
   await run({ full: true })
   assert.deepEqual(await stored('Sent'), [60_001, 60_002, 900_005, 900_010])
   assert.ok(searches.every(({ low, high }) => high - low < 50_000))
+})
+
+// ── a server that answers date searches from its newest messages only (#521) ──
+
+const folder = async path => (await sql`
+  SELECT backfill_complete AS complete, backfill_stopped AS stopped FROM app.mail_folders
+  WHERE instance_id = ${instance.id} AND path = ${path}`)[0]
+/** `count` messages at UIDs from `first`, the newest `newestDays` old, one every `everyDays`. */
+function fill(path, first, count, everyDays, newestDays = 0) {
+  for (let i = 0; i < count; i++) put(path, first + i, (newestDays + (count - 1 - i) * everyDays) * DAY)
+}
+
+test('a folder above the server\'s message limit is synced whole, not to its newest thousand', options, async () => {
+  messageLimit = 1000
+  fill('INBOX', 1, 50, 1, 400)
+  fill('INBOX', 51, 1700, 0.2)
+  for (let i = 0; i < 6; i++) await run()
+  const uids = await stored('INBOX')
+  assert.equal(uids.length, 1700)
+  assert.equal(uids[0], 51)
+  assert.deepEqual({ ...await folder('INBOX') }, { complete: false, stopped: 'days' })
+})
+
+test('a folder marked done from a cut-off search resumes by itself', options, async () => {
+  messageLimit = 1000
+  fill('INBOX', 1, 1700, 0.2)
+  await run()
+  // What the old build left behind: the newest thousand, and "complete".
+  await sql`UPDATE app.mail_folders SET backfill_complete = true, backfill_stopped = NULL WHERE instance_id = ${instance.id}`
+  await run()
+  assert.equal((await stored('INBOX')).length, 1000)
+  await run({ runs: 29 })
+  assert.deepEqual({ ...await folder('INBOX') }, { complete: false, stopped: undefined })
+  for (let i = 0; i < 3; i++) await run()
+  assert.equal((await stored('INBOX')).length, 1700)
+  assert.deepEqual({ ...await folder('INBOX') }, { complete: true, stopped: undefined })
+})
+
+test('a finished folder above the limit has no dates read between rechecks', options, async () => {
+  messageLimit = 1000
+  fill('INBOX', 1, 1500, 1)
+  for (let i = 0; i < 3; i++) await run()
+  assert.equal((await folder('INBOX')).stopped, 'days')
+  await run()
+  assert.deepEqual(dated, [])
+})
+
+test('exactly 10,000 recent messages is what the server shows, not the whole folder', options, async () => {
+  messageLimit = 1000
+  fill('INBOX', 1, 1200, 0.01)
+  mailbox.get('INBOX').exists = 10_000
+  for (let i = 0; i < 4; i++) await run()
+  assert.equal((await stored('INBOX')).length, 1200)
+  assert.deepEqual({ ...await folder('INBOX') }, { complete: false, stopped: 'server' })
+})
+
+test('mail that enters below the newest UID is found above the limit too, old mail left out', options, async () => {
+  messageLimit = 10
+  for (let uid = 100; uid < 120; uid++) put('Sent', uid)
+  put('Sent', 1)
+  await run()
+  put('Sent', 50)
+  put('Sent', 51, 400 * DAY)
+  await run()
+  const uids = await stored('Sent')
+  assert.ok(uids.includes(50))
+  assert.ok(!uids.includes(51))
+})
+
+test('a listing cut short deletes nothing the server still has, on any server', options, async () => {
+  fill('INBOX', 1, 20, 0.1)
+  await run()
+  mailbox.get('INBOX').messages.delete(3)
+  listingCut = 5
+  await run({ full: true })
+  const uids = await stored('INBOX')
+  assert.equal(uids.length, 19)
+  assert.ok(!uids.includes(3))
 })

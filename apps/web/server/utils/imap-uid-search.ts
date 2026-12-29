@@ -213,3 +213,19 @@ export function uidValidityOf(mailbox: { uidValidity?: bigint } | false | undefi
   const value: unknown = mailbox ? mailbox.uidValidity : undefined
   return typeof value === 'bigint' && value > 0n ? value.toString() : undefined
 }
+
+/**
+ * Whether a folder holds more messages than the server announces it handles in
+ * one command, so its searches can't be trusted to cover the folder.
+ *
+ * Yahoo (`MESSAGELIMIT=1000`) answers a search with a date in it from the
+ * newest 1000 messages only, and says a plain OK where RFC 9738 requires a
+ * response code, so nothing in the answer shows it was cut. It cuts before
+ * applying the UID range too: `SINCE` below the oldest synced UID answers
+ * "none", which read as the end of the folder (#521). A search with no
+ * criterion but UIDs is answered whole. So above the limit the sync reads each
+ * message's date itself.
+ */
+export function aboveMessageLimit(client: Pick<ImapFlow, 'messageLimit'>, exists: number): boolean {
+  return Boolean(client.messageLimit) && exists > Number(client.messageLimit)
+}
