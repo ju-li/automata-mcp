@@ -82,8 +82,10 @@ New emails can also be posted to your own URL, without their text: see
   (`history.stopped`), and the tools tell Claude that reaching the end of a
   listing then means "oldest synced email", not "oldest email".
 - **Yahoo and AOL** show mail programs only the newest 10,000 emails of a folder.
-  Older ones cannot be synced; a folder where that cuts into the period above says
-  so (`history.stopped` is `server`).
+  Older ones cannot be synced from their normal server, `imap.mail.yahoo.com`; a
+  folder where that cuts into the period above says so (`history.stopped` is
+  `server`). Yahoo's `export.imap.mail.yahoo.com` reportedly shows up to 100,000;
+  we have not tested it.
 - **A folder the server renumbers** (its UIDVALIDITY changes, as when a folder is
   deleted and recreated) is synced again from scratch. An email id issued before
   that answers "list the folder again" rather than returning a different message.
