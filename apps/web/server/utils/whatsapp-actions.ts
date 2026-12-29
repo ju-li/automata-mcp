@@ -140,7 +140,7 @@ export async function quotedMessageIn(jid: string, messageId: string): Promise<Q
   if (!CHAT_JID_PATTERN.test(jid)) {
     throw createError({
       statusCode: 400,
-      message: 'To quote a message, pass the chat\'s full `jid` from read-messages as `number`, not a phone number. Nothing was sent.',
+      message: 'To quote a message, pass the chat\'s full `jid` as `number`, exactly as read-messages, search-messages or list-chats returned it, not a bare phone number. Nothing was sent.',
     })
   }
   const { instance, scope } = useMcpAuth()
