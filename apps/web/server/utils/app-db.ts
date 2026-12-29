@@ -476,8 +476,8 @@ export interface AppInstance {
    */
   connect_hold_until?: string
   /**
-   * WhatsApp only: when the daily online pulse last took this account, and since
-   * when it has been shown online (set only during a pulse). Written only by
+   * WhatsApp only: when the daily online pulse last showed this account online,
+   * and since when it has been online (set only during a pulse). Written only by
    * online-pulse.ts.
    */
   online_pulse_at?: string

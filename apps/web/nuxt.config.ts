@@ -92,9 +92,12 @@ export default defineNuxtConfig({
       // Expired OAuth codes and tokens, dead grants. Idempotent, replicas fine.
       '41 4 * * *': ['oauth:prune'],
       // WhatsApp connections never paired within an hour (leased per row), and
-      // upload links an hour past expiry (idempotent), and the daily online
-      // pulse (off by default, claimed per row). Replicas are fine.
-      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune', 'instances:online-pulse'],
+      // upload links an hour past expiry (idempotent). Replicas are fine.
+      // Also accounts an interrupted online pulse left online.
+      '*/10 * * * *': ['instances:reap-unpaired', 'uploads:prune', 'instances:finish-online-pulse'],
+      // Every linked WhatsApp account online for a second, ten at a time.
+      // Claimed per row, so replicas are fine.
+      '0 0 * * *': ['instances:online-pulse'],
     },
   },
 
@@ -141,6 +144,9 @@ export default defineNuxtConfig({
     // empty sends no operator mail. On the hosted offering, setting it is what
     // lets the customer-facing wording say the fix is on us. See alerts.ts.
     opsAlertEmail: '',
+    // Lets whoever runs this deployment call /api/ops/* with it as a bearer
+    // token (32+ characters). Empty = those routes answer 404. See ops-auth.ts.
+    opsKey: '',
 
     // The *default* Evolution server, used by any WhatsApp connection that did
     // not bring its own. Optional: with these unset the app still runs, and the
@@ -174,10 +180,6 @@ export default defineNuxtConfig({
     // disagreement with Evolution's report; `use` lets the report decide. See
     // server/utils/evolution-health.ts and ju-li/automata-mcp#306.
     evolutionHealth: 'compare',
-    // Show linked WhatsApp accounts as online for a second once a day, so
-    // WhatsApp may not log them out as inactive: `off` (default), `on`, or
-    // connection ids separated by commas. See server/utils/online-pulse.ts.
-    whatsappOnlinePulse: 'off',
 
     // The *default* Telegram bridge (apps/telegram-bridge), for Telegram
     // connections that did not bring their own. Optional, like Evolution's.

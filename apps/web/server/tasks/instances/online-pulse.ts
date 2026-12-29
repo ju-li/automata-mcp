@@ -1,19 +1,17 @@
 /**
- * Ten-minute pass showing each due WhatsApp account as online for a few
- * seconds, once a day. Off by default. See server/utils/online-pulse.ts.
+ * Midnight UTC: show every linked WhatsApp account as online for a second, so
+ * WhatsApp doesn't log it out as inactive. See server/utils/online-pulse.ts.
  *
  * Safe on several replicas: each account is claimed before it is touched.
  */
 export default defineTask({
   meta: {
     name: 'instances:online-pulse',
-    description: 'Briefly show linked WhatsApp accounts as online once a day, when enabled',
+    description: 'Show every linked WhatsApp account as online for a second',
   },
   async run() {
     const result = await pulseOnlinePresence()
-    if (result.pulsed || result.skipped || result.failed) {
-      console.info(`[online-pulse] ${result.pulsed} connection(s) shown online, ${result.skipped} skipped, ${result.failed} failed`)
-    }
+    console.info(`[online-pulse] done: ${result.pulsed} connection(s) shown online, ${result.skipped} skipped, ${result.failed} failed`)
     return { result }
   },
 })

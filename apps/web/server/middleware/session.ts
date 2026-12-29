@@ -12,6 +12,9 @@ export default defineEventHandler(async (event) => {
   // Webhooks authenticate with a shared secret, not a cookie.
   if (event.path.startsWith('/api/webhook/')) return
 
+  // The operator's routes take NUXT_OPS_KEY, never a cookie (ops-auth.ts).
+  if (event.path.startsWith('/api/ops/')) return
+
   // OAuth's machine endpoints and public documents: the client authenticates
   // with a code, refresh token or nothing, never a cookie. Only the consent page
   // (`/oauth/authorize`) and `/api/oauth/*` are session surfaces.

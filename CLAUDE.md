@@ -71,7 +71,7 @@ pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dim
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
 pnpm test:jid         # WhatsApp read/search/media-download refuse a bare number as jid (node --test)
 pnpm test:lid-links   # WhatsApp LID ↔ phone links: rows + fork mapping pooled, 1:1 both ways (node --test)
-pnpm test:online-pulse    # daily online pulse: setting, once a day, never left online; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
+pnpm test:online-pulse    # daily online pulse: batches of ten, never left online, operator key; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:pairing-number  # phone number for a WhatsApp pairing code: formatting dropped, nothing guessed; refusal wording (node --test)
 pnpm test:whatsapp-logout # why WhatsApp ended a session, from Evolution's stored close (node --test)
 pnpm test:group-lookup    # what a failed WhatsApp group lookup says, both Evolution answer shapes (node --test)
@@ -484,9 +484,11 @@ Rules easy to undo:
 - **Only via `deleteInstance()`**; no admin key for its server → kept, logged (deleting row would orphan QR churn). Bring-your-own servers included. Telegram excluded (unlinked session holds nothing).
 - **Leased per row** (`reap_lease_until`, conditional UPDATE) — replica-safe. Outbox `connection.deleted` with `reason: 'unpaired_expired'` in row delete's transaction (`deleteInstance`'s `event` option; user delete passes `reason: 'user'`).
 
-## Daily online pulse (WhatsApp, off by default)
+## Daily online pulse (WhatsApp)
 
-`server/utils/online-pulse.ts`, task `instances:online-pulse`, `NUXT_WHATSAPP_ONLINE_PULSE` = `off` | `on` | connection ids (unreadable = off + log). Shows account online ~1 s once a day, against WhatsApp's "Logging out today" inactivity warning — cause unconfirmed, keep off by default until seen working. Never leave account online (mutes phone's notifications): `online_since` stored before, cleared only once offline accepted or socket not open, leftovers finished by later run even when setting off. `alwaysOnline` accounts skipped. Never calls `connect`. Not automatic for a connection → managers get **Ping Online** under Manage (`OnlinePulse.vue`, `POST /api/instances/:id/online-pulse`, `pulseOnlineNow`): same claim column, 1/min.
+`server/utils/online-pulse.ts`, task `instances:online-pulse`, midnight UTC: every linked account online 1 s, then offline — else WhatsApp logs device out as inactive after 30 days, daily use or not ("Logging out today" warning; 1 s cleared it on real account 2026-12-29). Rules easy to undo: **never leave account online** (mutes phone's notifications) — `online_since` stored before, cleared only once offline accepted or socket not open, leftovers ended by `instances:finish-online-pulse` every 10 min; batches of 10 with pause, never all at once; claimed per row (`online_pulse_at`, 1 h; handed back on skip/failure); `alwaysOnline` accounts skipped; never calls `connect`.
+
+**`/api/ops/*` = deployment's operator, never org admin** (every customer is one): `requireOperator` (`ops-auth.ts`), bearer `NUXT_OPS_KEY`, ≥ 32 chars, unset = 404, cookies never parsed there. `POST /api/ops/online-pulse` starts same task now (202, result in log).
 
 ## Organizations and roles
 

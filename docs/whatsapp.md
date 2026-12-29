@@ -1288,34 +1288,36 @@ app cannot read. Evolution not answering at all is `unknown`, as before.
 ## Daily online pulse
 
 WhatsApp [logs linked devices out after 30 days of inactivity](https://faq.whatsapp.com/378279804439436)
-and can warn on the phone first: "Logging out today. Open WhatsApp for Web on
-this device to stay logged in." That warning has been seen on connections in
-daily use. A connection never shows as online, so WhatsApp may be counting it as
-unused. That is a guess: WhatsApp does not say what counts as activity.
+and warns on the phone first: "Logging out today. Open WhatsApp for Web on this
+device to stay logged in." It does that to connections in daily use too, because
+a connection never shows as online. One second online made the warning go away on
+a real account.
 
-`NUXT_WHATSAPP_ONLINE_PULSE` (`WHATSAPP_ONLINE_PULSE` in the self-host compose
-`.env`) shows an account as online for about a second
-once a day, then offline again:
+So every day at midnight UTC, each linked account is shown online for a second,
+then offline again: ten accounts at a time, two seconds between batches. There is
+nothing to turn on.
 
-| Value | Meaning |
-|---|---|
-| `off` | Default. |
-| connection ids, separated by commas | Only these. The id is in the address of the connection's page. |
-| `on` | Every linked connection, bring-your-own Evolution servers included. |
-
-Where it is not automatic, whoever manages the connection can do it once: **Ping
-Online**, under Manage on the connection's page, at most once a minute.
-
-Try it on a spare number first. What it changes for that account:
-
-- Contacts allowed to see "last seen" and "online" can see it, at any hour.
+- Contacts allowed to see "last seen" and "online" can see it.
 - The phone may stay silent for a message arriving in that second. An account
-  left online by a crash or a failed request is taken offline by a later run,
-  usually within about ten minutes.
+  left online by a crash or a failed request is taken offline by a pass every
+  ten minutes.
+- Skipped: accounts not connected at that moment, and those set to
+  `alwaysOnline` in Evolution.
 
-An account set to `alwaysOnline` in Evolution, or not connected, is skipped.
-`app.instances.online_pulse_at` says when an account was last taken; each run
-that did something logs one `[online-pulse]` line.
+Each run ends with one `[online-pulse] done` log line.
+
+**Running it now.** Set `NUXT_OPS_KEY` on the web service (`OPS_KEY` in the
+self-host compose `.env`) to a generated key, `openssl rand -hex 32`, and restart.
+Then:
+
+```bash
+curl -X POST https://<your app>/api/ops/online-pulse -H "Authorization: Bearer $NUXT_OPS_KEY"
+```
+
+It answers at once with how many connections are due and works through them in
+the background. Accounts already done in the last hour are left out, so running
+it again only retries the ones that were skipped or failed. Without a key the
+address answers 404.
 
 ## Pairing with a phone-number code
 

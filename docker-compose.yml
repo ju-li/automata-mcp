@@ -72,9 +72,6 @@ services:
       NUXT_EVOLUTION_ADMIN_KEY: ${EVOLUTION_API_KEY:?set EVOLUTION_API_KEY in .env}
       NUXT_EVOLUTION_DATABASE_URL: *database-url
       NUXT_WEBHOOK_URL: http://web:3000/api/webhook/evolution
-      # Experimental, off unless set: `on`, or connection ids separated by
-      # commas. See docs/whatsapp.md "Daily online pulse".
-      NUXT_WHATSAPP_ONLINE_PULSE: ${WHATSAPP_ONLINE_PULSE:-off}
 
       # Telegram. Same: harmless without the telegram profile.
       NUXT_TELEGRAM_URL: http://telegram-bridge:8095
@@ -95,6 +92,9 @@ services:
       # Where reconnect loops and stuck sessions on this deployment's
       # Evolution are reported.
       NUXT_OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
+      # Bearer key for /api/ops/*; empty = off. See docs/whatsapp.md "Daily
+      # online pulse".
+      NUXT_OPS_KEY: ${OPS_KEY:-}
       # Banner on every page while set (outages, maintenance). Plain text.
       NUXT_PUBLIC_STATUS_NOTE: ${STATUS_NOTE:-}
 

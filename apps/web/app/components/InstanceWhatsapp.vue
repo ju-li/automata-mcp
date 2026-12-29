@@ -69,8 +69,6 @@ interface StatusResponse {
    * imported or is still arriving. Absent = unknown. Decided by the server.
    */
   fullHistoryImported?: boolean
-  /** The daily online pulse covers this connection, so no button for it. Decided by the server. */
-  onlinePulseAutomatic?: boolean
 }
 
 interface QrResponse {
@@ -1098,12 +1096,6 @@ const importHistory = () => backToPairing(
             nothing can send or receive until the scan completes. Repeatedly
             linking and unlinking a number risks it being banned by WhatsApp.
           </ConfirmAction>
-
-          <OnlinePulse
-            v-if="connected && data?.onlinePulseAutomatic === false"
-            :id="id"
-            :disabled="flapping || socketStuck"
-          />
 
           <AssignConnectionDialog :id="id" kind="whatsapp" />
 
