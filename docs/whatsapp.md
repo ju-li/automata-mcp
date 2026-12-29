@@ -1294,7 +1294,7 @@ daily use. A connection never shows as online, so WhatsApp may be counting it as
 unused. That is a guess: WhatsApp does not say what counts as activity.
 
 `NUXT_WHATSAPP_ONLINE_PULSE` (`WHATSAPP_ONLINE_PULSE` in the self-host compose
-`.env`) shows an account as online for about 10 seconds
+`.env`) shows an account as online for about a second
 once a day, then offline again:
 
 | Value | Meaning |
@@ -1309,7 +1309,7 @@ Online**, under Manage on the connection's page, at most once a minute.
 Try it on a spare number first. What it changes for that account:
 
 - Contacts allowed to see "last seen" and "online" can see it, at any hour.
-- The phone may stay silent for a message arriving in those seconds. An account
+- The phone may stay silent for a message arriving in that second. An account
   left online by a crash or a failed request is taken offline by a later run,
   usually within about ten minutes.
 

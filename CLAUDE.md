@@ -486,7 +486,7 @@ Rules easy to undo:
 
 ## Daily online pulse (WhatsApp, off by default)
 
-`server/utils/online-pulse.ts`, task `instances:online-pulse`, `NUXT_WHATSAPP_ONLINE_PULSE` = `off` | `on` | connection ids (unreadable = off + log). Shows account online ~10 s once a day, against WhatsApp's "Logging out today" inactivity warning — cause unconfirmed, keep off by default until seen working. Never leave account online (mutes phone's notifications): `online_since` stored before, cleared only once offline accepted or socket not open, leftovers finished by later run even when setting off. `alwaysOnline` accounts skipped. Never calls `connect`. Not automatic for a connection → managers get **Ping Online** under Manage (`OnlinePulse.vue`, `POST /api/instances/:id/online-pulse`, `pulseOnlineNow`): same claim column, 1/min.
+`server/utils/online-pulse.ts`, task `instances:online-pulse`, `NUXT_WHATSAPP_ONLINE_PULSE` = `off` | `on` | connection ids (unreadable = off + log). Shows account online ~1 s once a day, against WhatsApp's "Logging out today" inactivity warning — cause unconfirmed, keep off by default until seen working. Never leave account online (mutes phone's notifications): `online_since` stored before, cleared only once offline accepted or socket not open, leftovers finished by later run even when setting off. `alwaysOnline` accounts skipped. Never calls `connect`. Not automatic for a connection → managers get **Ping Online** under Manage (`OnlinePulse.vue`, `POST /api/instances/:id/online-pulse`, `pulseOnlineNow`): same claim column, 1/min.
 
 ## Organizations and roles
 

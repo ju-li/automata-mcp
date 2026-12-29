@@ -3,7 +3,7 @@ import { Loader2Icon } from '@lucide/vue'
 
 /**
  * For someone whose phone warns that this linked device is about to be logged
- * out as inactive: shows the account online for a few seconds. Rendered only
+ * out as inactive: shows the account online for a second. Rendered only
  * while the deployment doesn't already do it daily for this connection.
  */
 const props = defineProps<{ id: string, disabled?: boolean }>()
@@ -22,7 +22,7 @@ function goOnline() {
   <Button
     variant="outline"
     :disabled="busy || disabled"
-    title="Shows this account as online for about 10 seconds. May help if WhatsApp warns it is logging this device out."
+    title="Shows this account as online for about a second. May help if WhatsApp warns it is logging this device out."
     @click="goOnline"
   >
     <Loader2Icon v-if="busy" class="size-4 animate-spin" />

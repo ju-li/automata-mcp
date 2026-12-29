@@ -174,7 +174,7 @@ export default defineNuxtConfig({
     // disagreement with Evolution's report; `use` lets the report decide. See
     // server/utils/evolution-health.ts and ju-li/automata-mcp#306.
     evolutionHealth: 'compare',
-    // Show linked WhatsApp accounts as online for a few seconds once a day, so
+    // Show linked WhatsApp accounts as online for a second once a day, so
     // WhatsApp may not log them out as inactive: `off` (default), `on`, or
     // connection ids separated by commas. See server/utils/online-pulse.ts.
     whatsappOnlinePulse: 'off',

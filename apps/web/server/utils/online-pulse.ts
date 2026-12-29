@@ -2,7 +2,7 @@ import type { AppInstance } from './app-db'
 import { assertNever } from '#shared/connection'
 
 /**
- * Once a day, show a linked WhatsApp account as online for a few seconds, then
+ * Once a day, show a linked WhatsApp account as online for a second, then
  * offline again. Registered as the `instances:online-pulse` task; off unless
  * `NUXT_WHATSAPP_ONLINE_PULSE` says otherwise (online-pulse-rules.ts). Where it
  * is off, a manager can do it once from the dashboard (`pulseOnlineNow`).
@@ -32,7 +32,7 @@ import { assertNever } from '#shared/connection'
 const PULSE_EVERY_HOURS = 24
 /** After a skip or a failure. */
 const RETRY_AFTER_HOURS = 1
-export const ONLINE_MS = 10_000
+export const ONLINE_MS = 1_000
 /** Longer than a pulse still running can take (`CONNECTION_WORK_DEADLINE_MS`). */
 const UNFINISHED_AFTER_SECS = 120
 /** Per run, so the first day is spread out. The rest wait ten minutes. */
