@@ -306,6 +306,22 @@ the bridge's `GET /sessions/:id/media`.
 - **Needs a bridge from this release or later.** An older bridge has no media
   route; the tool then says the bridge is too old (503) rather than "not found".
 
+## Replying to a message
+
+`send-telegram-message` takes `replyToMessageId`, the `id` of a message in the
+same chat, and Telegram shows the reply with that message quoted above it. When
+reading, `read-telegram-messages` puts `replyTo` on a reply: the `id` of the
+message it answers, which may be on an older page.
+
+- **Refused, and nothing is sent:** an `id` that is not a synced message of that
+  chat, and a deleted message.
+- **Forum topics:** the reply goes to the topic of the message it answers. An
+  ordinary message in a topic carries `topicId` and no `replyTo`.
+- **No `replyTo`** on a reply to a message in another chat.
+- Text only. Files and polls can't be sent as a reply.
+- **Needs a bridge from this release or later.** With an older bridge the tool
+  says the bridge is too old (503) and sends nothing; ordinary sends still work.
+
 ## Sending files
 
 `send-telegram-media` sends 1–5 photos or documents to one chat, in the order

@@ -178,6 +178,8 @@ export const TELEGRAM_INSTRUCTIONS = [
   'Secret chats are never visible to this connector.',
   '`send-telegram-message` sends plain text exactly as written — formatting marks are not',
   'interpreted — and cannot be undone from here. Confirm with the user before sending.',
+  'To answer one particular message, pass its `id` as `replyToMessageId`: Telegram quotes it above the',
+  'reply. In `read-telegram-messages`, `replyTo` is the `id` of the message a reply answers.',
   '`send-telegram-media` sends up to 5 photos or documents in the order given, each from a public',
   '`fileUrl`, from `fileBase64`, or from an `uploadId` (`create-upload-link` gives the user a link to',
   'upload a file from their device); a caption is limited to 1024 characters. If a later file fails,',

@@ -7,7 +7,9 @@ export type BridgeSent = {
   /** Null when Telegram took the message but the bridge couldn't learn its id. */
   messageId: number | null
   date: string
-  /** Only with a null `messageId`: says that it was sent all the same. */
+  /** On a reply: the message it answers, once Telegram confirmed it as one. */
+  replyTo?: number
+  /** What Telegram did not confirm (the id, or the reply). It was sent all the same. */
   note?: string
 }
 
@@ -18,5 +20,15 @@ export function withSentNote(sent: BridgeSent): BridgeSent {
     ...sent,
     messageId: null,
     note: 'Sent, but Telegram did not confirm the message id. Do not send it again.',
+  }
+}
+
+/** `withSentNote` for a reply: also names a reply Telegram did not confirm as one. */
+export function withReplyNote(sent: BridgeSent): BridgeSent {
+  const noted = withSentNote(sent)
+  if (noted.note || noted.replyTo) return noted
+  return {
+    ...noted,
+    note: 'The message was sent, but Telegram did not confirm it as a reply, so it may show as an ordinary message. Do not resend it.',
   }
 }

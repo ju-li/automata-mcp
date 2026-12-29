@@ -103,6 +103,8 @@ const sendBody = z.object({
   text: z.string().min(1).max(4096),
 })
 
+const sendReplyBody = sendBody.extend({ replyToMessageId: z.number().int().positive().max(2 ** 31 - 1) })
+
 // Telegram's poll limits, re-checked here: the app validates too, but the
 // bridge is the last thing before Telegram and other callers may not.
 const sendPollBody = z.object({
@@ -259,6 +261,15 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       handle: async ({ id, body }) => {
         const { chatId, text } = parse(sendBody, body)
         return { status: 200, body: await manager.send(id, chatId, text) }
+      },
+    },
+    {
+      // Its own route, not a field on `/send`: a bridge without it would drop
+      // the unknown field and send an ordinary message. A 404 sends nothing.
+      label: 'POST /sessions/:id/send-reply', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-reply$/, access: 'session', needsTelegram: true,
+      handle: async ({ id, body }) => {
+        const { chatId, text, replyToMessageId } = parse(sendReplyBody, body)
+        return { status: 200, body: await manager.sendReply(id, chatId, text, replyToMessageId) }
       },
     },
     {

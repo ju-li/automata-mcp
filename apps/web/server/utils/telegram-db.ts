@@ -1184,7 +1184,9 @@ function toMessage(row: MessageDbRow): TelegramMessage {
     ...(row.text !== null && { text: row.text }),
     ...(row.media_type && { media: row.media_type }),
     ...fileDetails(row.media_info),
-    ...(row.reply_to_id && { replyTo: Number(row.reply_to_id) }),
+    // Telegram marks every message in a forum topic as a reply to the topic
+    // itself; only an id other than the topic's is a message someone answered.
+    ...(row.reply_to_id && row.reply_to_id !== row.topic_id && { replyTo: Number(row.reply_to_id) }),
     ...(row.topic_id && { topicId: Number(row.topic_id) }),
     ...(forward && {
       forwardedFrom: {

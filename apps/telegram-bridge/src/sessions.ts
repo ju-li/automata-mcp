@@ -673,6 +673,16 @@ export class SessionManager {
     return this.sendTo(id, chatId, (client, peer) => client.sendMessage(peer, { message: text, parseMode: false }))
   }
 
+  /** `send`, as a reply to a synced message of the same chat. */
+  async sendReply(id: string, chatId: string, text: string, replyToMessageId: number): Promise<SentAnswer> {
+    return this.sendTo(
+      id,
+      chatId,
+      (client, peer, replyTo) => client.sendMessage(peer, { message: text, parseMode: false, replyTo }),
+      replyToMessageId,
+    )
+  }
+
   /**
    * One photo with an optional caption. The bytes were checked by the app
    * (JPEG or PNG, size-capped); the file name's extension is what makes
@@ -743,11 +753,18 @@ export class SessionManager {
     }))
   }
 
-  /** Resolve a known chat to a peer, run one send, store the sent message. */
+  /**
+   * Resolve a known chat to a peer, run one send, store the sent message.
+   *
+   * `replyToMessageId` is looked up in **this chat's** synced messages first:
+   * private chats and basic groups share one id counter per account, so an id
+   * alone could name a message in another chat.
+   */
   private async sendTo(
     id: string,
     chatId: string,
-    sendWith: (client: TelegramClient, peer: Api.TypeInputPeer) => Promise<Api.Message | undefined>,
+    sendWith: (client: TelegramClient, peer: Api.TypeInputPeer, replyTo?: Api.InputReplyToMessage) => Promise<Api.Message | undefined>,
+    replyToMessageId?: number,
   ): Promise<SentAnswer> {
     await this.row(id)
     const rt = this.runtime(id)
@@ -759,15 +776,37 @@ export class SessionManager {
       throw new HttpError(409, `This group was upgraded to a supergroup. Send to ${chat.migrated_to} instead.`)
     }
 
+    let replyTo: Api.InputReplyToMessage | undefined
+    if (replyToMessageId !== undefined) {
+      const target = await store.replyTarget(chatId, replyToMessageId)
+      if (!target) {
+        throw new HttpError(404, `No synced message with id ${replyToMessageId} in this chat. Nothing was sent.`, 'message_not_found')
+      }
+      if (target.deleted) throw new HttpError(422, 'That message was deleted, so it cannot be replied to. Nothing was sent.')
+      // Telegram wants the topic too, for a reply in a forum topic.
+      replyTo = new Api.InputReplyToMessage({
+        replyToMsgId: replyToMessageId,
+        ...(target.topicId !== null && { topMsgId: target.topicId }),
+      })
+    }
+
     // A minute early, for a clock that disagrees with Telegram's.
     const since = Date.now() - 60_000
     // Undefined when teleproto can't map Telegram's reply back to the message (#471).
     let message: Api.Message | undefined
     try {
-      message = await sendWith(client, peer)
+      message = await sendWith(client, peer, replyTo)
     }
     catch (error) {
       throw toHttpError(error)
+    }
+    if (message && replyTo && !message.replyTo && !(message.peerId instanceof Api.PeerChannel)) {
+      // In private chats and basic groups Telegram's answer to a send can be its
+      // short form (id and date only), so the message teleproto builds from it
+      // has no reply header. Without this it is stored as no reply at all. In a
+      // supergroup the answer is the whole message: a missing header there means
+      // the reply was dropped.
+      message.replyTo = new Api.MessageReplyHeader({ replyToMsgId: replyTo.replyToMsgId })
     }
     if (message) {
       await rt.sync?.saveMessages([message])
@@ -778,7 +817,10 @@ export class SessionManager {
       // wait for this nor fail with it.
       void rt.sync?.refetchSince(chatId, peer, since).catch(() => {})
     }
-    return sentAnswer(chatId, message)
+    // Compared, not just present: in a forum topic every message has a header, naming the topic.
+    const header = message?.replyTo
+    const confirmed = header instanceof Api.MessageReplyHeader && header.replyToMsgId === replyToMessageId
+    return sentAnswer(chatId, message, confirmed ? replyToMessageId : undefined)
   }
 
   /**

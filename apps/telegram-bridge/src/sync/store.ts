@@ -475,6 +475,14 @@ export class SyncStore {
     return row?.max ? Number(row.max) : await this.maxMessageId(chatId)
   }
 
+  /** The message a reply names, looked up inside its chat. */
+  async replyTarget(chatId: string, messageId: number): Promise<{ deleted: boolean, topicId: number | null } | undefined> {
+    const [row] = await this.sql<{ deleted: boolean, topic_id: string | null }[]>`
+      SELECT deleted_at IS NOT NULL AS deleted, topic_id::text AS topic_id FROM messages
+      WHERE session_id = ${this.sessionId} AND chat_id = ${chatId} AND message_id = ${messageId}`
+    return row && { deleted: row.deleted, topicId: row.topic_id === null ? null : Number(row.topic_id) }
+  }
+
   async chat(chatId: string): Promise<KnownChat | undefined> {
     const [row] = await this.sql<KnownChat[]>`
       SELECT chat_id, type, title, username, access_hash, migrated_to FROM chats

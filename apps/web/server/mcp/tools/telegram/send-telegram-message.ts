@@ -16,7 +16,7 @@ export default defineKindTool({
   name: 'send-telegram-message',
   kind: 'telegram',
   category: 'send',
-  summary: 'Sends a text message.',
+  summary: 'Sends a text message, or a reply to a specific message.',
   sends: true,
   title: 'Send Telegram message',
   description:
@@ -28,7 +28,9 @@ export default defineKindTool({
     + 'get-telegram-status first. Messages cannot be unsent from here. The account owner '
     + 'may have set a disclaimer line that is appended to every message automatically (and '
     + 'counts toward the 4096-character limit); when one was, the response names it in '
-    + '`disclaimerAppended`. Do not add a sign-off of your own.',
+    + '`disclaimerAppended`. Do not add a sign-off of your own. To answer one particular '
+    + 'message, pass its `id` as `replyToMessageId`: Telegram shows the reply with that '
+    + 'message quoted above it, so do not repeat its text. The response then carries `replyTo`.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -38,8 +40,10 @@ export default defineKindTool({
   inputSchema: {
     ...telegramRecipientSchema,
     text: z.string().min(1).max(TELEGRAM_MAX_TEXT).describe('Message text, sent exactly as written (Telegram\'s limit is 4096 characters)'),
+    replyToMessageId: z.number().int().positive().max(2 ** 31 - 1).optional()
+      .describe('The message to reply to: its `id` exactly as read-telegram-messages or search-telegram-messages returned it. It must be in the chat this is sent to.'),
   },
-  handler: async ({ chatId, username, text }) => {
+  handler: async ({ chatId, username, text, replyToMessageId }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     // Checked before anything is resolved or sent: refusing here names the cut
@@ -58,10 +62,13 @@ export default defineKindTool({
     const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'message')
 
     try {
-      const result = await bridge.send(target, body)
+      const result = replyToMessageId === undefined
+        ? await bridge.send(target, body)
+        : await bridge.sendReply(target, body, replyToMessageId)
       return { ...result, ...disclaimerField(sendDisclaimer) }
     }
     catch (error) {
+      if (replyToMessageId !== undefined) refuseIfBridgeTooOld(error, 'send replies', true)
       relayBridgeError(error, 'send the message')
     }
   },

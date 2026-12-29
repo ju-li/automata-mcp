@@ -208,7 +208,7 @@ Automata has 40 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `list-telegram-chats` | Synced chats in scope: private chats, groups, supergroups, channels |
 | | `read-telegram-messages` | One chat's messages, newest first, paged; a `cursor` to fetch only newer ones later |
 | | `search-telegram-messages` | Messages and captions containing every word of a query |
-| | `send-telegram-message` | Send plain text to a chat, @username or phone number (**write**) |
+| | `send-telegram-message` | Send plain text to a chat, @username or phone number, or as a reply quoting an earlier message (**write**) |
 | | `send-telegram-media` | Send up to 5 photos or documents (PDF, Office, text) with a caption (**write**) |
 | | `send-telegram-image` | Send one JPEG or PNG; kept for existing connectors, replaced by `send-telegram-media` (**write**) |
 | | `send-telegram-poll` | Send a poll, or a quiz that reveals the correct answer after voting (**write**) |
