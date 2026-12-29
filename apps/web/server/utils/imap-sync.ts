@@ -363,7 +363,7 @@ const PROBE_CANDIDATES = 10
  *
  * Never fails the run, and never makes a decided verdict undecided: a probe
  * that cannot tell (a dropped connection, too few usable messages) leaves a
- * `supported` or `unsupported` from before standing, and only moves the date,
+ * decided one from before standing, and only moves the date,
  * so a flaky run cannot switch a server's warning off. The probed words are
  * never logged — only the outcomes.
  */
@@ -373,7 +373,18 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
 
   try {
     const state = await mailSyncState(instance)
-    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) return
+    // Any synced folder above the server's message limit, not only the INBOX probed.
+    const limit = client.messageLimit || undefined
+    const [large] = limit
+      ? await sql`
+          SELECT 1 FROM app.mail_folders
+          WHERE instance_id = ${instance.id} AND synced AND server_messages > ${limit} LIMIT 1`
+      : []
+    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) {
+      // A folder outgrew the limit since the probe; what works is known already.
+      if (large && state?.bodySearch?.verdict === 'supported') await store('partial', state.bodySearch.form)
+      return
+    }
 
     let candidates: BodyProbeCandidate[] = []
     if (!client.capabilities.has('X-GM-EXT-1')) {
@@ -416,6 +427,7 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
     }
 
     const report = await probeBodySearch(client, candidates)
+    if (large && report.verdict === 'supported') report.verdict = 'partial'
     await store(report.verdict, report.form)
     console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
       + `${report.form ? ` (${report.form})` : ''}, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
@@ -437,9 +449,9 @@ async function recordBodySearch(instanceId: string, verdict: BodySearchVerdict, 
   const sql = await appDb()
   await sql`
     UPDATE app.mail_sync_state
-    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'partial', 'unsupported')
                            THEN body_search ELSE ${verdict}::text END,
-        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'partial', 'unsupported')
                                 THEN body_search_form ELSE ${form ?? null}::text END,
         body_search_checked_at = now()
     WHERE instance_id = ${instanceId}`

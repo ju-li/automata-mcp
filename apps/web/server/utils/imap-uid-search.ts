@@ -224,7 +224,7 @@ export function uidValidityOf(mailbox: { uidValidity?: bigint } | false | undefi
  * applying the UID range too: `SINCE` below the oldest synced UID answers
  * "none", which read as the end of the folder (#521). A search with no
  * criterion but UIDs is answered whole. So above the limit the sync reads each
- * message's date itself.
+ * message's date itself, and a search inside emails counts as `partial`.
  */
 export function aboveMessageLimit(client: Pick<ImapFlow, 'messageLimit'>, exists: number): boolean {
   return Boolean(client.messageLimit) && exists > Number(client.messageLimit)

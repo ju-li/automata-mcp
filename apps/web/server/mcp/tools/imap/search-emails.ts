@@ -96,7 +96,7 @@ export default defineKindTool({
           instance,
           folders.map(f => ({ path: f.path, uidvalidity: f.uidvalidity })),
           wanted,
-          probe?.verdict === 'supported' && probe.form === 'text' ? 'text' : 'body',
+          (probe?.verdict === 'supported' || probe?.verdict === 'partial') && probe.form === 'text' ? 'text' : 'body',
         )
       : undefined
 
@@ -136,6 +136,10 @@ export default defineKindTool({
             + 'other criteria only, not the text. Read them with read-email to check which contain it.'
         : undefined,
       coverage ? storedTextNote(coverage) : undefined,
+      body && probe?.verdict === 'partial'
+        ? 'This mail server may search the text of only the newest emails in a large folder, so older matches can be '
+          + 'missing: finding nothing does not mean there is no such email. Try from, to, subject or dates too.'
+        : undefined,
       hasMore ? incompleteMailNote('search-emails', page, Boolean(range.since)) : undefined,
       body?.skipped.length
         ? `The body search did not cover ${body.skipped.length} folder(s) (${body.skipped.join(', ')}): too many `
@@ -168,6 +172,7 @@ export default defineKindTool({
         bodySearch: {
           matching: body.gmail ? 'gmail' : 'server',
           searched: body.searched,
+          ...(probe?.verdict === 'partial' && { partial: true }),
           ...(body.skipped.length > 0 && { skipped: body.skipped }),
         },
       }),

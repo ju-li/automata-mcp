@@ -982,7 +982,9 @@ export async function probeBodySearch(client: ImapFlow, candidates: BodyProbeCan
       if (!word) continue
       outcomes.push(await judgeBodyProbe(search, candidate.uid, word, forms))
     }
-    return { ...bodySearchVerdict(outcomes), outcomes }
+    const judged = bodySearchVerdict(outcomes)
+    if (judged.verdict === 'supported' && mailbox && aboveMessageLimit(client, mailbox.exists)) judged.verdict = 'partial'
+    return { ...judged, outcomes }
   }
   finally {
     lock.release()

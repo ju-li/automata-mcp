@@ -311,3 +311,18 @@ test('a listing cut short deletes nothing the server still has, on any server', 
   assert.equal(uids.length, 19)
   assert.ok(!uids.includes(3))
 })
+
+test('a server that searches text is `partial` once a synced folder is above its limit', options, async () => {
+  const verdict = async () => (await sql`
+    SELECT body_search AS verdict, body_search_form AS form FROM app.mail_sync_state WHERE instance_id = ${instance.id}`)[0]
+  messageLimit = 10
+  put('INBOX', 1)
+  fill('Sent', 1, 5, 1)
+  await run()
+  assert.equal((await verdict()).verdict, 'supported')
+  // Not due for another probe; the folder alone changes it, the search that works stays known.
+  fill('Sent', 6, 10, 0.1)
+  await run()
+  await run()
+  assert.deepEqual({ ...await verdict() }, { verdict: 'partial', form: 'gmail' })
+})

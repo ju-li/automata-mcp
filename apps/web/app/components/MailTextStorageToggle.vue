@@ -7,6 +7,7 @@
 const props = defineProps<{
   enabled: boolean
   unsupported?: boolean
+  partial?: boolean
   limitBytes?: number
   orgBytes?: number
   disabled?: boolean
@@ -44,11 +45,12 @@ const emit = defineEmits<{ change: [enabled: boolean] }>()
           </p>
           <p v-else-if="props.enabled" class="text-sm text-muted-foreground">
             The stored text of this mailbox will be deleted. Your AI assistant will then search inside
-            emails with your mail server's own search.
+            emails with your mail server's own search{{ props.partial ? ', which may miss older ones' : '' }}.
           </p>
           <MailTextStorageInfo
             v-else
             :unsupported="props.unsupported"
+            :partial="props.partial"
             :limit-bytes="props.limitBytes"
             :org-bytes="props.orgBytes"
           />

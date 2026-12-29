@@ -1456,4 +1456,14 @@ export const APP_MIGRATIONS: AppMigration[] = [
         CHECK (backfill_stopped IN ('days', 'count', 'server'));
     `,
   },
+  {
+    name: '0048_imap_partial_body_search',
+    sql: /* sql */ `
+      -- 'partial': the server searches message text, but maybe only in a
+      -- folder's newest messages (Yahoo above its limit of 1,000).
+      ALTER TABLE app.mail_sync_state DROP CONSTRAINT mail_sync_state_body_search_check;
+      ALTER TABLE app.mail_sync_state ADD CONSTRAINT mail_sync_state_body_search_check
+        CHECK (body_search IN ('supported', 'partial', 'unsupported', 'unknown'));
+    `,
+  },
 ]

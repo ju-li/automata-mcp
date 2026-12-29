@@ -163,6 +163,7 @@ server is ignoring the search. The result:
 | `bodySearch` | Meaning | What `search-emails` does with `text` |
 |---|---|---|
 | `supported` | The server found the emails | Server search, as above (with `TEXT` where only that worked) |
+| `partial` | It found the emails, but announces a message limit that a synced folder is above (Yahoo, 1,000), so it may search only the newest emails there | Server search; the answer carries `bodySearch.partial: true` and a note that older matches can be missing |
 | `unsupported` | It found none of them, or ignored the search | **Not applied.** The other criteria still run, and the answer says `bodySearch.supported: false` and that the emails match only those; with no other criterion nothing is listed and the note says nothing was searched |
 | `unknown` | Not checked yet, or the check could not decide | Server search, as before |
 
@@ -170,20 +171,20 @@ Nothing from the checked emails is stored or logged — only the verdict. Gmail 
 `supported` without checking. The check runs first as the **Test connection**
 step right after a mailbox is added (in first-run setup and on **Add a
 connection**): it reads the newest INBOX emails live, so it answers in seconds,
-and when the server can't search inside emails it offers **Store email text on
+and when the server can't search inside emails, or only partly, it offers **Store email text on
 server** (below) before you connect an AI; when it can, the step moves straight
 on. The sync checks again every 30 days (a day after one that could not
 decide), whenever **Sync now** is pressed, and after the credentials change to
 another mailbox. `get-mailbox-status` reports the verdict, and the connection's
-page warns when it is `unsupported`.
+page warns when it is `unsupported` or `partial`.
 
 ### Searching inside emails: storing email text
 
 Where the server's own search is not good enough — it can't search at all
-(`unsupported` above), it matches oddly, or you want every folder searched the
+(`unsupported` above), it may miss older emails (`partial`), it matches oddly, or you want every folder searched the
 same way — a manager of the connection can turn on **Store email text on
 server** under **Manage** on its page (or in the Test connection step when the
-mailbox is added). The page's warning for an `unsupported` server carries the
+mailbox is added). The page's warning for an `unsupported` or `partial` server carries the
 same switch, so a manager can turn it on from the warning itself. While it is
 on, the storage used shows under Manage, with a link to Billing on the hosted
 service; the Billing page shows the organization's total against its plan's
