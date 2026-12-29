@@ -188,9 +188,16 @@ const localOrigin = computed(() => {
     <div v-if="agent === 'claude'" class="min-w-0 space-y-4">
       <div v-if="oauth" class="space-y-2">
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
-          <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Find and add more plugins</strong>.</li>
-          <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
+          <li>
+            Open
+            <a
+              href="https://claude.ai/plugins"
+              target="_blank"
+              rel="noopener"
+              class="font-medium underline underline-offset-4"
+            >claude.ai/plugins</a>, or <strong class="font-semibold">Plugins</strong> in Claude Desktop.
+          </li>
+          <li>Click <strong class="font-semibold">Add</strong> at the top right, then <strong class="font-semibold">Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
               Paste this as the <strong class="font-semibold">Server URL</strong>:
@@ -208,9 +215,16 @@ const localOrigin = computed(() => {
       <TokenFallback :collapsed="oauth" :open="known">
         <TokenOnceNotice v-if="known" />
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
-          <li>In Claude.ai or Claude Desktop, click your profile at the bottom left and choose <strong class="font-semibold">Settings</strong>.</li>
-          <li>Open <strong class="font-semibold">Plugins</strong> and click <strong class="font-semibold">Find and add more plugins</strong>.</li>
-          <li>Click <strong class="font-semibold">Add → Add custom connector</strong>.</li>
+          <li>
+            Open
+            <a
+              href="https://claude.ai/plugins"
+              target="_blank"
+              rel="noopener"
+              class="font-medium underline underline-offset-4"
+            >claude.ai/plugins</a>, or <strong class="font-semibold">Plugins</strong> in Claude Desktop.
+          </li>
+          <li>Click <strong class="font-semibold">Add</strong> at the top right, then <strong class="font-semibold">Add custom connector</strong>.</li>
           <li>
             <p class="mb-2">
               Paste this as the <strong class="font-semibold">Server URL</strong>. The token is
@@ -228,7 +242,7 @@ const localOrigin = computed(() => {
         <div class="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3">
           <p class="text-sm">
             <strong class="font-semibold">Claude offers Request headers?</strong> Then keep the
-            token out of the URL: paste this plain URL in step 4 instead,
+            token out of the URL: paste this plain URL in step 3 instead,
           </p>
           <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
           <p class="text-sm">
@@ -439,13 +453,14 @@ const localOrigin = computed(() => {
       <ol v-if="oauth" class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
         <li>
           <p class="mb-2">
-            Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
-            <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
-            <code class="font-mono">mcpServers</code> if the file already has servers.
+            Open <strong class="font-semibold">Settings → Customize → MCPs</strong> and click
+            <strong class="font-semibold">New MCP Server</strong> at the bottom, or open
+            <code class="font-mono">~/.cursor/mcp.json</code> yourself (<code class="font-mono">.cursor/mcp.json</code> for one
+            project). Add this, merging it into <code class="font-mono">mcpServers</code> if there are servers already:
           </p>
           <CopyableSnippet :value="cursorOAuthJson" wrap aria-label="Copy sign-in configuration" />
         </li>
-        <li>Open <strong class="font-semibold">Settings → MCP</strong> and click <strong class="font-semibold">Connect</strong> next to it.</li>
+        <li>Under <strong class="font-semibold">Settings → Customize → MCPs</strong>, click <strong class="font-semibold">Connect</strong> next to it.</li>
         <li>A page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
       </ol>
       <TokenFallback :collapsed="oauth" :open="known">
@@ -453,13 +468,14 @@ const localOrigin = computed(() => {
         <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
           <li>
             <p class="mb-2">
-              Add this to <code class="font-mono">~/.cursor/mcp.json</code>, or to
-              <code class="font-mono">.cursor/mcp.json</code> in one project. Merge it into
-              <code class="font-mono">mcpServers</code> if the file already has servers.
+              Open <strong class="font-semibold">Settings → Customize → MCPs</strong> and click
+              <strong class="font-semibold">New MCP Server</strong> at the bottom, or open
+              <code class="font-mono">~/.cursor/mcp.json</code> yourself (<code class="font-mono">.cursor/mcp.json</code> for one
+              project). Add this, merging it into <code class="font-mono">mcpServers</code> if there are servers already:
             </p>
             <TokenSnippet :value="cursorJson" wrap aria-label="Copy configuration" />
           </li>
-          <li>Open <strong class="font-semibold">Settings → MCP</strong> and check it is listed and turned on.</li>
+          <li>Under <strong class="font-semibold">Settings → Customize → MCPs</strong>, check it is listed and turned on.</li>
         </ol>
       </TokenFallback>
     </div>
