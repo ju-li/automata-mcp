@@ -29,7 +29,12 @@
  *   search text at all.
  */
 
-export type BodySearchVerdict = 'supported' | 'unsupported' | 'unknown'
+/**
+ * `partial` = `supported`, on a server whose message limit is below the size
+ * of a synced folder (`aboveMessageLimit`, Yahoo): it may search only the
+ * newest messages there. A probe asks about recent mail, so can't see that.
+ */
+export type BodySearchVerdict = 'supported' | 'partial' | 'unsupported' | 'unknown'
 export type BodySearchForm = 'body' | 'text' | 'gmail'
 /** The two IMAP search keys a probe tries, in this order. */
 export type BodyProbeForm = 'body' | 'text'
@@ -38,7 +43,7 @@ export type BodyProbeOutcome = BodyProbeForm | 'none'
 
 export interface BodySearchJudgement {
   verdict: BodySearchVerdict
-  /** Present with `supported`: the search to send. */
+  /** Present with `supported` and `partial`: the search to send. */
   form?: BodySearchForm
 }
 

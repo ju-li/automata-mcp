@@ -5,7 +5,7 @@ import { Loader2Icon } from '@lucide/vue'
  * Test connection, the step right after a mailbox is added — in setup
  * (welcome.vue) and on the new-connection page. Asks whether the mail server
  * searches inside emails (`POST /imap/test`). Searchable, or no way to tell
- * yet: `done` at once, on to connecting an AI. Not searchable: the warning,
+ * yet: `done` at once, on to connecting an AI. Not or only partly: the warning,
  * and the choice to store email text on our server (#331) before moving on.
  *
  * Runs in the browser only, and reads the sync's verdict first: a reload of
@@ -20,7 +20,7 @@ interface BodiesUsage {
   limitBytes?: number
 }
 
-const phase = ref<'checking' | 'unsupported' | 'failed'>('checking')
+const phase = ref<'checking' | 'unsupported' | 'partial' | 'failed'>('checking')
 const failure = ref('')
 const bodies = ref<BodiesUsage>()
 
@@ -29,23 +29,23 @@ async function check(force = false) {
   try {
     if (!force) {
       const mailbox = await $fetch<{
-        sync?: { bodySearch?: { verdict: 'supported' | 'unsupported' | 'unknown' } }
+        sync?: { bodySearch?: { verdict: 'supported' | 'partial' | 'unsupported' | 'unknown' } }
         bodies?: BodiesUsage
       }>(`/api/instances/${props.id}/imap`)
       bodies.value = mailbox.bodies
       const known = mailbox.sync?.bodySearch?.verdict
       if (mailbox.bodies?.enabled || known === 'supported') return emit('done')
-      if (known === 'unsupported') {
-        phase.value = 'unsupported'
+      if (known === 'unsupported' || known === 'partial') {
+        phase.value = known
         return
       }
     }
-    const result = await $fetch<{ verdict: 'supported' | 'unsupported' | 'unknown', bodies: BodiesUsage }>(
+    const result = await $fetch<{ verdict: 'supported' | 'partial' | 'unsupported' | 'unknown', bodies: BodiesUsage }>(
       `/api/instances/${props.id}/imap/test`,
       { method: 'POST' },
     )
     bodies.value = result.bodies
-    if (result.verdict === 'unsupported') phase.value = 'unsupported'
+    if (result.verdict === 'unsupported' || result.verdict === 'partial') phase.value = result.verdict
     else emit('done')
   }
   catch (error) {
@@ -86,10 +86,14 @@ async function storeText() {
     </CardContent>
   </Card>
 
-  <div v-else-if="phase === 'unsupported'" class="space-y-4">
-    <NoticeCard title="This mail server can't search inside emails">
+  <div v-else-if="phase === 'unsupported' || phase === 'partial'" class="space-y-4">
+    <NoticeCard :title="phase === 'partial' ? 'This mail server may miss older emails' : `This mail server can't search inside emails`">
       <template #description>
-        <p class="mt-1 text-sm text-muted-foreground">
+        <p v-if="phase === 'partial'" class="mt-1 text-sm text-muted-foreground">
+          In a large folder it may search inside only the newest emails, so your AI assistant can miss
+          older ones when it looks for what an email says.
+        </p>
+        <p v-else class="mt-1 text-sm text-muted-foreground">
           Your AI assistant can find emails by sender, recipient, subject and date, and read any of
           them in full, but it can't find an email by what it says.
         </p>

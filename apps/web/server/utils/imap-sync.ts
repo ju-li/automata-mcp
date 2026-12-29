@@ -87,6 +87,18 @@ const FLAG_BATCH_CHARS = 1024 * 1024
 const CONCURRENCY = 4
 /** A full UID listing to find expunged and skipped messages, every Nth run — and always when counts disagree. */
 const EXPUNGE_EVERY = 5
+/**
+ * On a folder whose dates have to be read message by message (`aboveMessageLimit`),
+ * how often one that is done is looked through again: about hourly.
+ */
+const DATE_RECHECK_EVERY = 30
+/** Messages whose dates are asked for in one FETCH. */
+const DATE_CHUNK = 500
+/**
+ * Yahoo shows IMAP clients the newest 10,000 messages of a folder and reports
+ * that as its size, so a folder of exactly this many may hold more.
+ */
+const YAHOO_VISIBLE_MAX = 10_000
 
 /**
  * After the Nth consecutive refused login, the scheduled sync waits this long
@@ -351,7 +363,7 @@ const PROBE_CANDIDATES = 10
  *
  * Never fails the run, and never makes a decided verdict undecided: a probe
  * that cannot tell (a dropped connection, too few usable messages) leaves a
- * `supported` or `unsupported` from before standing, and only moves the date,
+ * decided one from before standing, and only moves the date,
  * so a flaky run cannot switch a server's warning off. The probed words are
  * never logged — only the outcomes.
  */
@@ -361,7 +373,18 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
 
   try {
     const state = await mailSyncState(instance)
-    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) return
+    // Any synced folder above the server's message limit, not only the INBOX probed.
+    const limit = client.messageLimit || undefined
+    const [large] = limit
+      ? await sql`
+          SELECT 1 FROM app.mail_folders
+          WHERE instance_id = ${instance.id} AND synced AND server_messages > ${limit} LIMIT 1`
+      : []
+    if (!bodySearchDue(state?.bodySearch, Date.now(), force)) {
+      // A folder outgrew the limit since the probe; what works is known already.
+      if (large && state?.bodySearch?.verdict === 'supported') await store('partial', state.bodySearch.form)
+      return
+    }
 
     let candidates: BodyProbeCandidate[] = []
     if (!client.capabilities.has('X-GM-EXT-1')) {
@@ -404,6 +427,7 @@ async function checkBodySearch(instance: AppInstance, client: ImapFlow, force: b
     }
 
     const report = await probeBodySearch(client, candidates)
+    if (large && report.verdict === 'supported') report.verdict = 'partial'
     await store(report.verdict, report.form)
     console.info(`[imap-sync] connection ${instance.id}: body search ${report.verdict}`
       + `${report.form ? ` (${report.form})` : ''}, probed ${report.outcomes.length} message(s): ${report.outcomes.join(', ') || 'none'}`)
@@ -425,9 +449,9 @@ async function recordBodySearch(instanceId: string, verdict: BodySearchVerdict, 
   const sql = await appDb()
   await sql`
     UPDATE app.mail_sync_state
-    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+    SET body_search = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'partial', 'unsupported')
                            THEN body_search ELSE ${verdict}::text END,
-        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'unsupported')
+        body_search_form = CASE WHEN ${verdict}::text = 'unknown' AND body_search IN ('supported', 'partial', 'unsupported')
                                 THEN body_search_form ELSE ${form ?? null}::text END,
         body_search_checked_at = now()
     WHERE instance_id = ${instanceId}`
@@ -989,7 +1013,7 @@ function isSyncable(folder: ListResponse): boolean {
 /** What a run learned about a folder's history; absent fields are left as they were. */
 interface BackfillOutcome {
   complete?: boolean
-  stopped?: 'days' | 'count' | null
+  stopped?: 'days' | 'count' | 'server' | null
 }
 
 interface FolderStateRow {
@@ -999,6 +1023,8 @@ interface FolderStateRow {
   highest_modseq?: string
   /** How many messages the folder held at the end of the last run. */
   server_messages?: number
+  backfill_complete?: boolean
+  backfill_stopped?: 'days' | 'count' | 'server'
 }
 
 async function syncFolder(instance: AppInstance, client: ImapFlow, path: string, lease: Lease, deadline: number): Promise<void> {
@@ -1028,7 +1054,7 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
 
     const [stored] = await sql<FolderStateRow[]>`
       SELECT uidvalidity::text AS uidvalidity, last_uid::text AS last_uid, oldest_uid::text AS oldest_uid,
-             highest_modseq::text AS highest_modseq, server_messages
+             highest_modseq::text AS highest_modseq, server_messages, backfill_complete, backfill_stopped
       FROM app.mail_folders WHERE instance_id = ${instance.id} AND path = ${path}`
     let state: FolderStateRow = stored ?? { last_uid: '0' }
 
@@ -1049,12 +1075,22 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
     let lastUid = Number(state.last_uid)
     let oldestUid = state.oldest_uid === undefined ? undefined : Number(state.oldest_uid)
 
+    const readDates = aboveMessageLimit(client, mailbox.exists)
+    /** UIDs of mail inside or past the age limit, however this server has to be asked. */
+    const searchByDate = async (side: 'since' | 'before', from: number, to: number, enough: number): Promise<DatedUids> =>
+      readDates
+        ? uidsByOwnDate(client, mailbox.exists, side, cutoff, from, to, { enough, deadline })
+        : {
+            uids: await uidSearchWindowed(client, mailbox.exists, side === 'since' ? { since: cutoff } : { before: cutoff }, from, to, { descending: side === 'since', enough }),
+            whole: true,
+          }
+
     // ── first sight of this folder: the newest chunk inside the age limit ──
     const topUid = Number(mailbox.uidNext) - 1
     /** Messages found above `last_uid` this run. */
     let arrived = 0
     if (oldestUid === undefined) {
-      const recent = await uidSearchWindowed(client, mailbox.exists, { since: cutoff }, 1, topUid, { descending: true, enough: BACKFILL_CHUNK })
+      const { uids: recent } = await searchByDate('since', 1, topUid, BACKFILL_CHUNK)
       const newest = recent.sort((a, b) => b - a).slice(0, BACKFILL_CHUNK)
       await storeMessages(instance, client, path, uidvalidity, newest)
       lastUid = Math.max(newest[0] ?? 0, topUid, 0)
@@ -1092,10 +1128,12 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
     // landed under it, so look now. A deletion in the same two minutes hides
     // that, and so does a skip from before this check; the Nth run finds both.
     const grewBelow = state.server_messages !== undefined && mailbox.exists > state.server_messages + arrived
-    if ((grewBelow || lease.runs % EXPUNGE_EVERY === 0) && Date.now() < deadline) {
+    const compareEvery = readDates ? DATE_RECHECK_EVERY : EXPUNGE_EVERY
+    if ((grewBelow || lease.runs % compareEvery === 0) && Date.now() < deadline) {
       storedCount += await storeSkipped(instance, client, path, uidvalidity, {
         exists: mailbox.exists,
         cutoff,
+        readDates,
         range: { low: oldestUid, high: lastUid },
         room: limits.max - storedCount,
         deadline,
@@ -1110,15 +1148,28 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
     // UIDs. Reaching UID 1 therefore does not mean nothing older was skipped,
     // and a folder that said "complete" over a year of skipped mail would tell
     // the model there is no older mail when there is.
-    const finished = async (): Promise<BackfillOutcome> =>
-      (await uidSearchWindowed(client, mailbox.exists, { before: cutoff }, 1, topUid, { enough: 1 })).length
-        ? { complete: false, stopped: 'days' }
-        : { complete: true, stopped: null }
+    const finished = async (): Promise<BackfillOutcome> => {
+      const { uids, whole } = await searchByDate('before', 1, topUid, 1)
+      if (uids.length) return { complete: false, stopped: 'days' }
+      // Cut off before every date was read: nothing learned, asked again next run.
+      if (!whole) return {}
+      if (readDates && mailbox.exists === YAHOO_VISIBLE_MAX) return { complete: false, stopped: 'server' }
+      return { complete: true, stopped: null }
+    }
+
+    // Reading dates costs a FETCH per DATE_CHUNK messages, so a folder that is
+    // done is not walked again every run. Still walked now and then: one marked
+    // done from a cut-off date search (#521) is found that way and resumes.
+    const settled = readDates && lease.runs % DATE_RECHECK_EVERY !== 0
+      && (state.backfill_complete || state.backfill_stopped === 'days' || state.backfill_stopped === 'server')
 
     let backfill: BackfillOutcome = {}
-    if (oldestUid > 1 && Date.now() < deadline) {
-      const older = (await uidSearchWindowed(client, mailbox.exists, { since: cutoff }, 1, oldestUid - 1, { descending: true, enough: BACKFILL_CHUNK }))
-        .sort((a, b) => b - a)
+    if (settled) {
+      // Nothing to do this run.
+    }
+    else if (oldestUid > 1 && Date.now() < deadline) {
+      const { uids, whole } = await searchByDate('since', 1, oldestUid - 1, BACKFILL_CHUNK)
+      const older = uids.sort((a, b) => b - a)
       if (older.length && storedCount >= limits.max) {
         backfill = { complete: false, stopped: 'count' }
       }
@@ -1127,8 +1178,10 @@ async function syncFolder(instance: AppInstance, client: ImapFlow, path: string,
         await storeMessages(instance, client, path, uidvalidity, chunk)
         oldestUid = chunk[chunk.length - 1]!
         await save({ oldest_uid: oldestUid })
+        // Older mail was found, so whatever an earlier run concluded is off.
+        backfill = { complete: false, stopped: null }
       }
-      else {
+      else if (whole) {
         backfill = await finished()
       }
     }
@@ -1194,8 +1247,80 @@ async function uidSearchWindowed(
   return found
 }
 
+interface DatedUids {
+  uids: number[]
+  /** False when the deadline came before every message was looked at: an empty `uids` then proves nothing. */
+  whole: boolean
+}
+
+/**
+ * What `SINCE` / `BEFORE` would answer, decided from each message's own
+ * INTERNALDATE. Mail inside the limit is looked for from the highest UID down,
+ * mail past it from the lowest up, which is where each usually is.
+ */
+async function uidsByOwnDate(
+  client: ImapFlow,
+  exists: number,
+  side: 'since' | 'before',
+  cutoff: Date,
+  from: number,
+  to: number,
+  options: { enough: number, deadline: number },
+): Promise<DatedUids> {
+  const found: number[] = []
+  if (to < from) return { uids: found, whole: true }
+  const descending = side === 'since'
+  const size = exists <= SEARCH_UID_WINDOW ? to - from + 1 : SEARCH_UID_WINDOW
+  const windows = Math.ceil((to - from + 1) / size)
+  for (let i = 0; i < windows; i++) {
+    if (Date.now() > options.deadline) return { uids: found, whole: false }
+    const low = from + (descending ? windows - 1 - i : i) * size
+    const listed = await boundedUidSearch(client, {}, { low, high: Math.min(to, low + size - 1) })
+    if (descending) listed.reverse()
+    const picked = await pickByDate(client, listed, side, cutoff, { enough: options.enough - found.length, deadline: options.deadline })
+    for (const uid of picked.uids) found.push(uid)
+    if (!picked.whole) return { uids: found, whole: false }
+    if (found.length >= options.enough) break
+  }
+  return { uids: found, whole: true }
+}
+
+/**
+ * The first `enough` or so of `uids`, in their order, on one side of `cutoff`.
+ * A message whose date can't be read counts as recent: storing one too many
+ * beats leaving one out.
+ */
+async function pickByDate(
+  client: ImapFlow,
+  uids: number[],
+  side: 'since' | 'before',
+  cutoff: Date,
+  options: { enough: number, deadline: number },
+): Promise<DatedUids> {
+  const found: number[] = []
+  for (let i = 0; i < uids.length && found.length < options.enough; i += DATE_CHUNK) {
+    if (Date.now() > options.deadline) return { uids: found, whole: false }
+    const chunk = uids.slice(i, i + DATE_CHUNK)
+    // Only UIDs asked for are looked up, so what is held stays a chunk at most.
+    const asked = new Set(chunk)
+    const matching = new Set<number>()
+    for await (const message of client.fetch(chunk, { uid: true, internalDate: true }, { uid: true })) {
+      if (!asked.has(message.uid)) continue
+      const past = new Date(message.internalDate ?? NaN).getTime() < cutoff.getTime()
+      if (past === (side === 'before')) matching.add(message.uid)
+    }
+    for (const uid of chunk) if (matching.has(uid)) found.push(uid)
+  }
+  return { uids: found, whole: true }
+}
+
 /**
  * Delete the rows whose message the server no longer has; answers how many.
+ *
+ * A UID missing from the listing is only a suspect. It is then asked for by
+ * number, and its row goes only if the server returns nothing for it: a search
+ * answer that was cut short looks exactly like one where the rest was deleted
+ * (#521).
  *
  * One window at a time, each deleted before the next is asked for, so memory
  * holds one window's UIDs however large the folder is or claims to be. Windows
@@ -1216,17 +1341,33 @@ async function deleteExpunged(instance: AppInstance, client: ImapFlow, path: str
         GROUP BY uid / ${SEARCH_UID_WINDOW}::bigint ORDER BY min(uid)`
 
   let deleted = 0
+  let kept = 0
   for (const window of windows) {
     // No rows at all: `min` over nothing.
     if (window.low === undefined || window.high === undefined) continue
     const present = await boundedUidSearch(client, {}, { low: Number(window.low), high: Number(window.high) })
-    const result = await sql`
-      DELETE FROM app.mail_messages
+    const suspects = (await sql<Array<{ uid: string }>>`
+      SELECT uid::text AS uid FROM app.mail_messages
       WHERE instance_id = ${instance.id} AND folder_path = ${path}
         AND uid BETWEEN ${window.low}::bigint AND ${window.high}::bigint
-        AND NOT (uid = ANY(${present}::bigint[]))`
-    deleted += result.count
+        AND NOT (uid = ANY(${present}::bigint[]))
+      ORDER BY uid`).map(row => Number(row.uid))
+    for (let i = 0; i < suspects.length; i += DATE_CHUNK) {
+      const gone = new Set(suspects.slice(i, i + DATE_CHUNK))
+      // An empty folder has nothing to ask about.
+      if (exists > 0) {
+        for await (const message of client.fetch([...gone], { uid: true }, { uid: true })) {
+          if (gone.delete(message.uid)) kept++
+        }
+      }
+      if (!gone.size) continue
+      const result = await sql`
+        DELETE FROM app.mail_messages
+        WHERE instance_id = ${instance.id} AND folder_path = ${path} AND uid = ANY(${[...gone]}::bigint[])`
+      deleted += result.count
+    }
   }
+  if (kept) console.warn(`[imap-sync] connection ${instance.id}: the server's listing of a folder left out ${kept} message(s) it still has; kept them`)
   return deleted
 }
 
@@ -1254,9 +1395,9 @@ async function storeSkipped(
   client: ImapFlow,
   path: string,
   uidvalidity: string,
-  options: { exists: number, cutoff: Date, range: UidRange, room: number, deadline: number },
+  options: { exists: number, cutoff: Date, readDates: boolean, range: UidRange, room: number, deadline: number },
 ): Promise<number> {
-  const { exists, cutoff, range, deadline } = options
+  const { exists, cutoff, readDates, range, deadline } = options
   if (range.high < range.low) return 0
   const sql = await appDb()
   const windows = exists <= SEARCH_UID_WINDOW
@@ -1274,15 +1415,19 @@ async function storeSkipped(
   for (const window of windows) {
     if (left <= 0 || Date.now() > deadline) break
     if (window.high < window.low) continue
-    const present = await boundedUidSearch(client, { since: cutoff }, window)
+    const present = await boundedUidSearch(client, readDates ? {} : { since: cutoff }, window)
     if (!present.length) continue
-    const missing = await sql<Array<{ uid: string }>>`
+    // With dates to read, every missing one is a candidate until its date is known.
+    const candidates = (await sql<Array<{ uid: string }>>`
       SELECT p.uid::text AS uid FROM unnest(${present}::bigint[]) AS p(uid)
       WHERE NOT EXISTS (
         SELECT 1 FROM app.mail_messages m
         WHERE m.instance_id = ${instance.id} AND m.folder_path = ${path} AND m.uid = p.uid)
-      ORDER BY p.uid DESC LIMIT ${left}`
-    await storeMessages(instance, client, path, uidvalidity, missing.map(row => Number(row.uid)))
+      ORDER BY p.uid DESC LIMIT ${readDates ? present.length : left}`).map(row => Number(row.uid))
+    const missing = readDates
+      ? (await pickByDate(client, candidates, 'since', cutoff, { enough: left, deadline })).uids.slice(0, left)
+      : candidates
+    await storeMessages(instance, client, path, uidvalidity, missing)
     left -= missing.length
     asked += missing.length
   }

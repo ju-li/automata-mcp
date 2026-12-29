@@ -1446,4 +1446,24 @@ export const APP_MIGRATIONS: AppMigration[] = [
       ALTER TABLE app.instances ADD COLUMN online_since timestamptz;
     `,
   },
+  {
+    name: '0047_mail_server_limit',
+    sql: /* sql */ `
+      -- 'server': the mail server shows only part of the folder (Yahoo, the
+      -- newest 10,000), so older mail may exist that no client can reach (#521).
+      ALTER TABLE app.mail_folders DROP CONSTRAINT mail_folders_backfill_stopped_check;
+      ALTER TABLE app.mail_folders ADD CONSTRAINT mail_folders_backfill_stopped_check
+        CHECK (backfill_stopped IN ('days', 'count', 'server'));
+    `,
+  },
+  {
+    name: '0048_imap_partial_body_search',
+    sql: /* sql */ `
+      -- 'partial': the server searches message text, but maybe only in a
+      -- folder's newest messages (Yahoo above its limit of 1,000).
+      ALTER TABLE app.mail_sync_state DROP CONSTRAINT mail_sync_state_body_search_check;
+      ALTER TABLE app.mail_sync_state ADD CONSTRAINT mail_sync_state_body_search_check
+        CHECK (body_search IN ('supported', 'partial', 'unsupported', 'unknown'));
+    `,
+  },
 ]

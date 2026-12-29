@@ -7,6 +7,8 @@
 withDefaults(defineProps<{
   /** The sync found this server's own search ignores message text. */
   unsupported?: boolean
+  /** It may search only the newest emails of a large folder. */
+  partial?: boolean
   /** The organization's storage limit; absent = none (self-hosted). */
   limitBytes?: number
   /** What the organization already stores. */
@@ -22,6 +24,10 @@ withDefaults(defineProps<{
       <template v-if="unsupported">
         Your mail server can't search inside emails, so your AI assistant can't find an email by
         what it says.
+      </template>
+      <template v-else-if="partial">
+        Your mail server may search inside only the newest emails of a large folder, so your AI
+        assistant can miss older ones.
       </template>
       <template v-else>
         Right now your AI assistant searches inside emails with your mail server's own search.

@@ -38,7 +38,7 @@ interface MailFolderRow {
   syncedMessages: number
   unread: number
   lastSyncedAt?: string
-  history: { complete: boolean, stopped?: 'days' | 'count', oldestSyncedAt?: string }
+  history: { complete: boolean, stopped?: 'days' | 'count' | 'server', oldestSyncedAt?: string }
 }
 
 interface MailboxResponse {
@@ -47,7 +47,7 @@ interface MailboxResponse {
     lastSuccessAt?: string
     lastError?: string
     authFailed: boolean
-    bodySearch?: { verdict: 'supported' | 'unsupported' | 'unknown', checkedAt: string }
+    bodySearch?: { verdict: 'supported' | 'partial' | 'unsupported' | 'unknown', checkedAt: string }
   }
   folders: MailFolderRow[]
   limits: { days: number, max: number }
@@ -84,6 +84,8 @@ const totalSynced = computed(() => syncedFolders.value.reduce((sum, f) => sum + 
 const backfilling = computed(() => syncedFolders.value.some(f => !f.history.complete && !f.history.stopped))
 /** The sync found that this server's SEARCH never finds words in message text (#330). */
 const bodySearchUnsupported = computed(() => mailbox.value?.sync?.bodySearch?.verdict === 'unsupported')
+/** The server may search only the newest emails of a large folder (Yahoo). */
+const bodySearchPartial = computed(() => mailbox.value?.sync?.bodySearch?.verdict === 'partial')
 /** Email text storage (#331): on, `text` searches what is stored here and the server's search no longer matters. */
 const bodies = computed(() => mailbox.value?.bodies)
 const storingText = computed(() => bodies.value?.enabled ?? false)
@@ -119,6 +121,7 @@ function folderProgress(folder: MailFolderRow): string {
   if (folder.history.complete) return `${synced} synced`
   if (folder.history.stopped === 'days') return `${synced} synced · older than ${mailbox.value?.limits.days} days skipped`
   if (folder.history.stopped === 'count') return `${synced} synced · limit reached`
+  if (folder.history.stopped === 'server') return `${synced} synced · the mail server shows only the newest 10,000`
   const total = folder.serverMessages === undefined ? '' : ` of ~${folder.serverMessages.toLocaleString()}`
   return `${synced}${total} synced · syncing older mail`
 }
@@ -236,10 +239,17 @@ async function syncNow() {
       </CardContent>
     </Card>
 
-    <NoticeCard v-if="bodySearchUnsupported && !storingText" title="This mail server can't search inside emails">
+    <NoticeCard
+      v-if="(bodySearchUnsupported || bodySearchPartial) && !storingText"
+      :title="bodySearchPartial ? 'This mail server may miss older emails' : `This mail server can't search inside emails`"
+    >
       <template #description>
         <div class="mt-1 space-y-2">
-          <p class="text-sm text-muted-foreground">
+          <p v-if="bodySearchPartial" class="text-sm text-muted-foreground">
+            In a large folder your mail server may search inside only the newest emails, so your AI
+            assistant can miss older ones when it looks for what an email says.
+          </p>
+          <p v-else class="text-sm text-muted-foreground">
             Your mail server's search ignores the text of messages, so your AI assistant can't find an
             email by what it says. It can still find emails by sender, recipient, subject and date, and
             read any of them in full.
@@ -252,13 +262,14 @@ async function syncNow() {
           <template v-if="canManage">
             <p class="text-sm text-muted-foreground">
               <span class="font-medium text-foreground">Or store your email text here,</span> encrypted,
-              and your assistant can search inside your emails.
+              and your assistant can search inside {{ bodySearchPartial ? 'all your synced emails' : 'your emails' }}.
             </p>
             <!-- The same switch as under Manage, here where the problem is read. -->
             <MailTextStorageToggle
               v-if="bodies"
               :enabled="storingText"
-              unsupported
+              :unsupported="bodySearchUnsupported"
+              :partial="bodySearchPartial"
               :limit-bytes="bodies.limitBytes"
               :org-bytes="bodies.orgBytes"
               :disabled="busy"
@@ -378,6 +389,7 @@ async function syncNow() {
             v-if="bodies"
             :enabled="storingText"
             :unsupported="bodySearchUnsupported"
+            :partial="bodySearchPartial"
             :limit-bytes="bodies.limitBytes"
             :org-bytes="bodies.orgBytes"
             :disabled="busy"

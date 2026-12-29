@@ -30,6 +30,9 @@ async function connect(answer, completion = 'OK done', examine = '* OK [UIDVALID
         buffered = buffered.slice(end + 2)
         const command = rest.join(' ')
         let done = 'OK done'
+        // Yahoo's way: the limit is announced only once signed in (#521).
+        if (command === 'CAPABILITY') socket.write('* CAPABILITY IMAP4rev1 MESSAGELIMIT=1000\r\n')
+        if (command.startsWith('UID FETCH')) socket.write('* 1 FETCH (UID 7 INTERNALDATE "26-Feb-2020 01:18:01 +0000")\r\n')
         if (command.startsWith('LIST')) socket.write('* LIST () "/" INBOX\r\n')
         if (command.startsWith('EXAMINE')) {
           socket.write(`* 4294967295 EXISTS\r\n${examine}* OK [UIDNEXT 4294967295] x\r\n`)
@@ -159,4 +162,13 @@ test('uidValidityOf: the folder UIDVALIDITY, or undefined when the server sent n
   assert.equal(uidValidityOf(zero.client.mailbox), undefined)
   assert.equal(uidValidityOf(false), undefined)
   assert.equal(uidValidityOf(undefined), undefined)
+})
+
+test('what the sync reads dates by: the limit announced after login, and each message\'s INTERNALDATE (#521)', async () => {
+  const { client } = await connect(() => [])
+  assert.equal(client.messageLimit, 1000)
+  const rows = []
+  for await (const message of client.fetch([7], { uid: true, internalDate: true }, { uid: true })) rows.push(message)
+  assert.equal(rows[0].uid, 7)
+  assert.equal(new Date(rows[0].internalDate).toISOString(), '2020-02-26T01:18:01.000Z')
 })

@@ -78,8 +78,8 @@ export interface MailFolder {
   history: {
     /** The oldest message in the folder has been synced. */
     complete: boolean
-    /** Why it stopped short: the age limit or the count limit. */
-    stopped?: 'days' | 'count'
+    /** Why it stopped short: the age limit, the count limit, or the server showing no older mail. */
+    stopped?: 'days' | 'count' | 'server'
     oldestSyncedAt?: string
   }
   uidvalidity?: string
@@ -489,7 +489,7 @@ interface FolderDbRow {
   uidvalidity?: string
   server_messages?: number
   backfill_complete: boolean
-  backfill_stopped?: 'days' | 'count'
+  backfill_stopped?: 'days' | 'count' | 'server'
   last_synced_at?: string
   synced_messages: string
   unread: string

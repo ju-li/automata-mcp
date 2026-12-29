@@ -79,7 +79,7 @@ pnpm test:mentions        # WhatsApp @mention checks: jid shape, text carries ea
 pnpm test:send-file       # file sniffing by magic bytes, send file names, photo cap (node --test)
 pnpm test:cursor          # read cursor encode/decode, kind + chat bound (node --test)
 pnpm test:imap-search     # ceiling on IMAP search answers, real imapflow client against fake server (node --test)
-pnpm test:imap-sync       # IMAP sync: messages entering a folder below last_uid (sent drafts, moves); needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:imap-sync       # IMAP sync: messages entering a folder below last_uid (sent drafts, moves), date searches cut at a message limit (Yahoo), cut-short listings; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:oauth           # OAuth resource/redirect/PKCE rules (node --test)
 pnpm test:webhooks        # outgoing webhooks, WhatsApp + Telegram + email: signing, retries, payload; queue, leases + detection need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:inbound-webhook # inbound webhooks: secret before body, large-body budget, oversized Evolution delivery discarded + acked, rename vs full group list (node --test)
@@ -588,6 +588,7 @@ Full rules: `docs/internals/imap.md` (operator side: `docs/imap.md`). **Read bef
 - Read-only everywhere (EXAMINE, BODY.PEEK) except one APPEND in `create-email-draft`, never retried; no SMTP, no send path.
 - Every connect through `assertPublicTarget`, TLS verified; plaintext only when owner chose `none`. Reply size and wall-clock bounded in `openImap`; searches only via `boundedUidSearch`, never `client.search()`.
 - `last_uid` never proves nothing is missing below it (Lark: sent draft keeps its old UID) — `storeSkipped` compares and fetches.
+- Date searches (`SINCE`/`BEFORE`) lie above an announced `MESSAGELIMIT` (Yahoo: newest 1000, plain OK) — sync reads each message's INTERNALDATE there (`searchByDate`). Row deleted only after server returns nothing for its UID.
 - Completeness decided by date, never UID position; UIDVALIDITY checked before every folder and fetch.
 - `auth_failed` stops scheduled sync (backoff for credentials that worked before) — retrying refused passwords locks accounts.
 - Body search probed by the sync right after INBOX, never assumed (#330): server that finds nothing for a word in the text = `unsupported`, and `search-emails` then never sends `text` to it (says so) rather than answer "no match".

@@ -12,7 +12,8 @@ export default defineKindTool({
     + 'by the account owner in the web app. `foldersStillSyncing` and `foldersStoppedAtLimit` '
     + 'say which folders hold older mail that has not been synced. `bodySearch` says whether the '
     + 'mail server can search inside messages (search-emails\' `text`): `unsupported` means it '
-    + 'cannot, so search by sender, recipient, subject and date instead; `unknown` means it has '
+    + 'cannot, so search by sender, recipient, subject and date instead; `partial` means it may cover '
+    + 'only the newest emails of a large folder; `unknown` means it has '
     + 'not been checked yet. `storedText` is present when the owner stores email text for search on '
     + 'this connection: `text` then searches it rather than the mail server, and `storedEmails` of '
     + '`syncedEmails` have their text stored so far.',
