@@ -375,8 +375,8 @@ built from it. See [Self-hosting](docs/self-hosting.md).
    (`https://<app>/mcp/<connection id>`) as a custom connector, then approve the
    page that opens on Automata. No token is copied, and each sign-in shows up
    as its own revocable row.
-   - **Claude:** your profile (bottom left) → **Settings → Plugins → Find and
-     add more plugins → Add → Add custom connector**, paste the URL as the
+   - **Claude:** <https://claude.ai/plugins> (or **Plugins** in Claude Desktop) →
+     **Add** (top right) → **Add custom connector**, paste the URL as the
      **Server URL**, name it on the next step, then **Allow access**.
    - **ChatGPT** (and OpenAI Dots): your profile (bottom left) → **Settings →
      Plugins → Browse Directory → Add → Add Custom MCP Server**, paste the URL,
@@ -392,7 +392,8 @@ built from it. See [Self-hosting](docs/self-hosting.md).
    - **Codex:** `codex mcp add <name> --url <app-url>/mcp/<connection id>`; the
      browser opens to approve. The Codex app, CLI and IDE extension share it.
    - **Cursor / Grok Build:** add `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
-     to `~/.cursor/mcp.json`, then **Settings → MCP → Connect**.
+     to `~/.cursor/mcp.json`, or through **Settings → Customize → MCPs → New MCP
+     Server** (at the bottom), then click **Connect** next to it under **MCPs**.
 4. Clients that can't sign in (Grok Bot, Meta Muse, Grok CLI, scripts) use a
    **token**: in the steps, open **Not working? Try using a token instead** and
    click **Generate token**. Send it as `Authorization: Bearer <token>` to

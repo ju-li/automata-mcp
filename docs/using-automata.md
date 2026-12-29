@@ -38,9 +38,9 @@
    a custom connector, a page on Automata opens, and you press **Allow access**.
    Nothing is copied; the AI holds a one-hour access token it refreshes by
    itself, and the row reads **Not connected yet** until it does.
-   - **Claude** (Claude.ai and Desktop): your profile (bottom left) → Settings →
-     Plugins → Find and add more plugins → Add → Add custom connector, the URL
-     as the Server URL, a name on the next step.
+   - **Claude** (Claude.ai and Desktop): <https://claude.ai/plugins> (or Plugins in
+     Desktop) → Add (top right) → Add custom connector, the URL as the Server
+     URL, a name on the next step.
    - **ChatGPT** and **OpenAI Dots**: your profile (bottom left) → Settings →
      Plugins → Browse Directory → Add → Add Custom MCP Server, the URL, OAuth.
    - **Grok** (grok.com): your profile → Connect Apps → Add a custom connector
@@ -58,7 +58,8 @@
      opens the sign-in itself (`codex mcp login <name>` if it doesn't). The
      Codex app, CLI and IDE extension share `~/.codex/config.toml`.
    - **Cursor / Grok Build**: `{ "mcpServers": { "<name>": { "url": "<app-url>/mcp/<connection id>" } } }`
-     in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
+     in `~/.cursor/mcp.json`, or through Settings → Customize → MCPs → New MCP
+     Server (at the bottom), then Connect next to it under MCPs.
 
    **Or let your AI do it.** While sign-in is on, the question screen leads
    with one line to paste into a chat with your AI (not into its connector
