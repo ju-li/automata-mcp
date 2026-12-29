@@ -23,3 +23,8 @@ export function parseOnlinePulse(value: unknown): OnlinePulseMode {
   if (!ids.length || !ids.every(id => CONNECTION_ID.test(id))) return { mode: 'off', invalid: true }
   return { mode: 'some', ids: [...new Set(ids)] }
 }
+
+/** Whether the daily pulse covers this connection, so nobody has to press the button. */
+export function pulsesAutomatically(setting: OnlinePulseMode, id: string): boolean {
+  return setting.mode === 'on' || (setting.mode === 'some' && setting.ids.includes(id))
+}

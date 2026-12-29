@@ -1,13 +1,15 @@
 import type { AppInstance } from './app-db'
+import { assertNever } from '#shared/connection'
 
 /**
  * Once a day, show a linked WhatsApp account as online for a few seconds, then
  * offline again. Registered as the `instances:online-pulse` task; off unless
- * `NUXT_WHATSAPP_ONLINE_PULSE` says otherwise (online-pulse-rules.ts).
+ * `NUXT_WHATSAPP_ONLINE_PULSE` says otherwise (online-pulse-rules.ts). Where it
+ * is off, a manager can do it once from the dashboard (`pulseOnlineNow`).
  *
  * WhatsApp logs linked devices out after 30 days of "inactivity" and warns on
  * the phone first ("Logging out today. Open WhatsApp for Web on this device to
- * stay logged in"). A user got that warning on a connection in daily use. Our
+ * stay logged in"). Seen on more than one connection in daily use. Our
  * sessions never say they are online (`alwaysOnline: false`), so the guess is
  * that WhatsApp counts only that as use. **Unconfirmed**, hence off by default.
  *
@@ -36,8 +38,11 @@ const UNFINISHED_AFTER_SECS = 120
 /** Per run, so the first day is spread out. The rest wait ten minutes. */
 const PULSE_BATCH = 40
 const REQUEST_TIMEOUT_MS = 10_000
+/** Between two presses of the button. */
+const MANUAL_COOLDOWN_SECS = 60
 
 type Presence = 'available' | 'unavailable'
+type PulseOutcome = 'done' | 'not_open' | 'always_online'
 
 export async function pulseOnlinePresence(
   { onlineMs = ONLINE_MS }: { onlineMs?: number } = {},
@@ -91,7 +96,7 @@ export async function pulseOnlinePresence(
     `
     if (!instance) return
     try {
-      if (await pulse(instance, onlineMs)) {
+      if (await pulse(instance, onlineMs) === 'done') {
         result.pulsed++
         return
       }
@@ -107,14 +112,58 @@ export async function pulseOnlinePresence(
   return result
 }
 
-/** False when the account is not one to pulse now. */
-async function pulse(instance: AppInstance, onlineMs: number): Promise<boolean> {
-  if (!await isOpen(instance)) return false
+/**
+ * One pulse a manager asked for, whatever the setting says. Settles once the
+ * account is offline again. Shares the daily pulse's claim, so the two never
+ * overlap and the daily one counts from here.
+ */
+export async function pulseOnlineNow(
+  instance: AppInstance,
+  { onlineMs = ONLINE_MS }: { onlineMs?: number } = {},
+): Promise<void> {
+  const sql = await appDb()
+  const [claimed] = await sql<AppInstance[]>`
+    UPDATE app.instances SET online_pulse_at = now()
+    WHERE id = ${instance.id}
+      AND online_since IS NULL
+      AND (online_pulse_at IS NULL OR online_pulse_at < now() - make_interval(secs => ${MANUAL_COOLDOWN_SECS}))
+    RETURNING *
+  `
+  if (!claimed) {
+    throw createError({ statusCode: 429, message: 'This account was just shown as online. Wait a minute before trying again.' })
+  }
+
+  let outcome: PulseOutcome
+  try {
+    outcome = await pulse(claimed, onlineMs)
+  }
+  catch (error) {
+    await retrySooner(instance.id)
+    // Handled, so Nitro logs nothing.
+    console.warn(`[online-pulse] connection ${instance.id}, by hand: ${error instanceof Error ? error.message : error}`)
+    throw createError({ statusCode: 502, message: 'WhatsApp could not be reached for this account. Try again in a minute.' })
+  }
+  switch (outcome) {
+    case 'done':
+      return
+    case 'not_open':
+      await retrySooner(instance.id)
+      throw createError({ statusCode: 409, message: 'This account is not connected to WhatsApp right now.' })
+    case 'always_online':
+      await retrySooner(instance.id)
+      throw createError({ statusCode: 409, message: 'This account is already set to always be online in Evolution.' })
+    default:
+      return assertNever(outcome, 'online pulse outcome')
+  }
+}
+
+async function pulse(instance: AppInstance, onlineMs: number): Promise<PulseOutcome> {
+  if (!await isOpen(instance)) return 'not_open'
   const settings = await evolutionClientForInstance(instance)<{ alwaysOnline?: boolean } | null>(
     `/settings/find/${encodeURIComponent(instance.name)}`,
     { timeout: REQUEST_TIMEOUT_MS },
   )
-  if (settings?.alwaysOnline) return false
+  if (settings?.alwaysOnline) return 'always_online'
 
   const sql = await appDb()
   await sql`UPDATE app.instances SET online_since = now() WHERE id = ${instance.id}`
@@ -126,7 +175,7 @@ async function pulse(instance: AppInstance, onlineMs: number): Promise<boolean> 
     // Also after a failure: a request that timed out may still have gone through.
     await goOffline(instance)
   }
-  return true
+  return 'done'
 }
 
 /** Clears `online_since` only when the account is known not to be online any more. */

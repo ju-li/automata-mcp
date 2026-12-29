@@ -1289,7 +1289,7 @@ app cannot read. Evolution not answering at all is `unknown`, as before.
 
 WhatsApp [logs linked devices out after 30 days of inactivity](https://faq.whatsapp.com/378279804439436)
 and can warn on the phone first: "Logging out today. Open WhatsApp for Web on
-this device to stay logged in." One user got that warning on a connection in
+this device to stay logged in." That warning has been seen on connections in
 daily use. A connection never shows as online, so WhatsApp may be counting it as
 unused. That is a guess: WhatsApp does not say what counts as activity.
 
@@ -1302,6 +1302,9 @@ once a day, then offline again:
 | `off` | Default. |
 | connection ids, separated by commas | Only these. The id is in the address of the connection's page. |
 | `on` | Every linked connection, bring-your-own Evolution servers included. |
+
+Where it is not automatic, whoever manages the connection can do it once: **Go
+online briefly**, at the bottom of the connection's page, at most once a minute.
 
 Try it on a spare number first. What it changes for that account:
 

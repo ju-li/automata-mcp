@@ -29,6 +29,9 @@
  * only sign the device out and start it over. Absent when the setting could not
  * be read — unknown, and the button stays.
  *
+ * A WhatsApp connection also carries `onlinePulseAutomatic`: whether the daily
+ * online pulse covers it. Where it doesn't, the dashboard offers it as a button.
+ *
  * A Telegram connection carries it too: linking
  * it now would fetch only the last `TELEGRAM_RECENT_HISTORY_DAYS` days. The
  * fact for an account already linked is the bridge's `sync.backfillDays`
@@ -48,6 +51,9 @@ export default defineEventHandler(async (event) => {
     instance: toPublicInstance(instance),
     ...state,
     ...(historyLimitedByPlan !== undefined && { historyLimitedByPlan }),
+    ...(instanceKind(instance) === 'whatsapp' && {
+      onlinePulseAutomatic: pulsesAutomatically(parseOnlinePulse(useRuntimeConfig(event).whatsappOnlinePulse), instance.id),
+    }),
     ...(recentOnly !== undefined && { fullHistoryImported: !recentOnly }),
   }
 })

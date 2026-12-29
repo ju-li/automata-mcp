@@ -69,6 +69,8 @@ interface StatusResponse {
    * imported or is still arriving. Absent = unknown. Decided by the server.
    */
   fullHistoryImported?: boolean
+  /** The daily online pulse covers this connection, so no button for it. Decided by the server. */
+  onlinePulseAutomatic?: boolean
 }
 
 interface QrResponse {
@@ -1102,6 +1104,11 @@ const importHistory = () => backToPairing(
           <DeleteConnectionDialog :id="id" :label="data?.instance.label" kind="whatsapp" />
         </div>
       </section>
+
+      <template v-if="(mode === 'connected' || mode === 'lost') && data?.onlinePulseAutomatic === false">
+        <Separator />
+        <OnlinePulse :id="id" :disabled="!connected || flapping || socketStuck" />
+      </template>
     </template>
     </template>
   </div>

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import postgres from 'postgres'
-import { parseOnlinePulse } from '../server/utils/online-pulse-rules.ts'
+import { parseOnlinePulse, pulsesAutomatically } from '../server/utils/online-pulse-rules.ts'
 
 const url = process.env.TEST_DATABASE_URL
 const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
@@ -22,7 +22,7 @@ registerHooks({
 })
 
 const database = `online_pulse_test_${randomUUID().slice(0, 8)}`
-let admin, sql, pulseOnlinePresence, config, org
+let admin, sql, pulseOnlinePresence, pulseOnlineNow, config, org
 let state, settings, failing, calls
 
 before(async () => {
@@ -50,7 +50,7 @@ before(async () => {
     },
   })
   for (const name of ['deadline', 'app-db']) Object.assign(globalThis, await import(`../server/utils/${name}.ts`))
-  ;({ pulseOnlinePresence } = await import('../server/utils/online-pulse.ts'))
+  ;({ pulseOnlinePresence, pulseOnlineNow } = await import('../server/utils/online-pulse.ts'))
   sql = await appDb()
 })
 
@@ -88,6 +88,40 @@ test('the setting: off by default and for anything unreadable', () => {
   for (const value of ['true', 'yes', ',', `${id},on`, 'all']) {
     assert.deepEqual(parseOnlinePulse(value), { mode: 'off', invalid: true }, value)
   }
+})
+
+test('the button is offered only where the daily pulse is not', () => {
+  assert.equal(pulsesAutomatically({ mode: 'off' }, 'a'), false)
+  assert.equal(pulsesAutomatically({ mode: 'on' }, 'a'), true)
+  assert.equal(pulsesAutomatically({ mode: 'some', ids: ['a'] }, 'a'), true)
+  assert.equal(pulsesAutomatically({ mode: 'some', ids: ['a'] }, 'b'), false)
+})
+
+test('by hand: works while the setting is off, once a minute, never twice at once', options, async () => {
+  config.whatsappOnlinePulse = 'off'
+  const id = await add()
+  const press = () => pulseOnlineNow({ id }, { onlineMs: 1 })
+  const both = await Promise.allSettled([press(), press()])
+  assert.deepEqual(both.map(({ status }) => status).sort(), ['fulfilled', 'rejected'])
+  assert.deepEqual(calls, ['available', 'unavailable'])
+  await assert.rejects(press(), { statusCode: 429 })
+  await sql`UPDATE app.instances SET online_pulse_at = now() - interval '2 minutes'`
+  await press()
+  assert.equal(calls.length, 4)
+})
+
+test('by hand: a refusal says why and does not use up the minute', options, async () => {
+  const id = await add()
+  const press = () => pulseOnlineNow({ id }, { onlineMs: 1 })
+  state = 'connecting'
+  await assert.rejects(press(), { statusCode: 409 })
+  state = 'open'; settings = { alwaysOnline: true }
+  await assert.rejects(press(), { statusCode: 409 })
+  settings = null; failing = ['available']
+  await assert.rejects(press(), { statusCode: 502 })
+  failing = []
+  await press()
+  assert.equal((await row(id)).online_since, undefined)
 })
 
 test('online, then offline, once a day', options, async () => {
