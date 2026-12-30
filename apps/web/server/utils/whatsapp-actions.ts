@@ -138,6 +138,11 @@ export async function reactionTargetKey(jid: string, messageId: string): Promise
  * unless only the HD one is stored.
  */
 export async function quotedMessageIn(jid: string, messageId: string): Promise<QuotedMessage> {
+  return quoteOf(jid, messageId, await quotableRow(jid, messageId))
+}
+
+/** The row `quotedMessageIn` quotes, or its refusal. */
+async function quotableRow(jid: string, messageId: string) {
   // A phone number finds no stored chat (`chat-jid.ts`), and the 404 would blame the id.
   if (!CHAT_JID_PATTERN.test(jid)) {
     throw createError({
@@ -160,7 +165,10 @@ export async function quotedMessageIn(jid: string, messageId: string): Promise<Q
   }
   const refusal = quoteRefusalOf(row.message, row.messageType ?? undefined)
   if (refusal) throw createError({ statusCode: 422, message: refusal })
+  return row
+}
 
+function quoteOf(jid: string, messageId: string, row: Awaited<ReturnType<typeof quotableRow>>): QuotedMessage {
   const result = quotedMessageOf(jid, {
     id: row.key!.id ?? messageId,
     fromMe: Boolean(row.key!.fromMe),
@@ -172,11 +180,68 @@ export async function quotedMessageIn(jid: string, messageId: string): Promise<Q
 }
 
 /**
- * What a send answers about the quote it asked for, read from the message
- * Evolution says it sent rather than assumed.
+ * Where a send goes and what it quotes, with every recipient check run
+ * (`assertSendRecipient`) before anything is downloaded or sent.
+ *
+ * With `replyPrivately`, `number` is the group and the answer goes to the
+ * message's author, found here and never named by the caller: a group's message
+ * can't be quoted to anyone but the person who wrote it. The quote keeps the
+ * group as its chat, which is what makes Baileys write the
+ * `contextInfo.remoteJid` a phone's own "Reply privately" carries.
  */
-export function quoteOutcome(sent: Record<string, unknown>, quoted: QuotedMessage): { replyTo: string } | { note: string } {
-  const replyTo = replyTargetOf(sent.contextInfo, [quoted.key.remoteJid])
+export async function resolveWhatsappSend(
+  number: string,
+  { replyToMessageId, replyPrivately }: { replyToMessageId?: string, replyPrivately?: boolean },
+): Promise<{ to: string, quoted?: QuotedMessage }> {
+  const { instance, scope } = useMcpAuth()
+  if (!replyPrivately) {
+    await assertSendRecipient(instance, scope, number)
+    return { to: number, quoted: replyToMessageId ? await quotedMessageIn(number, replyToMessageId) : undefined }
+  }
+
+  if (!replyToMessageId) {
+    throw createError({ statusCode: 400, message: '`replyPrivately` needs `replyToMessageId`, the group message to answer. Nothing was sent.' })
+  }
+  if (!GROUP_JID.test(number)) {
+    throw createError({
+      statusCode: 400,
+      message: '`replyPrivately` answers a group message: pass the group\'s full jid (ending in @g.us) as `number`. Nothing was sent.',
+    })
+  }
+  const row = await quotableRow(number, replyToMessageId)
+  if (row.key?.fromMe) {
+    throw createError({ statusCode: 422, message: 'This account wrote that message itself, so there is nobody to answer in private. Nothing was sent.' })
+  }
+  // Only the sender WhatsApp recorded. `senderOf` also recovers one from the
+  // push name, good enough to credit a quote but not to pick a recipient: a
+  // push name is whatever its owner typed.
+  const author = (row.key?.participant || row.key?.participantAlt)?.replace(/:\d+@/, '@')
+  if (!author || !/@(?:lid|s\.whatsapp\.net)$/.test(author)) {
+    throw createError({ statusCode: 422, message: 'WhatsApp did not record who sent that message, so its author cannot be answered in private. Nothing was sent.' })
+  }
+  // One person, up to two ids: the LID first, as everywhere, else the one in scope.
+  const links = await lidLinks(instance)
+  const to = [canonicalJid(links, author), author, linkedJidOf(links, author)].find(jid => jid && isChatAllowed(scope, jid))
+  if (!to) throw privateReplyOutOfScope()
+  await assertSendRecipient(instance, scope, to)
+  return { to, quoted: quoteOf(number, replyToMessageId, row) }
+}
+
+/**
+ * What a send to `to` answers about the quote it asked for, read from the
+ * message Evolution says it sent rather than assumed.
+ */
+export function quoteOutcome(
+  sent: Record<string, unknown>,
+  quoted: QuotedMessage,
+  to: string,
+): { replyTo: string, replyToChat?: string } | { note: string } {
+  const source = quoted.key.remoteJid
+  if (source !== to) {
+    const answered = privateReplyTargetOf(sent.contextInfo)
+    if (answered?.groupJid === source) return { replyTo: answered.id, replyToChat: source }
+  }
+  const replyTo = source === to ? replyTargetOf(sent.contextInfo, [source]) : undefined
   return replyTo
     ? { replyTo }
     : { note: 'The message was sent, but the WhatsApp server did not confirm the quote, so it may show as an ordinary message. Do not resend it.' }

@@ -51,6 +51,10 @@ test('a reply to a message in another chat stores no id from this one', () => {
   const short = fields => shortMessageRow(new Api.UpdateShortMessage({ id: 10, userId: long(PERSON), message: 'x', date: T0, pts: 1, ptsCount: 1, ...fields }), ME)
   assert.equal(short(foreign).reply_to_id, null)
   assert.equal(short(replied({ replyToMsgId: 9 })).reply_to_id, 9)
+  // It is kept beside it, with the chat it is in.
+  assert.deepEqual(messageRow(message(10, PERSON, foreign), ME).reply_to_other, { chatId: OTHER, messageId: 9 })
+  assert.deepEqual(short(foreign).reply_to_other, { chatId: OTHER, messageId: 9 })
+  assert.equal(messageRow(message(10, PERSON, replied({ replyToMsgId: 9 })), ME).reply_to_other, null)
 })
 
 test('a reply Telegram did not confirm is said, once', () => {
@@ -87,7 +91,10 @@ const mediaAnswer = request => new Api.Updates({
   updates: [
     new Api.UpdateMessageID({ id: 100, randomId: request.randomId }),
     new Api.UpdateNewMessage({
-      message: message(100, PERSON, { out: true, ...(request.replyTo && replied({ replyToMsgId: request.replyTo.replyToMsgId })) }),
+      message: message(100, PERSON, { out: true, ...(request.replyTo && replied({
+        replyToMsgId: request.replyTo.replyToMsgId,
+        ...(request.replyTo.replyToPeerId && { replyToPeerId: peerOf(FORUM) }),
+      })) }),
       pts: 1, ptsCount: 1,
     }),
   ],
@@ -143,7 +150,7 @@ before(async () => {
   const recorded = async (target, init) => {
     const route = new URL(target).pathname.split('/').at(-1)
     calls.push({ route, body: init.body && JSON.parse(init.body) })
-    const hidden = oldBridge && /-reply$|^reply-target$/.test(route)
+    const hidden = oldBridge && /-reply$|reply-target$/.test(route)
     return fetch(hidden ? `${base}/no-such-route` : target, init)
   }
   Object.assign(globalThis, {
@@ -364,4 +371,84 @@ test('the older image tool replies the same way', options, async () => {
   assert.equal('replyTo' in await sendImage({}), false)
   assert.equal((await sendImage({ replyToMessageId: 7 })).replyTo, 7)
   assert.deepEqual(requests.map(({ replyTo }) => replyTo?.replyToMsgId), [undefined, 7])
+})
+
+/* ---- reply privately ---- */
+
+const privately = { chatId: FORUM, replyToMessageId: 8, replyPrivately: true }
+const from = sender => ({ fromId: peerOf(sender) })
+const groupMessage = (id, fields) => write(FORUM, message(id, FORUM, { ...replied(inTopic), ...fields }))
+/** The account has seen this person, so Telegram gave it a way to reach them. */
+const knows = person => sql`
+  INSERT INTO users (session_id, user_id, access_hash) SELECT id, ${person}, 7 FROM sessions
+  ON CONFLICT (session_id, user_id) DO UPDATE SET access_hash = 7`
+
+test('a private reply goes to the author alone, quoting the group message', options, async () => {
+  await groupMessage(8, from(PERSON))
+  await knows(PERSON)
+  const text = await send(privately)
+  const files = await sendFiles({ ...privately, items: [PNG, TEXT] })
+  const picture = await sendImage(privately)
+  const asked = await sendPoll(privately)
+  assert.deepEqual(requests.map(({ peer }) => [peer.className, String(peer.userId)]), Array(5).fill(['InputPeerUser', PERSON]), 'nothing goes to the group')
+  assert.deepEqual(requests.map(({ replyTo }) => replyTo && [replyTo.replyToMsgId, String(replyTo.replyToPeerId.channelId), replyTo.topMsgId]),
+    [[8, FORUM.slice(4), undefined], [8, FORUM.slice(4), undefined], undefined, [8, FORUM.slice(4), undefined], [8, FORUM.slice(4), undefined]])
+  for (const sent of [text, files.sent[0], picture, asked]) {
+    assert.deepEqual([sent.chatId, sent.replyTo, sent.replyToChat, sent.note], [PERSON, 8, FORUM, undefined])
+  }
+  assert.deepEqual([files.sent[1].replyTo, files.sent[1].note], [undefined, undefined])
+})
+
+test('a read names the group a private reply answers only where that group may be read', options, async () => {
+  await groupMessage(8, from(PERSON))
+  await knows(PERSON)
+  await send(privately)
+  const last = async extra => (({ replyTo, replyToChat }) => [replyTo, replyToChat])((await read(PERSON, extra))[0])
+  assert.deepEqual(await last({ mayNameGroup: chat => chat === FORUM }), [8, FORUM])
+  assert.deepEqual(await last({ mayNameGroup: () => false }), [undefined, undefined])
+  assert.deepEqual(await last({}), [undefined, undefined])
+})
+
+test('a private reply needs both chats in the token\'s scope', options, async () => {
+  await groupMessage(8, from(PERSON))
+  await knows(PERSON)
+  for (const how of [send, sendFiles, sendImage, sendPoll]) {
+    scope = { allChats: false, chatJids: [FORUM] }
+    await refused(privately, 403, /^(?!.*\b42\b).*private chat of the person.*Nothing was sent/, how)
+    scope = { allChats: false, chatJids: [PERSON] }
+    await refused(privately, 403, /not scoped/, how)
+  }
+  scope = { allChats: false, chatJids: [FORUM, PERSON] }
+  assert.equal((await send(privately)).replyTo, 8)
+})
+
+test('a private reply with nobody to send to is refused', options, async () => {
+  await groupMessage(8, { out: true, ...from(ME) })
+  await groupMessage(9, from(FORUM))
+  await groupMessage(10, from('77'))
+  await write(PERSON, message(7))
+  await refused(privately, 422, /wrote that message itself/)
+  await refused({ ...privately, replyToMessageId: 9 }, 422, /anonymous admin/)
+  await refused({ ...privately, replyToMessageId: 10 }, 422, /not given this account a way/)
+  await refused({ ...privately, replyToMessageId: 11 }, 404, /No synced message with id 11/)
+  await refused({ ...privately, replyToMessageId: undefined }, 400, /needs `replyToMessageId`/)
+  await refused({ ...privately, chatId: PERSON, replyToMessageId: 7 }, 400, /pass the group/)
+})
+
+test('the bridge itself quotes a group message to nobody but its author', options, async () => {
+  await groupMessage(8, from(PERSON))
+  await write(OTHER, message(6, OTHER))
+  await assert.rejects(useTelegramBridge().sendReply(OTHER, 'hi', { messageId: 8, chatId: FORUM }), error => /only be answered in private to the person/.test(error.data?.error))
+  assert.equal(requests.length, 0)
+})
+
+test('an older bridge refuses a private reply', options, async () => {
+  await groupMessage(8, from(PERSON))
+  oldBridge = true
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    for (const how of [send, sendFiles, sendImage, sendPoll]) await refused(privately, 503, /too old to reply privately.*Nothing was sent/, how)
+  }
+  finally { console.error = quiet }
 })

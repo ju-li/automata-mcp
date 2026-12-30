@@ -47,3 +47,10 @@ export const whatsappReplySchema = messageIdSchema.optional().describe(
   'The message to quote, as WhatsApp\'s swipe-to-reply does: its `id` exactly as read-messages or search-messages '
   + 'returned it. It must be in the chat this is sent to, and `number` must be that chat\'s full jid.',
 )
+
+/** `replyPrivately`, beside `replyToMessageId`. Same name on Telegram (`telegramReplyPrivatelySchema`). */
+export const whatsappReplyPrivatelySchema = z.boolean().optional().describe(
+  'WhatsApp\'s "Reply privately": send to the author of a group message, in your private chat with them, quoting it. '
+  + 'Nothing is posted in the group. Pass the group\'s jid as `number` and the message as `replyToMessageId`; '
+  + 'the author is looked up from the message.',
+)

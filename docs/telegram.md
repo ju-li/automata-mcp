@@ -318,12 +318,32 @@ answers, which may be on an older page.
   chat, and a deleted message.
 - **Forum topics:** the reply goes to the topic of the message it answers. An
   ordinary message in a topic carries `topicId` and no `replyTo`.
-- **No `replyTo`** on a reply to a message in another chat.
 - **Several files:** the first one quotes the message, as it carries the caption;
   the others follow it into the same forum topic. The message is checked before
   any file is downloaded or upload used.
 - **Needs a bridge from this release or later.** With an older bridge the tool
   says the bridge is too old (503) and sends nothing; ordinary sends still work.
+
+### Replying privately to a group message
+
+Add `replyPrivately: true` and keep the group as the recipient. The reply goes to
+the person who wrote the message, in your private chat with them, with the group
+message quoted above it. Nothing is posted in the group. It works for text, files
+and polls; the answer's `chatId` is the private chat, and `replyToChat` the group.
+
+- **The author comes from the stored message.** The AI never names the recipient,
+  so a group message can't be quoted to anyone else.
+- **A connection limited to certain chats** must allow both the group and that
+  person's private chat. Otherwise it is refused (403).
+- **Refused, and nothing is sent:** a message you wrote yourself; one posted as a
+  channel or an anonymous admin; and an author Telegram has not given this account
+  a way to message.
+- **Telegram can refuse too,** when the person's privacy settings don't allow your
+  messages or the group protects its content. The tool passes its reason on.
+- **When reading,** a reply to a message in another chat carries `replyTo` with
+  `replyToChat`, the chat that message is in. Both are left out when the
+  connection may not read that chat, and on messages synced before this release.
+- **Needs a bridge from this release or later,** as above.
 
 ## Sending files
 

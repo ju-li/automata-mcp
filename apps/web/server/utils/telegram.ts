@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { AppInstance } from './app-db'
 import type { McpAuth } from './mcp-auth'
-import { assertChatAllowed, type McpScope } from './mcp-scope'
+import { assertChatAllowed, isChatAllowed, privateReplyOutOfScope, type McpScope } from './mcp-scope'
 import type { SendFile } from './send-file'
 import type { TelegramPollInput } from './telegram-poll'
 import { withSentNote, type BridgeSent } from './telegram-sent'
@@ -272,9 +272,20 @@ function bridgeFetch(baseUrl: string, key: string, userSupplied: boolean) {
 }
 
 /** A reply's own route: an older bridge answers 404 there, where it would ignore a field and send no reply. */
-const replySuffix = (replyToMessageId: number | undefined) => replyToMessageId === undefined ? '' : '-reply'
+const replySuffix = (reply: TelegramReply | undefined) => reply ? '-reply' : ''
 
-const sentNoteFor = (replyToMessageId: number | undefined) => replyToMessageId === undefined ? withSentNote : withReplyNote
+const sentNoteFor = (reply: TelegramReply | undefined) => reply && reply.quote !== false ? withReplyNote : withSentNote
+
+/** The message a send answers. */
+export interface TelegramReply {
+  messageId: number
+  /** The group it is in, when it is answered in its author's private chat. Only from `resolveTelegramSend`. */
+  chatId?: string
+  /** False: don't quote it, only post in its forum topic. */
+  quote?: boolean
+}
+
+const replyFields = (reply: TelegramReply | undefined) => ({ replyToMessageId: reply?.messageId, replyToChatId: reply?.chatId })
 
 export function createTelegramBridge(creds: TelegramCredentials) {
   const client = bridgeFetch(creds.baseUrl, creds.apiKey, creds.userSupplied)
@@ -298,31 +309,33 @@ export function createTelegramBridge(creds: TelegramCredentials) {
     backfill: (chatId: string, channel: boolean) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId, channel } }),
     send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }).then(withSentNote),
     // Older bridge = router 404 (no `code`), so nothing goes out unquoted.
-    sendReply: (chatId: string, text: string, replyToMessageId: number) => client<BridgeSent>(`${session}/send-reply`, {
+    sendReply: (chatId: string, text: string, reply: TelegramReply) => client<BridgeSent>(`${session}/send-reply`, {
       method: 'POST',
-      body: { chatId, text, replyToMessageId },
+      body: { chatId, text, ...replyFields(reply) },
     }).then(withReplyNote),
     // Whether a message can be replied to, asked before a file is downloaded.
     replyTarget: (chatId: string, messageId: number) => client(`${session}/reply-target`, { query: { chatId, messageId } }),
-    sendPoll: (chatId: string, poll: TelegramPollInput, replyToMessageId?: number) => client<BridgeSent>(`${session}/send-poll${replySuffix(replyToMessageId)}`, {
+    // The private chat a group message's author is answered in. An older bridge has no such route.
+    privateReplyTarget: (chatId: string, messageId: number) => client<{ chatId: string }>(`${session}/private-reply-target`, { query: { chatId, messageId } }),
+    sendPoll: (chatId: string, poll: TelegramPollInput, reply?: TelegramReply) => client<BridgeSent>(`${session}/send-poll${replySuffix(reply)}`, {
       method: 'POST',
-      body: { chatId, ...poll, replyToMessageId },
-    }).then(sentNoteFor(replyToMessageId)),
+      body: { chatId, ...poll, ...replyFields(reply) },
+    }).then(sentNoteFor(reply)),
     // One photo as base64 in JSON, like every other bridge route; the bridge
     // caps this route's body to fit `MAX_SEND_PHOTO_BYTES`. Longer deadline:
     // the bridge answers only once Telegram has the upload.
-    sendPhoto: (chatId: string, image: SendFile, caption: string, replyToMessageId?: number, quote = true) => client<BridgeSent>(`${session}/send-photo${replySuffix(replyToMessageId)}`, {
+    sendPhoto: (chatId: string, image: SendFile, caption: string, reply?: TelegramReply) => client<BridgeSent>(`${session}/send-photo${replySuffix(reply)}`, {
       method: 'POST',
-      body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64'), replyToMessageId, quote },
+      body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64'), ...replyFields(reply), quote: reply?.quote ?? true },
       timeout: 90_000,
-    }).then(sentNoteFor(quote ? replyToMessageId : undefined)),
+    }).then(sentNoteFor(reply)),
     // One document (PDF, Office, text), same shape; the bridge caps the body
     // to fit `MAX_SEND_FILE_BYTES`. Older bridge = router 404 (no `code`).
-    sendDocument: (chatId: string, file: SendFile, caption: string, replyToMessageId?: number, quote = true) => client<BridgeSent>(`${session}/send-document${replySuffix(replyToMessageId)}`, {
+    sendDocument: (chatId: string, file: SendFile, caption: string, reply?: TelegramReply) => client<BridgeSent>(`${session}/send-document${replySuffix(reply)}`, {
       method: 'POST',
-      body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64'), replyToMessageId, quote },
+      body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64'), ...replyFields(reply), quote: reply?.quote ?? true },
       timeout: 120_000,
-    }).then(sentNoteFor(quote ? replyToMessageId : undefined)),
+    }).then(sentNoteFor(reply)),
     // The file as a byte stream, never read here: callers pipe it or read it
     // capped (telegram-media.ts). Metadata comes in the bridge's x-media-* headers.
     media: (chatId: string, messageId: number, maxBytes: number, signal?: AbortSignal) => openMediaStream(client, `${session}/media`, {
@@ -474,6 +487,11 @@ export const telegramRecipientSchema = {
 export const telegramReplySchema = z.number().int().positive().max(2 ** 31 - 1).optional()
   .describe('The message to reply to: its `id` exactly as read-telegram-messages or search-telegram-messages returned it. It must be in the chat this is sent to.')
 
+/** `replyPrivately`, beside `replyToMessageId`. Same name on WhatsApp (`whatsappReplyPrivatelySchema`). */
+export const telegramReplyPrivatelySchema = z.boolean().optional()
+  .describe('Answer a group message in private: send to its author, in your private chat with them, quoting it. Nothing is posted in the group. '
+    + 'Pass the group as `chatId` and the message as `replyToMessageId`; the author is looked up from the message.')
+
 /**
  * The chat a send goes to, checked against the token's scope. A username is
  * resolved through the bridge **before** the check, so a scoped token cannot
@@ -503,6 +521,41 @@ export async function resolveTelegramSendTarget(
   }
   assertChatAllowed(scope, target)
   return target
+}
+
+/**
+ * Where a send goes and what it answers. With `replyPrivately` the recipient
+ * named is the group, and the answer goes to the message's author: the bridge
+ * finds them from its stored message, never the caller, so a group's message
+ * can't be quoted to anyone else. The token must allow both chats.
+ */
+export async function resolveTelegramSend(
+  bridge: TelegramBridge,
+  scope: McpScope,
+  recipient: { chatId?: string, username?: string },
+  what: 'message' | 'image' | 'file' | 'poll',
+  { replyToMessageId, replyPrivately }: { replyToMessageId?: number, replyPrivately?: boolean },
+): Promise<{ target: string, reply?: TelegramReply }> {
+  if (replyPrivately && replyToMessageId === undefined) {
+    throw createError({ statusCode: 400, message: '`replyPrivately` needs `replyToMessageId`, the group message to answer. Nothing was sent.' })
+  }
+  const target = await resolveTelegramSendTarget(bridge, scope, recipient, what)
+  if (replyToMessageId === undefined) return { target }
+  if (!replyPrivately) return { target, reply: { messageId: replyToMessageId } }
+
+  if (!target.startsWith('-')) {
+    throw createError({ statusCode: 400, message: '`replyPrivately` answers a group message: pass the group as the recipient, not a person. Nothing was sent.' })
+  }
+  let author: string
+  try {
+    author = (await bridge.privateReplyTarget(target, replyToMessageId)).chatId
+  }
+  catch (error) {
+    refuseIfBridgeTooOld(error, 'reply privately', true)
+    relayBridgeError(error, `find who wrote that message, so the ${what} was not sent`)
+  }
+  if (!isChatAllowed(scope, author)) throw privateReplyOutOfScope()
+  return { target: author, reply: { messageId: replyToMessageId, chatId: target } }
 }
 
 export function relayBridgeError(error: unknown, action: string): never {

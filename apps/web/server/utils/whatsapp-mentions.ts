@@ -46,8 +46,12 @@ export function checkMentions(
   chatJid: string,
   text: string | undefined,
   mentions: readonly string[] | undefined,
+  replyPrivately = false,
 ): { mentioned: string[] } | { refused: string } {
   if (!mentions?.length) return { mentioned: [] }
+  if (replyPrivately) {
+    return { refused: '`mentions` tags group members, and `replyPrivately` sends to a private chat. Nothing was sent: leave one of them out.' }
+  }
   if (!chatJid.endsWith('@g.us')) {
     return { refused: '`mentions` works in group chats only (a jid ending in @g.us). Nothing was sent.' }
   }

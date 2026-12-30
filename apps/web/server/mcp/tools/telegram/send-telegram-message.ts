@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplyPrivatelySchema, telegramReplySchema } from '~~/server/utils/telegram'
 
 const TELEGRAM_MAX_TEXT = 4096
 
@@ -30,7 +30,10 @@ export default defineKindTool({
     + 'counts toward the 4096-character limit); when one was, the response names it in '
     + '`disclaimerAppended`. Do not add a sign-off of your own. To answer one particular '
     + 'message, pass its `id` as `replyToMessageId`: Telegram shows the reply with that '
-    + 'message quoted above it, so do not repeat its text. The response then carries `replyTo`.',
+    + 'message quoted above it, so do not repeat its text. The response then carries `replyTo`. '
+    + 'To answer a group message in private instead of in the group, add `replyPrivately: true` and keep the group '
+    + 'as the recipient; the response\'s `chatId` is then the private chat it went to. Telegram may refuse it '
+    + 'when that person\'s privacy settings do not allow messages from this account.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -41,8 +44,9 @@ export default defineKindTool({
     ...telegramRecipientSchema,
     text: z.string().min(1).max(TELEGRAM_MAX_TEXT).describe('Message text, sent exactly as written (Telegram\'s limit is 4096 characters)'),
     replyToMessageId: telegramReplySchema,
+    replyPrivately: telegramReplyPrivatelySchema,
   },
-  handler: async ({ chatId, username, text, replyToMessageId }) => {
+  handler: async ({ chatId, username, text, replyToMessageId, replyPrivately }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     // Checked before anything is resolved or sent: refusing here names the cut
@@ -58,16 +62,16 @@ export default defineKindTool({
     }
 
     const bridge = useTelegramBridge()
-    const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'message')
+    const { target, reply } = await resolveTelegramSend(bridge, scope, { chatId, username }, 'message', { replyToMessageId, replyPrivately })
 
     try {
-      const result = replyToMessageId === undefined
-        ? await bridge.send(target, body)
-        : await bridge.sendReply(target, body, replyToMessageId)
+      const result = reply
+        ? await bridge.sendReply(target, body, reply)
+        : await bridge.send(target, body)
       return { ...result, ...disclaimerField(sendDisclaimer) }
     }
     catch (error) {
-      if (replyToMessageId !== undefined) refuseIfBridgeTooOld(error, 'send replies', true)
+      if (reply) refuseIfBridgeTooOld(error, 'send replies', true)
       relayBridgeError(error, 'send the message')
     }
   },

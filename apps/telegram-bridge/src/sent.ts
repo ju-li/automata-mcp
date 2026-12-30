@@ -5,6 +5,8 @@ export type SentAnswer = {
   date: string
   /** The message this one was sent as a reply to. Absent on a reply Telegram did not confirm as one. */
   replyTo?: number
+  /** The chat `replyTo` is in, when not this one: a private reply to a group message. */
+  replyToChat?: string
 }
 
 /**
@@ -13,11 +15,12 @@ export type SentAnswer = {
  * by then, so that is a send with an unknown id, never an error: a caller told
  * it failed would send it again.
  */
-export function sentAnswer(chatId: string, message: { id: number, date: number } | undefined, replyTo?: number): SentAnswer {
+export function sentAnswer(chatId: string, message: { id: number, date: number } | undefined, replyTo?: number, replyToChat?: string): SentAnswer {
   return {
     chatId,
     messageId: message?.id ?? null,
     date: (message ? new Date(message.date * 1000) : new Date()).toISOString(),
     ...(replyTo && { replyTo }),
+    ...(replyTo && replyToChat && { replyToChat }),
   }
 }

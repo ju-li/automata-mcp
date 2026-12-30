@@ -202,7 +202,7 @@ export function assertTableAllowed(scope: McpScope, qname: string): void {
 
 // ── chats ──────────────────────────────────────────────────────────────────
 
-function isChatAllowed(scope: McpScope, jid: string): boolean {
+export function isChatAllowed(scope: McpScope, jid: string): boolean {
   if (scope.allChats) return true
   return scope.chatJids.includes(jid)
 }
@@ -219,6 +219,19 @@ export function assertChatAllowed(scope: McpScope, jid: string): void {
   throw createError({
     statusCode: 403,
     message: `This connector token is not scoped to ${jid}. Ask the account owner to add this chat to the token's allowed list.`,
+  })
+}
+
+/**
+ * A private reply to a group message whose author's private chat this token may
+ * not use. That chat is never named: the id, or the phone number in it, is
+ * outside the token's scope.
+ */
+export function privateReplyOutOfScope() {
+  return createError({
+    statusCode: 403,
+    message: 'This connector token is not scoped to the private chat of the person who wrote that message, so they '
+      + 'cannot be answered in private. Ask the account owner to add that person\'s chat to the token\'s allowed list. Nothing was sent.',
   })
 }
 

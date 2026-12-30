@@ -27,6 +27,19 @@ export function replyTargetOf(contextInfo: unknown, chatJids: readonly string[])
 }
 
 /**
+ * The group message this one answers from another chat (WhatsApp's "Reply
+ * privately"), or undefined. A status someone answered is not one: no tool here
+ * reads statuses.
+ */
+export function privateReplyTargetOf(contextInfo: unknown): { id: string, groupJid: string } | undefined {
+  if (!contextInfo || typeof contextInfo !== 'object') return undefined
+  const { stanzaId, remoteJid } = contextInfo as Record<string, unknown>
+  if (typeof stanzaId !== 'string' || !stanzaId) return undefined
+  if (typeof remoteJid !== 'string' || !remoteJid.endsWith('@g.us')) return undefined
+  return { id: stanzaId, groupJid: remoteJid }
+}
+
+/**
  * The stored message to quote in `chatJid`, whole, or why it can't be.
  *
  * **The message goes along, never its key alone.** Given a key, Evolution loads

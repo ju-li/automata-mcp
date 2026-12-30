@@ -118,7 +118,7 @@ before(async () => {
     const sql = connect(target.href)
     await ensureBridgeSchema(sql)
     await migrate(sql)
-    if (name === 'old') await sql`ALTER TABLE messages DROP COLUMN media_info`
+    if (name === 'old') await sql`ALTER TABLE messages DROP COLUMN media_info, DROP COLUMN reply_to_other`
     const [session] = await sql`INSERT INTO sessions (name, api_key_hash) VALUES ('s', 'h') RETURNING id`
     databases[name] = {
       database, sql, url: target.href,

@@ -9,6 +9,8 @@ export type BridgeSent = {
   date: string
   /** On a reply: the message it answers, once Telegram confirmed it as one. */
   replyTo?: number
+  /** The group `replyTo` is in, on a private reply to a group message. */
+  replyToChat?: string
   /** What Telegram did not confirm (the id, or the reply). It was sent all the same. */
   note?: string
 }

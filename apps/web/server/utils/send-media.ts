@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { TelegramBridge } from './telegram'
+import type { TelegramBridge, TelegramReply } from './telegram'
 import type { BridgeSent } from './telegram-sent'
 import type { QuotedMessage } from './whatsapp-quotes'
 import { MAX_SEND_FILE_BYTES, MAX_SEND_PHOTO_BYTES } from './file-sniff'
@@ -160,24 +160,23 @@ export function telegramCaption(caption: string | undefined, disclaimer: string 
 /**
  * One file through the bridge: a photo by `send-photo`, anything else by
  * `send-document`. An older bridge lacks the route (router 404 without a
- * `code`): 503 naming the update, never "Not found". Without `quote` the file
- * only follows `replyToMessageId` into its forum topic.
+ * `code`): 503 naming the update, never "Not found". With
+ * `reply.quote` false the file only follows the message into its forum topic.
  */
 export async function sendTelegramFile(
   bridge: TelegramBridge,
   chatId: string,
   file: SendFile,
   caption: string,
-  replyToMessageId?: number,
-  quote = true,
+  reply?: TelegramReply,
 ): Promise<BridgeSent> {
   try {
     return file.kind === 'photo'
-      ? await bridge.sendPhoto(chatId, file, caption, replyToMessageId, quote)
-      : await bridge.sendDocument(chatId, file, caption, replyToMessageId, quote)
+      ? await bridge.sendPhoto(chatId, file, caption, reply)
+      : await bridge.sendDocument(chatId, file, caption, reply)
   }
   catch (error) {
-    if (replyToMessageId !== undefined) refuseIfBridgeTooOld(error, 'send files as replies', true)
+    if (reply) refuseIfBridgeTooOld(error, 'send files as replies', true)
     refuseIfBridgeTooOld(error, file.kind === 'photo' ? 'send images' : 'send documents', true)
     relayBridgeError(error, 'send the file')
   }
@@ -187,9 +186,11 @@ export async function sendTelegramFile(
  * Refuse a file reply before any download: a message that can't be answered, or
  * a bridge too old to try, then spends no upload. The send checks again.
  */
-export async function assertTelegramReplyTarget(bridge: TelegramBridge, chatId: string, messageId: number): Promise<void> {
+export async function assertTelegramReplyTarget(bridge: TelegramBridge, chatId: string, reply: TelegramReply | undefined): Promise<void> {
+  // A private reply's target was already checked, by `resolveTelegramSend`.
+  if (!reply || reply.chatId) return
   try {
-    await bridge.replyTarget(chatId, messageId)
+    await bridge.replyTarget(chatId, reply.messageId)
   }
   catch (error) {
     refuseIfBridgeTooOld(error, 'send files as replies', true)

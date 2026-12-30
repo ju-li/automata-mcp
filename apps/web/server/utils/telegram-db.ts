@@ -102,6 +102,12 @@ export type TelegramMessage = {
   width?: number
   height?: number
   replyTo?: number
+  /**
+   * The group `replyTo` is in, on a private answer to a group message. Without
+   * it that message is in this chat. Both are left out where the token may not
+   * read the group, and on a message synced before the bridge stored this.
+   */
+  replyToChat?: string
   topicId?: number
   forwardedFrom?: { chatId?: string, name?: string, date?: string }
   /** A service message (join, pin, title change…): its action, and no text. */
@@ -305,6 +311,12 @@ async function mediaInfoColumn(key: string, query: SharedPool['query']): Promise
   return sql => present
     ? sql`CASE WHEN m.deleted_at IS NULL THEN m.media_info END AS media_info`
     : sql`NULL::jsonb AS media_info`
+}
+
+/** `m.reply_to_other` (bridge migration `0015`), on the same terms as `mediaInfoColumn`. */
+async function replyToOtherColumn(key: string, query: SharedPool['query']): Promise<(sql: Sql) => PendingQuery<Row[]>> {
+  const present = await hasColumn(key, query, 'messages', 'reply_to_other')
+  return sql => present ? sql`m.reply_to_other` : sql`NULL::jsonb AS reply_to_other`
 }
 
 type TelegramSearchPlan = ReadonlyArray<{ term: string, kind: Exclude<TelegramTermKind, 'refuse'> }>
@@ -718,6 +730,8 @@ export interface TelegramPageOptions {
    * edit keeps its place (Telegram edits in place), so it is not returned again.
    */
   after?: { ts: number, id: string }
+  /** Whether a group a message answers from outside may be named. None is without this. */
+  mayNameGroup?: (chatId: string) => boolean
 }
 
 interface MessageDbRow {
@@ -732,6 +746,8 @@ interface MessageDbRow {
   media_type: string | null
   media_info: Record<string, unknown> | null
   reply_to_id: string | null
+  /** Only `listTelegramMessagesPage` selects it. */
+  reply_to_other?: { chatId: string, messageId: number } | null
   topic_id: string | null
   fwd_from: { fromId?: string | null, fromName?: string | null, date?: string } | null
   service_action: Record<string, unknown> | null
@@ -789,13 +805,14 @@ export async function listTelegramMessagesPage(
   // rides on it — `COUNT(*) OVER ()` made Postgres read every row of the window
   // before returning any, and a 300k-message chat ran the whole page past the
   // statement timeout (production, Nov 2026).
-  const mediaInfo = await mediaInfoColumn(dbKey, query)
+  const [mediaInfo, replyToOther] = await Promise.all([mediaInfoColumn(dbKey, query), replyToOtherColumn(dbKey, query)])
+  const shaped = (row: MessageDbRow) => ({ ...toMessage(row), ...repliedElsewhere(row, options.mayNameGroup) })
   const after = options.after
   const skip = after ? 0 : (options.page - 1) * options.limit
   const rows = await guarded('read messages', () => query(sql => sql<MessageDbRow[]>`
     SELECT m.chat_id::text AS chat_id, c.title AS chat_title,
            m.message_id::text AS message_id, m.sender_id::text AS sender_id, m.from_me, m.date, m.edit_date,
-           m.text, m.media_type, ${mediaInfo(sql)}, m.reply_to_id::text AS reply_to_id, m.topic_id::text AS topic_id,
+           m.text, m.media_type, ${mediaInfo(sql)}, m.reply_to_id::text AS reply_to_id, ${replyToOther(sql)}, m.topic_id::text AS topic_id,
            m.fwd_from, m.service_action, m.grouped_id::text AS grouped_id, m.deleted_at,
            u.first_name, u.last_name, u.username AS user_username, sc.title AS sender_chat_title
     FROM telegram.messages m
@@ -816,7 +833,7 @@ export async function listTelegramMessagesPage(
   const newest = newestRow ? { ts: Math.floor(newestRow.date.getTime() / 1000), id: newestRow.message_id } : undefined
 
   // Forward from a cursor: a poll, not a range — no counts.
-  if (after) return { messages: page.map(toMessage), hasMore, ...(newest && { newest }) }
+  if (after) return { messages: page.map(shaped), hasMore, ...(newest && { newest }) }
 
   // Nothing to count on the last page when nothing is excluded: the total is
   // free and both excluded counts are zero.
@@ -846,7 +863,7 @@ export async function listTelegramMessagesPage(
       : wholeWindow ? counts.matching : Math.max(counts.matching, skip + page.length + 1)
 
   return {
-    messages: page.map(toMessage),
+    messages: page.map(shaped),
     hasMore,
     ...(newest && { newest }),
     ...(total !== undefined && { total }),
@@ -1166,6 +1183,13 @@ export async function searchTelegramMessages(
       text: row.text ?? '',
     })),
   }
+}
+
+/** A private answer to a group message, where the reader may see that group. */
+function repliedElsewhere(row: MessageDbRow, mayNameGroup: TelegramPageOptions['mayNameGroup']): Pick<TelegramMessage, 'replyTo' | 'replyToChat'> {
+  const other = row.reply_to_other
+  if (!other || !mayNameGroup?.(other.chatId)) return {}
+  return { replyTo: other.messageId, replyToChat: other.chatId }
 }
 
 function toMessage(row: MessageDbRow): TelegramMessage {

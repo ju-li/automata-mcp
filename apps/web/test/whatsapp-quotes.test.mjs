@@ -25,7 +25,7 @@ registerHooks({
   },
 })
 
-const { quotedMessageOf, replyTargetOf } = await import('../server/utils/whatsapp-quotes.ts')
+const { privateReplyTargetOf, quotedMessageOf, replyTargetOf } = await import('../server/utils/whatsapp-quotes.ts')
 
 const GROUP = '120363000000000000@g.us'
 const LID = '79972425314508@lid'
@@ -46,6 +46,13 @@ test('a quoted message in another chat is not named', () => {
   assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: GROUP }, [LID]), undefined)
   assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: PHONE }, [LID, PHONE]), 'A')
   assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: null }, [LID]), 'A')
+})
+
+test('only a group message counts as answered in private', () => {
+  assert.deepEqual(privateReplyTargetOf({ stanzaId: 'A', remoteJid: GROUP }), { id: 'A', groupJid: GROUP })
+  for (const none of [undefined, {}, { stanzaId: 'A' }, { remoteJid: GROUP }, { stanzaId: 'A', remoteJid: 'status@broadcast' }, { stanzaId: 'A', remoteJid: PHONE }]) {
+    assert.equal(privateReplyTargetOf(none), undefined)
+  }
 })
 
 test('a group quote credits its sender, and is refused when nobody knows who that is', () => {
@@ -91,6 +98,10 @@ before(async () => {
       if (allowed.length && !allowed.includes(jid)) throw createError({ statusCode: 403, message: 'out of scope' })
       return { jids: linked.includes(jid) ? linked : [jid], outOfScope: 0 }
     },
+    isChatAllowed: (allowed, jid) => !allowed.length || allowed.includes(jid),
+    canonicalJid: (_links, jid) => linked.includes(jid) ? LID : jid,
+    linkedJidOf: (_links, jid) => linked.includes(jid) ? linked.find(other => other !== jid) : undefined,
+    privateReplyOutOfScope: () => createError({ statusCode: 403, message: 'the private chat is out of scope. Nothing was sent.' }),
     useMcpAuth: () => ({ kind: 'whatsapp', instance, scope, sendDisclaimer: undefined }),
     assertNotBareLid: async () => {},
     assertNumberAllowed: async () => {},
@@ -129,7 +140,10 @@ beforeEach(async () => {
   // Evolution answers with the row it stored: the quote sits in contextInfo.
   answer = body => ({
     key: { id: 'SENT', remoteJid: body.number, fromMe: true }, status: 'PENDING', messageTimestamp: 1_798_000_100,
-    contextInfo: body.quoted ? { stanzaId: body.quoted.key.id, participant: LID } : {},
+    contextInfo: body.quoted
+      // As Baileys does: the quote's chat is named only when it is another one.
+      ? { stanzaId: body.quoted.key.id, participant: LID, ...(body.quoted.key.remoteJid !== body.number && { remoteJid: body.quoted.key.remoteJid }) }
+      : {},
   })
   if (url) await sql`DELETE FROM "Message"`
 })
@@ -313,4 +327,77 @@ test('the older image tool quotes the same way', options, async () => {
   assert.equal(quoting.replyTo, 'A')
   posted = []
   await refusal({ imageBase64: 'AAAA', replyToMessageId: 'gone' }, { statusCode: 422, message: /deleted/ }, sendImage)
+})
+
+/* ---- reply privately ---- */
+
+const privately = { number: GROUP, replyToMessageId: 'G', replyPrivately: true }
+const QUOTED_G = { key: { id: 'G', remoteJid: GROUP, fromMe: false, participant: LID }, message: { conversation: 'text of G' } }
+
+test('a private reply goes to the author alone, quoting the group message', options, async () => {
+  await store('G', { jid: GROUP, key: { participant: LID } })
+  const text = await send(privately)
+  const files = await sendFiles({ ...privately, items: [PNG, TEXT] })
+  const picture = await sendImage(privately)
+  const asked = await sendPoll(privately)
+  assert.deepEqual(posted.map(({ body }) => body.number), [LID, LID, LID, LID, LID], 'nothing goes to the group')
+  assert.deepEqual(posted.map(({ body }) => body.quoted), [QUOTED_G, QUOTED_G, undefined, QUOTED_G, QUOTED_G])
+  for (const sent of [text, files.sent[0], picture, asked]) {
+    assert.deepEqual([sent.jid, sent.replyTo, sent.replyToChat], [LID, 'G', GROUP])
+  }
+  assert.equal('replyTo' in files.sent[1], false)
+})
+
+test('a private reply is addressed to the person, not to one of their devices', options, async () => {
+  await store('G', { jid: GROUP, key: { participant: LID.replace('@', ':7@') } })
+  await send(privately)
+  assert.equal(posted[0].body.number, LID)
+})
+
+test('the author is answered under the id the token allows, and refused when it allows neither', options, async () => {
+  await store('G', { jid: GROUP, key: { participant: LID } })
+  linked = [LID, PHONE]
+  scope = [GROUP, PHONE]
+  await send(privately)
+  assert.equal(posted[0].body.number, PHONE)
+  posted = []
+  const outside = error => error.statusCode === 403 && !/79972425314508|12025550123/.test(error.message)
+  for (const how of [send, sendFiles, sendImage, sendPoll]) {
+    scope = [GROUP]
+    await refusal(privately, outside, how)
+    // The private chat alone is no way to read the group.
+    scope = [LID, PHONE]
+    await refusal(privately, { statusCode: 403 }, how)
+  }
+})
+
+test('a private reply with nobody to send to is refused', options, async () => {
+  await store('mine', { jid: GROUP, key: { fromMe: true, participant: LID } })
+  // A push name is what its owner typed: it may credit a quote, never pick a recipient.
+  await store('imported', { jid: GROUP, pushName: '79972425314508' })
+  await store('gone', { jid: GROUP, status: 'DELETED', key: { participant: LID } })
+  await store('direct')
+  await refusal({ ...privately, replyToMessageId: 'mine' }, { statusCode: 422, message: /wrote that message itself/ })
+  await refusal({ ...privately, replyToMessageId: 'imported' }, { statusCode: 422, message: /did not record who sent/ })
+  await refusal({ ...privately, replyToMessageId: 'gone' }, { statusCode: 422, message: /deleted/ })
+  await refusal({ ...privately, replyToMessageId: 'nowhere' }, { statusCode: 404 })
+  await refusal({ ...privately, replyToMessageId: undefined }, { statusCode: 400, message: /needs `replyToMessageId`/ })
+  await refusal({ ...privately, number: LID, replyToMessageId: 'direct' }, { statusCode: 400, message: /group's full jid/ })
+  await refusal({ ...privately, text: '@79972425314508 hi', mentions: [LID] }, { statusCode: 400, message: /leave one of them out/ })
+})
+
+test('a private reply whose quote names no group is said, not assumed', options, async () => {
+  await store('G', { jid: GROUP, key: { participant: LID } })
+  answer = body => ({ key: { id: 'SENT', remoteJid: body.number }, status: 'PENDING', contextInfo: { stanzaId: 'G' } })
+  const sent = await send(privately)
+  assert.equal('replyTo' in sent, false)
+  assert.match(sent.note, /did not confirm the quote/)
+})
+
+test('a read names the group a private reply answers only where that group may be read', options, async () => {
+  await store('A', { contextInfo: { stanzaId: 'G', remoteJid: GROUP, participant: LID } })
+  const read = async query => (await chats.listMessages(instance, [LID], query)).messages.map(({ replyTo, replyToChat }) => [replyTo, replyToChat])
+  assert.deepEqual(await read({ mayNameGroup: jid => jid === GROUP }), [['G', GROUP]])
+  assert.deepEqual(await read({ mayNameGroup: () => false }), [[undefined, undefined]])
+  assert.deepEqual(await read({}), [[undefined, undefined]])
 })
