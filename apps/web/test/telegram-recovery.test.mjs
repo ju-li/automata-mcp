@@ -11,7 +11,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import postgres from 'postgres'
 import { connect, ensureBridgeSchema, migrate } from '../../telegram-bridge/src/db.ts'
 import { createBridgeServer } from '../../telegram-bridge/src/http.ts'
@@ -19,6 +19,15 @@ import { SessionManager } from '../../telegram-bridge/src/sessions.ts'
 import { newProgress, recover } from '../../telegram-bridge/src/sync/recovery.ts'
 import { SyncStore } from '../../telegram-bridge/src/sync/store.ts'
 import { recoveryFailure, SessionSync } from '../../telegram-bridge/src/sync/syncer.ts'
+
+// The app's utils name files the way Nuxt resolves them.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('#shared/')) return next(new URL(`../shared/${specifier.slice(8)}.ts`, import.meta.url).href, context)
+    if (/^\.\.?\//.test(specifier) && !/\.[a-z]+$/.test(specifier)) return next(`${specifier}.ts`, context)
+    return next(specifier, context)
+  },
+})
 
 const url = process.env.TEST_DATABASE_URL
 const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
@@ -359,7 +368,7 @@ test('only the operator can start it, and it is a dry run unless told otherwise'
 test('a real run needs a linked session with its sync running', options, async () => {
   const body = { restarts: [RESTART.toISOString()], dryRun: false }
   manager.runtime(id).sync = undefined
-  assert.equal((await call('POST', `${id}/recover`, ADMIN_KEY, body)).status, 503)
+  assert.match((await call('POST', `${id}/recover`, ADMIN_KEY, body)).body.error, /still connecting/)
   await sql`UPDATE sessions SET session_enc = NULL WHERE id = ${id}`
   assert.equal((await call('POST', `${id}/recover`, ADMIN_KEY, body)).status, 409)
 })
@@ -402,4 +411,84 @@ test('the operator command stops everything when Telegram asks for a long wait',
   const result = await command('--restarts', RESTART.toISOString(), '--sessions', id, '--run')
   assert.equal(result.code, 1)
   assert.match(result.stderr, /wait 400s/)
+})
+
+/** The app's operator routes, over the real bridge client and the bridge above. */
+async function appServer(rows, settings) {
+  const nuxt = createRequire(createRequire(import.meta.url).resolve('nuxt/package.json'))
+  const h3 = createRequire(nuxt.resolve('nitropack/package.json'))('h3')
+  const { createFetch } = nuxt('ofetch')
+  const { defineEventHandler, createError, isError, getRouterParam, setResponseStatus, readBody } = h3
+  Object.assign(globalThis, {
+    defineEventHandler, createError, isError, getRouterParam, setResponseStatus, readBody,
+    $fetch: createFetch({ fetch, Headers, AbortController }),
+    useRuntimeConfig: () => ({ opsKey: OPS_KEY, ...settings }),
+    httpStatusOf: error => error?.statusCode,
+    getRow: async (_table, id) => rows[id],
+    instanceKind: row => row.kind,
+  })
+  for (const file of ['deployment-backends', 'telegram-bridges', 'deadline', 'net-guard', 'lookup-cache', 'keyed-resource', 'db-rows', 'search-terms', 'pg-pool', 'media', 'evolution-db', 'telegram-search', 'telegram-db', 'telegram', 'parse-body', 'ops-auth', 'telegram-recovery']) {
+    Object.assign(globalThis, await import(`../server/utils/${file}.ts`))
+  }
+  const router = h3.createRouter()
+  for (const method of ['get', 'post', 'delete']) {
+    router[method]('/api/ops/telegram-recovery/:id', (await import(`../server/api/ops/telegram-recovery/[id].${method}.ts`)).default)
+  }
+  const { createServer } = await import('node:http')
+  const app = createServer(h3.toNodeListener(h3.createApp().use(router)))
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  return app
+}
+const OPS_KEY = 'o'.repeat(32)
+
+test('the operator runs it for one connection through the app, on the bridge that holds it', options, async () => {
+  const chat = await channel(1, [[1, at(-10)], [3, at(5)]])
+  has(1, [2])
+  const own = { kind: 'telegram', instance_id: id, base_url: base }
+  const app = await appServer({
+    mine: own, theirs: { ...own, base_url: 'https://bridge.example' }, wa: { ...own, kind: 'whatsapp' },
+  }, {
+    telegramUrl: 'http://127.0.0.1:1', telegramAdminKey: 'of the first bridge',
+    telegramExtraBridges: JSON.stringify([{ name: 'second', url: base, adminKey: ADMIN_KEY, databaseUrl }]),
+  })
+  const ask = async (method, connection, body, key = OPS_KEY) => {
+    const response = await fetch(`http://127.0.0.1:${app.address().port}/api/ops/telegram-recovery/${connection}`, {
+      method, headers: { 'authorization': `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body),
+    })
+    return { status: response.status, body: await response.json() }
+  }
+  const settled = async () => {
+    for (;;) {
+      const { body } = await ask('GET', 'mine')
+      if (body.finishedAt) return body
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  try {
+    const body = { restarts: [RESTART.toISOString()] }
+    for (const method of ['GET', 'POST', 'DELETE']) {
+      assert.equal((await ask(method, 'mine', method === 'POST' ? body : undefined, 'x'.repeat(32))).status, 401)
+    }
+    assert.equal((await ask('GET', 'mine')).status, 404)
+    assert.equal((await ask('POST', 'nobody', body)).status, 404)
+    assert.equal((await ask('POST', 'wa', body)).status, 404)
+    assert.equal((await ask('POST', 'theirs', body)).status, 422)
+    assert.equal((await ask('POST', 'mine', {})).status, 400)
+
+    assert.equal((await ask('POST', 'mine', body)).status, 202)
+    const counted = await settled()
+    assert.deepEqual([counted.dryRun, counted.missing], [true, 1])
+    assert.deepEqual(telegram.requests, [])
+
+    assert.equal((await ask('POST', 'mine', { ...body, dryRun: false })).status, 202)
+    assert.equal((await ask('POST', 'mine', { ...body, dryRun: false })).status, 409)
+    const done = await settled()
+    assert.deepEqual([done.stopped, done.recovered], ['done', 1])
+    assert.equal('messages' in done, false)
+    assert.deepEqual(await stored(chat), [1, 2, 3])
+  }
+  finally {
+    app.closeAllConnections()
+    app.close()
+  }
 })

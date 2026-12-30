@@ -412,6 +412,21 @@ docker exec <container> bash -c '. /usr/local/bin/automata-env &&
 - `--sessions <id>,<id>` picks accounts instead of `--all`. Try one first.
 - `--messages` adds the numbers of the messages it recovered.
 
+For one connection at a time, the web app does the same over HTTP. It needs
+`NUXT_OPS_KEY` ([how to set it](whatsapp.md#daily-online-pulse)) and works for
+connections on this deployment's own bridges. The id is the one in the
+connection's page address:
+
+```bash
+curl -X POST https://<your app>/api/ops/telegram-recovery/<connection id> \
+  -H "Authorization: Bearer $NUXT_OPS_KEY" -H "Content-Type: application/json" \
+  -d '{"restarts": ["2026-12-29T16:18:49Z"], "dryRun": true}'
+```
+
+It answers as soon as the run has started. `GET` on the same address shows how
+far it is, and is finished once `finishedAt` is set; `DELETE` stops it. Send
+`"dryRun": false` to fetch the messages.
+
 It is slow on purpose: one request every three seconds or so, three accounts at
 a time, at most 300 requests per account per day, and it waits while live
 messages are being processed. An account Telegram asks to wait for over a minute

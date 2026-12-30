@@ -365,6 +365,9 @@ export function createTelegramAdminBridge(creds: TelegramAdminCredentials) {
   return {
     createSession: (name: string) => client<{ id: string, name: string, apiKey: string }>('/sessions', { method: 'POST', body: { name } }),
     deleteSession: (id: string) => client(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: BRIDGE_SESSION_WIPE_DEADLINE_MS }),
+    /** Start, follow or end a recovery (telegram-recovery.ts). */
+    recovery: (id: string, method: 'GET' | 'POST' | 'DELETE', body?: { restarts: string[], dryRun: boolean }) =>
+      client<TelegramRecovery & { messages?: unknown }>(`/sessions/${encodeURIComponent(id)}/recover`, { method, body }),
   }
 }
 

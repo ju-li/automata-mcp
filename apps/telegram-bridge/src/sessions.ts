@@ -420,7 +420,7 @@ export class SessionManager {
     const rt = this.runtime(id)
     if (!dryRun) {
       this.connectedClient(rt)
-      if (!rt.sync) throw new HttpError(503, 'This session is still connecting. Try again in a minute.')
+      if (!rt.sync) throw new HttpError(409, 'This session is still connecting. Try again in a minute.')
     }
 
     const progress = newProgress(restarts.length, dryRun)
