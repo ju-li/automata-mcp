@@ -1,8 +1,8 @@
 /**
- * Replying to one Telegram message: `replyToMessageId` on send-telegram-message
- * down to the request teleproto makes, and `replyTo` back in reads. The bridge's
- * HTTP routes, session code, teleproto and SQL are the real ones; only
- * Telegram's answer is made up.
+ * Replying to one Telegram message: `replyToMessageId` on the text, media and
+ * poll tools down to the request teleproto makes, and `replyTo` back in reads.
+ * The app's bridge client, the bridge's HTTP routes, session code, teleproto and
+ * SQL are the real ones; only Telegram's answer is made up.
  *
  *   pnpm test:telegram-replies
  *
@@ -19,13 +19,15 @@ import { SessionManager } from '../../telegram-bridge/src/sessions.ts'
 import { messageRow, shortMessageRow } from '../../telegram-bridge/src/sync/convert.ts'
 import { SyncStore } from '../../telegram-bridge/src/sync/store.ts'
 import { connect, ensureBridgeSchema, migrate } from '../../telegram-bridge/src/db.ts'
-import { withReplyNote } from '../server/utils/telegram-sent.ts'
+import { withReplyNote, withSentNote } from '../server/utils/telegram-sent.ts'
 
 const url = process.env.TEST_DATABASE_URL
 const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
 
 // teleproto is the bridge's dependency, not the web app's.
 const { Api, TelegramClient, helpers, sessions } = createRequire(new URL('../../telegram-bridge/package.json', import.meta.url))('teleproto')
+// ofetch is Nuxt's: the `$fetch` the app runs on.
+const { createFetch } = createRequire(createRequire(import.meta.url).resolve('nuxt/package.json'))('ofetch')
 const long = value => helpers.returnBigInt(value)
 
 const T0 = 1_798_000_000
@@ -70,16 +72,27 @@ registerHooks({
 })
 
 const database = `tg_replies_${randomUUID().slice(0, 8)}`
-let admin, sql, store, server, tool, reader, instance
+let admin, sql, store, server, tool, media, image, poll, reader, instance
 /** What the tool runs as. */
 let scope, sendDisclaimer
 /** Requests that reached Telegram, and what it answers. */
 let requests, answer
-/** Bridge routes called; `oldBridge` hides the reply route. */
+/** Bridge routes called; `oldBridge` hides the reply routes. */
 let calls, oldBridge
 
 /** Telegram's short answer to a private send: an id and a date, nothing about the reply. */
 const shortAnswer = () => new Api.UpdateShortSentMessage({ out: true, id: 100, pts: 1, ptsCount: 1, date: T0 + 100 })
+/** A private file or poll is answered in full, never short; the message carries the reply it was given. */
+const mediaAnswer = request => new Api.Updates({
+  updates: [
+    new Api.UpdateMessageID({ id: 100, randomId: request.randomId }),
+    new Api.UpdateNewMessage({
+      message: message(100, PERSON, { out: true, ...(request.replyTo && replied({ replyToMsgId: request.replyTo.replyToMsgId })) }),
+      pts: 1, ptsCount: 1,
+    }),
+  ],
+  users: [], chats: [], date: T0 + 100, seq: 0,
+})
 /** Its full answer, as in a supergroup. */
 const fullAnswer = (chat, fields) => request => new Api.Updates({
   updates: [
@@ -112,6 +125,8 @@ before(async () => {
     requests.push(request)
     return answer(request)
   }
+  // Uploading a file's bytes has a connection of its own.
+  client._media.savePart = async () => true
   const manager = Object.create(SessionManager.prototype)
   Object.assign(manager, {
     sql,
@@ -122,21 +137,17 @@ before(async () => {
   store = new SyncStore(sql, session.id)
   server = createBridgeServer(manager, { adminKey: 'admin', telegram: { apiId: 1, apiHash: 'x' } })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const base = `http://127.0.0.1:${server.address().port}/sessions/${session.id}`
+  const base = `http://127.0.0.1:${server.address().port}`
   instance = { id: 'c', kind: 'telegram', name: 'tg', base_url: 'default', instance_id: session.id }
 
-  const post = async (route, body) => {
-    calls.push({ route, body })
-    const response = await fetch(`${base}/${oldBridge && route === 'send-reply' ? 'no-such-route' : route}`, {
-      method: 'POST',
-      headers: { 'authorization': `Bearer ${session.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const data = await response.json()
-    if (!response.ok) throw Object.assign(new Error('bridge'), { statusCode: response.status, data })
-    return data
+  const recorded = async (target, init) => {
+    const route = new URL(target).pathname.split('/').at(-1)
+    calls.push({ route, body: init.body && JSON.parse(init.body) })
+    const hidden = oldBridge && /-reply$|^reply-target$/.test(route)
+    return fetch(hidden ? `${base}/no-such-route` : target, init)
   }
   Object.assign(globalThis, {
+    $fetch: createFetch({ fetch: recorded, Headers, AbortController }),
     useRuntimeConfig: () => ({ allowPrivateTargets: true, public: {} }),
     createError: input => Object.assign(new Error(input.message ?? input.statusMessage), input, { ours: true }),
     isError: error => error?.ours === true,
@@ -148,21 +159,22 @@ before(async () => {
     instanceKind: row => row.kind,
     defineKindTool: definition => definition,
     useMcpAuth: () => ({ kind: 'telegram', instance, scope, sendDisclaimer }),
-    withSendDisclaimer: (text, line) => line ? `${text}\n\n${line}` : text,
-    disclaimerField: line => line ? { disclaimerAppended: line } : {},
     withReplyNote,
+    withSentNote,
   })
   const load = name => import(`../server/utils/${name}.ts`)
-  for (const name of ['deadline', 'net-guard', 'lookup-cache', 'keyed-resource', 'db-rows', 'search-terms', 'pg-pool', 'media', 'evolution-db', 'telegram-search', 'telegram-db', 'telegram']) {
+  for (const name of ['deadline', 'net-guard', 'lookup-cache', 'keyed-resource', 'db-rows', 'search-terms', 'pg-pool', 'media', 'evolution-db', 'telegram-search', 'telegram-db', 'telegram', 'telegram-poll', 'send-disclaimer', 'file-sniff', 'send-file', 'send-media']) {
     const { deploymentBridgeOf: _a, deploymentTelegramBridges: _b, onDeploymentBridge: _c, ...rest } = await load(name)
     Object.assign(globalThis, rest)
   }
-  globalThis.useTelegramBridge = () => ({
-    send: (chatId, text) => post('send', { chatId, text }),
-    sendReply: (chatId, text, replyToMessageId) => post('send-reply', { chatId, text, replyToMessageId }).then(withReplyNote),
-  })
+  const bridge = createTelegramBridge({ baseUrl: base, apiKey: session.apiKey, sessionId: session.id, userSupplied: false })
+  globalThis.useTelegramBridge = () => bridge
   reader = await load('telegram-db')
-  tool = (await import('../server/mcp/tools/telegram/send-telegram-message.ts')).default
+  const toolNamed = async name => (await import(`../server/mcp/tools/telegram/${name}.ts`)).default
+  tool = await toolNamed('send-telegram-message')
+  media = await toolNamed('send-telegram-media')
+  image = await toolNamed('send-telegram-image')
+  poll = await toolNamed('send-telegram-poll')
 })
 
 after(async () => {
@@ -178,7 +190,7 @@ after(async () => {
 beforeEach(async () => {
   requests = []
   calls = []
-  answer = shortAnswer
+  answer = request => request.className === 'messages.SendMedia' ? mediaAnswer(request) : shortAnswer()
   oldBridge = false
   scope = { allChats: true, chatJids: [] }
   sendDisclaimer = undefined
@@ -188,8 +200,8 @@ beforeEach(async () => {
 const send = input => tool.handler({ chatId: PERSON, text: 'hi', ...input })
 const read = async (chatId, extra = {}) =>
   (await reader.listTelegramMessagesPage(instance, { chatId, limit: 10, page: 1, ...extra })).messages
-const refused = async (input, statusCode, message) => {
-  await assert.rejects(send(input), error => error.statusCode === statusCode && message.test(error.message))
+const refused = async (input, statusCode, message, how = send) => {
+  await assert.rejects(how(input), error => error.statusCode === statusCode && message.test(error.message))
   assert.equal(requests.length, 0)
 }
 
@@ -262,4 +274,94 @@ test('an older bridge refuses the reply instead of sending it unquoted', options
   console.error = () => {}
   await refused({ replyToMessageId: 7 }, 503, /too old to send replies.*Nothing was sent/).finally(() => { console.error = quiet })
   assert.equal((await send({})).messageId, 100)
+})
+
+/* ---- files and polls ---- */
+
+const PNG = { fileBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' }
+const TEXT = { fileBase64: Buffer.from('plain words').toString('base64'), fileName: 'notes.txt' }
+const sendFiles = input => media.handler({ chatId: PERSON, items: [PNG], ...input })
+const sendImage = input => image.handler({ chatId: PERSON, imageBase64: PNG.fileBase64, ...input })
+const sendPoll = input => poll.handler({ chatId: PERSON, question: 'Lunch?', options: ['Yes', 'No'], type: 'regular', isAnonymous: true, allowsMultipleAnswers: false, ...input })
+
+test('files and polls without the new input go out as before', options, async () => {
+  const { sent } = await sendFiles({ items: [PNG] })
+  await sendFiles({ items: [TEXT] })
+  await sendPoll({})
+  assert.deepEqual(calls.map(({ route }) => route), ['send-photo', 'send-document', 'send-poll'])
+  assert.deepEqual(requests.map(({ replyTo }) => replyTo), [undefined, undefined, undefined])
+  assert.equal('replyTo' in sent[0], false)
+})
+
+test('a photo, a document and a poll can each reply', options, async () => {
+  await write(PERSON, message(7))
+  const photo = await sendFiles({ caption: 'look', replyToMessageId: 7 })
+  const document = await sendFiles({ items: [TEXT], replyToMessageId: 7 })
+  const asked = await sendPoll({ replyToMessageId: 7 })
+  assert.deepEqual(requests.map(request => [request.className, request.media.className, request.replyTo.replyToMsgId]), [
+    ['messages.SendMedia', 'InputMediaUploadedPhoto', 7],
+    ['messages.SendMedia', 'InputMediaUploadedDocument', 7],
+    ['messages.SendMedia', 'InputMediaPoll', 7],
+  ])
+  assert.equal(requests[0].message, 'look')
+  assert.deepEqual([photo.sent[0].replyTo, document.sent[0].replyTo, asked.replyTo], [7, 7, 7])
+  assert.equal((await read(PERSON))[0].replyTo, 7)
+})
+
+test('of several files the first quotes, and the rest follow it into its topic', options, async () => {
+  await write(FORUM, message(8, FORUM, replied(inTopic)))
+  answer = request => fullAnswer(FORUM, request.replyTo.replyToMsgId === 8
+    ? replied({ forumTopic: true, replyToMsgId: 8, replyToTopId: TOPIC })
+    : replied(inTopic))(request)
+  const { sent } = await sendFiles({ chatId: FORUM, items: [PNG, TEXT], replyToMessageId: 8 })
+  assert.deepEqual(requests.map(({ replyTo }) => [replyTo.replyToMsgId, replyTo.topMsgId]), [[8, TOPIC], [TOPIC, undefined]])
+  assert.deepEqual(sent.map(({ replyTo, note }) => [replyTo, note]), [[8, undefined], [undefined, undefined]])
+})
+
+test('outside a topic the later files carry no reply', options, async () => {
+  await write(PERSON, message(7))
+  const { sent } = await sendFiles({ items: [PNG, TEXT], replyToMessageId: 7 })
+  assert.deepEqual(requests.map(({ replyTo }) => replyTo?.replyToMsgId), [7, undefined])
+  assert.deepEqual(sent.map(({ replyTo, note }) => [replyTo, note]), [[7, undefined], [undefined, undefined]])
+})
+
+test('a refused file or poll reply sends nothing, and loads no file', options, async () => {
+  await write(OTHER, message(6, OTHER))
+  await write(PERSON, message(7))
+  await store.tombstoneCommon([7])
+  // A file that would itself be refused (422, another message) if it were loaded first.
+  const broken = { items: [{ fileBase64: 'AAAA' }] }
+  await refused({ ...broken, replyToMessageId: 6 }, 404, /No synced message with id 6/, sendFiles)
+  await refused({ ...broken, replyToMessageId: 7 }, 422, /was deleted/, sendFiles)
+  await refused({ replyToMessageId: 6 }, 404, /No synced message with id 6/, sendPoll)
+  await refused({ replyToMessageId: 7 }, 422, /was deleted/, sendPoll)
+})
+
+test('an older bridge refuses file and poll replies, and still sends both plainly', options, async () => {
+  await write(PERSON, message(7))
+  oldBridge = true
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    await refused({ replyToMessageId: 7 }, 503, /too old to send files as replies.*Nothing was sent/, sendFiles)
+    await refused({ replyToMessageId: 7 }, 503, /too old to send polls as replies.*Nothing was sent/, sendPoll)
+  }
+  finally { console.error = quiet }
+  await sendFiles({})
+  await sendPoll({})
+  assert.equal(requests.length, 2)
+})
+
+test('the older image tool replies the same way', options, async () => {
+  await write(PERSON, message(7), message(9))
+  await store.tombstoneCommon([9])
+  await refused({ imageBase64: 'AAAA', replyToMessageId: 9 }, 422, /was deleted/, sendImage)
+  oldBridge = true
+  const quiet = console.error
+  console.error = () => {}
+  await refused({ replyToMessageId: 7 }, 503, /too old to send files as replies/, sendImage).finally(() => { console.error = quiet })
+  oldBridge = false
+  assert.equal('replyTo' in await sendImage({}), false)
+  assert.equal((await sendImage({ replyToMessageId: 7 })).replyTo, 7)
+  assert.deepEqual(requests.map(({ replyTo }) => replyTo?.replyToMsgId), [undefined, 7])
 })

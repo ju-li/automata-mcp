@@ -194,14 +194,14 @@ Automata has 40 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `read-messages` | One chat's messages, newest first, paged, with optional date range; a `cursor` to fetch only newer ones later |
 | | `search-messages` | Messages containing every word of a query |
 | | `send-text-message` | Send a text message, with @mentions in groups, or as a reply quoting an earlier message (**write**) |
-| | `send-whatsapp-media` | Send up to 5 photos or documents (PDF, Office, text) with a caption (**write**) |
+| | `send-whatsapp-media` | Send up to 5 photos or documents (PDF, Office, text) with a caption, or as a reply quoting an earlier message (**write**) |
 | | `forward-whatsapp-message` | Forward a stored message, media included, to another chat (**write**) |
 | | `send-whatsapp-image` | Send one JPEG or PNG; kept for existing connectors, replaced by `send-whatsapp-media` (**write**) |
 | | `download-whatsapp-media` | The photo, video, voice note or file a message carries (opt-in) |
 | | `get-whatsapp-group-info` | A group's subject, description, settings, members and admins |
 | | `get-whatsapp-profile-picture` | A person's or group's current profile picture |
 | | `send-whatsapp-reaction` | React to a message with an emoji, or remove the reaction (**write**) |
-| | `send-whatsapp-poll` | Send a poll (**write**) |
+| | `send-whatsapp-poll` | Send a poll, or one quoting an earlier message (**write**) |
 | | `send-whatsapp-location` | Send a map pin (**write**) |
 | | `mark-whatsapp-read` | Mark received messages as read (**write**, opt-in) |
 | Telegram | `get-telegram-status` | Whether the account is linked and online, and sync progress |
@@ -209,9 +209,9 @@ Automata has 40 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `read-telegram-messages` | One chat's messages, newest first, paged; a `cursor` to fetch only newer ones later |
 | | `search-telegram-messages` | Messages and captions containing every word of a query |
 | | `send-telegram-message` | Send plain text to a chat, @username or phone number, or as a reply quoting an earlier message (**write**) |
-| | `send-telegram-media` | Send up to 5 photos or documents (PDF, Office, text) with a caption (**write**) |
+| | `send-telegram-media` | Send up to 5 photos or documents (PDF, Office, text) with a caption, or as a reply quoting an earlier message (**write**) |
 | | `send-telegram-image` | Send one JPEG or PNG; kept for existing connectors, replaced by `send-telegram-media` (**write**) |
-| | `send-telegram-poll` | Send a poll, or a quiz that reveals the correct answer after voting (**write**) |
+| | `send-telegram-poll` | Send a poll, or a quiz that reveals the correct answer after voting; either can quote an earlier message (**write**) |
 | | `download-telegram-media` | The photo, video, voice message or file a message carries (opt-in) |
 | WhatsApp, Telegram | `create-upload-link` | A one-time link to upload a file from your device, for the media sends |
 | Email | `get-mailbox-status` | Which mailbox, whether sync works, when it last ran |

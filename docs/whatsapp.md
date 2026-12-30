@@ -1025,9 +1025,10 @@ files of any size, including ones too large to download.
 
 ## Replying to a message
 
-`send-text-message` takes `replyToMessageId`, the `id` of a message in the same
-chat, and WhatsApp shows the reply with that message quoted above it. `number`
-must then be the chat's full `jid`, not a phone number. When reading,
+`send-text-message`, `send-whatsapp-media`, `send-whatsapp-poll` and the older
+`send-whatsapp-image` take `replyToMessageId`, the `id` of a message in the same
+chat, and WhatsApp shows the reply with that message quoted above it. `number` must then be the chat's
+full `jid`, not a phone number. When reading,
 `read-messages` puts `replyTo` on a reply: the `id` of the message it quotes,
 which may be on an older page.
 
@@ -1037,7 +1038,9 @@ which may be on an older page.
 - **HD photos** are quoted as their first copy, the one WhatsApp shows.
 - **No `replyTo`** on an answer to a status, or on a private answer to a group
   message: what they quote is in another chat.
-- Text only. Files, polls and locations can't quote a message.
+- **Several files:** the first one quotes the message, as it carries the caption.
+  The quote is checked before any file is downloaded or upload used.
+- Locations and forwards can't quote a message.
 
 ## Sending files
 

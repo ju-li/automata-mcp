@@ -103,12 +103,20 @@ const sendBody = z.object({
   text: z.string().min(1).max(4096),
 })
 
-const sendReplyBody = sendBody.extend({ replyToMessageId: z.number().int().positive().max(2 ** 31 - 1) })
+const messageIdSchema = z.number().int().positive().max(2 ** 31 - 1)
+
+const sendReplyBody = sendBody.extend({ replyToMessageId: messageIdSchema })
+
+/** False `quote`: only post in that message's forum topic, as the later files of a reply do. */
+const replyRequest = (messageId: number | undefined, quote = true) => messageId === undefined ? undefined : { messageId, quote }
+
+const replyTargetQuery = z.object({ chatId: chatIdSchema, messageId: z.coerce.number().pipe(messageIdSchema) })
 
 // Telegram's poll limits, re-checked here: the app validates too, but the
 // bridge is the last thing before Telegram and other callers may not.
 const sendPollBody = z.object({
   chatId: chatIdSchema,
+  replyToMessageId: messageIdSchema.optional(),
   question: z.string().min(1).max(300),
   options: z.array(z.string().min(1).max(100)).min(2).max(12),
   type: z.enum(['quiz', 'regular']).default('regular'),
@@ -134,6 +142,8 @@ const sendPollBody = z.object({
 
 const sendPhotoBody = z.object({
   chatId: chatIdSchema,
+  replyToMessageId: messageIdSchema.optional(),
+  quote: z.boolean().default(true),
   // Telegram's caption limit for an ordinary account; empty = no caption.
   caption: z.string().max(1024).default(''),
   // Only what the app sends after checking the bytes: both go as a photo.
@@ -143,6 +153,8 @@ const sendPhotoBody = z.object({
 
 const sendDocumentBody = z.object({
   chatId: chatIdSchema,
+  replyToMessageId: messageIdSchema.optional(),
+  quote: z.boolean().default(true),
   caption: z.string().max(1024).default(''),
   // Cleaned by the app (send-file.ts `sendFileName`); checked again here
   // because it becomes the name recipients see: no path, no control chars.
@@ -273,30 +285,42 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       },
     },
     {
-      label: 'POST /sessions/:id/send-photo', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-photo$/, access: 'session', needsTelegram: true,
+      // Asked before the app downloads a file to reply with. 404 and 422 as a reply send answers them.
+      label: 'GET /sessions/:id/reply-target', method: 'GET', pattern: /^\/sessions\/([^/]+)\/reply-target$/, access: 'session', needsTelegram: true,
+      handle: async ({ id, query }) => {
+        const { chatId, messageId } = parse(replyTargetQuery, Object.fromEntries(query))
+        await manager.checkReplyTarget(id, chatId, messageId)
+        return { status: 200, body: { ok: true } }
+      },
+    },
+    // The three below also answer as `…-reply`, which the app calls with
+    // `replyToMessageId`: a bridge without that name sends nothing, for the
+    // reason `send-reply` has its own route.
+    {
+      label: 'POST /sessions/:id/send-photo', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-photo(?:-reply)?$/, access: 'session', needsTelegram: true,
       maxBody: MAX_PHOTO_BODY_BYTES,
       handle: async ({ id, body }) => {
-        const { chatId, caption, mimeType, image } = parse(sendPhotoBody, body)
+        const { chatId, caption, mimeType, image, replyToMessageId, quote } = parse(sendPhotoBody, body)
         const bytes = Buffer.from(image, 'base64')
         if (bytes.length === 0 || bytes.length > MAX_PHOTO_IMAGE_BYTES) throw new HttpError(400, 'image: empty or too large')
-        return { status: 200, body: await manager.sendPhoto(id, chatId, bytes, mimeType, caption) }
+        return { status: 200, body: await manager.sendPhoto(id, chatId, bytes, mimeType, caption, replyRequest(replyToMessageId, quote)) }
       },
     },
     {
-      label: 'POST /sessions/:id/send-document', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-document$/, access: 'session', needsTelegram: true,
+      label: 'POST /sessions/:id/send-document', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-document(?:-reply)?$/, access: 'session', needsTelegram: true,
       maxBody: MAX_DOCUMENT_BODY_BYTES,
       handle: async ({ id, body }) => {
-        const { chatId, caption, fileName, file } = parse(sendDocumentBody, body)
+        const { chatId, caption, fileName, file, replyToMessageId, quote } = parse(sendDocumentBody, body)
         const bytes = Buffer.from(file, 'base64')
         if (bytes.length === 0 || bytes.length > MAX_DOCUMENT_BYTES) throw new HttpError(400, 'file: empty or too large')
-        return { status: 200, body: await manager.sendDocument(id, chatId, bytes, fileName, caption) }
+        return { status: 200, body: await manager.sendDocument(id, chatId, bytes, fileName, caption, replyRequest(replyToMessageId, quote)) }
       },
     },
     {
-      label: 'POST /sessions/:id/send-poll', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-poll$/, access: 'session', needsTelegram: true,
+      label: 'POST /sessions/:id/send-poll', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-poll(?:-reply)?$/, access: 'session', needsTelegram: true,
       handle: async ({ id, body }) => {
-        const { chatId, ...poll } = parse(sendPollBody, body)
-        return { status: 200, body: await manager.sendPoll(id, chatId, poll) }
+        const { chatId, replyToMessageId, ...poll } = parse(sendPollBody, body)
+        return { status: 200, body: await manager.sendPoll(id, chatId, poll, replyRequest(replyToMessageId)) }
       },
     },
     {

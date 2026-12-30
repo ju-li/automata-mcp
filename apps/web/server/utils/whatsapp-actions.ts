@@ -68,6 +68,7 @@ export async function postWhatsappMedia(number: string, media: {
   fileName?: string
   caption?: string
   mentioned?: readonly string[]
+  quoted?: QuotedMessage
 }): Promise<Record<string, unknown>> {
   return postEvolutionSend('/message/sendMedia', number, {
     number,
@@ -77,6 +78,7 @@ export async function postWhatsappMedia(number: string, media: {
     ...(media.fileName && { fileName: media.fileName }),
     ...(media.caption && { caption: media.caption }),
     ...(media.mentioned?.length && { mentioned: media.mentioned }),
+    ...(media.quoted && { quoted: media.quoted }),
     // Evolution uploads the file to WhatsApp before it answers.
   }, 120_000)
 }

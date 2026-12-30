@@ -679,8 +679,14 @@ export class SessionManager {
       id,
       chatId,
       (client, peer, replyTo) => client.sendMessage(peer, { message: text, parseMode: false, replyTo }),
-      replyToMessageId,
+      { messageId: replyToMessageId, quote: true },
     )
+  }
+
+  /** Refuse, as a reply send would, a message that can't be replied to. */
+  async checkReplyTarget(id: string, chatId: string, messageId: number): Promise<void> {
+    await this.row(id)
+    await replyTargetIn(new SyncStore(this.sql, id), chatId, messageId)
   }
 
   /**
@@ -695,14 +701,16 @@ export class SessionManager {
     image: Buffer,
     mimeType: 'image/jpeg' | 'image/png',
     caption: string,
+    reply?: ReplyRequest,
   ): Promise<SentAnswer> {
     const name = mimeType === 'image/png' ? 'image.png' : 'image.jpg'
-    return this.sendTo(id, chatId, (client, peer) => client.sendFile(peer, {
+    return this.sendTo(id, chatId, (client, peer, replyTo) => client.sendFile(peer, {
       file: new teleproto.uploads.CustomFile(name, image.length, '', image),
       caption,
       parseMode: false,
       forceDocument: false,
-    }))
+      replyTo,
+    }), reply)
   }
 
   /**
@@ -719,14 +727,16 @@ export class SessionManager {
     file: Buffer,
     fileName: string,
     caption: string,
+    reply?: ReplyRequest,
   ): Promise<SentAnswer> {
-    return this.sendTo(id, chatId, (client, peer) => client.sendFile(peer, {
+    return this.sendTo(id, chatId, (client, peer, replyTo) => client.sendFile(peer, {
       file: new teleproto.uploads.CustomFile(fileName, file.length, '', file),
       caption,
       parseMode: false,
       forceDocument: true,
       attributes: [new Api.DocumentAttributeFilename({ fileName })],
-    }))
+      replyTo,
+    }), reply)
   }
 
   /**
@@ -740,8 +750,9 @@ export class SessionManager {
     id: string,
     chatId: string,
     poll: SendPollInput,
+    reply?: ReplyRequest,
   ): Promise<SentAnswer> {
-    return this.sendTo(id, chatId, (client, peer) => client.sendPoll(peer, {
+    return this.sendTo(id, chatId, (client, peer, replyTo) => client.sendPoll(peer, {
       question: poll.question,
       answers: poll.options,
       quiz: poll.type === 'quiz',
@@ -750,21 +761,23 @@ export class SessionManager {
       publicVoters: !poll.isAnonymous,
       multipleChoice: poll.allowsMultipleAnswers,
       parseMode: false,
-    }))
+    }, { replyTo }), reply)
   }
 
   /**
    * Resolve a known chat to a peer, run one send, store the sent message.
    *
-   * `replyToMessageId` is looked up in **this chat's** synced messages first:
+   * `reply.messageId` is looked up in **this chat's** synced messages first:
    * private chats and basic groups share one id counter per account, so an id
-   * alone could name a message in another chat.
+   * alone could name a message in another chat. Without `quote` the send only
+   * goes to that message's forum topic: the later files of a reply, which would
+   * otherwise land in the group's General topic.
    */
   private async sendTo(
     id: string,
     chatId: string,
     sendWith: (client: TelegramClient, peer: Api.TypeInputPeer, replyTo?: Api.InputReplyToMessage) => Promise<Api.Message | undefined>,
-    replyToMessageId?: number,
+    reply?: ReplyRequest,
   ): Promise<SentAnswer> {
     await this.row(id)
     const rt = this.runtime(id)
@@ -777,17 +790,19 @@ export class SessionManager {
     }
 
     let replyTo: Api.InputReplyToMessage | undefined
-    if (replyToMessageId !== undefined) {
-      const target = await store.replyTarget(chatId, replyToMessageId)
-      if (!target) {
-        throw new HttpError(404, `No synced message with id ${replyToMessageId} in this chat. Nothing was sent.`, 'message_not_found')
-      }
-      if (target.deleted) throw new HttpError(422, 'That message was deleted, so it cannot be replied to. Nothing was sent.')
+    const quotedId = reply?.quote ? reply.messageId : undefined
+    if (quotedId !== undefined) {
+      const target = await replyTargetIn(store, chatId, quotedId)
       // Telegram wants the topic too, for a reply in a forum topic.
       replyTo = new Api.InputReplyToMessage({
-        replyToMsgId: replyToMessageId,
+        replyToMsgId: quotedId,
         ...(target.topicId !== null && { topMsgId: target.topicId }),
       })
+    }
+    else if (reply) {
+      // To post in a topic is to reply to the topic itself.
+      const topicId = (await store.replyTarget(chatId, reply.messageId))?.topicId ?? null
+      if (topicId !== null) replyTo = new Api.InputReplyToMessage({ replyToMsgId: topicId })
     }
 
     // A minute early, for a clock that disagrees with Telegram's.
@@ -800,13 +815,13 @@ export class SessionManager {
     catch (error) {
       throw toHttpError(error)
     }
-    if (message && replyTo && !message.replyTo && !(message.peerId instanceof Api.PeerChannel)) {
+    if (message && quotedId !== undefined && !message.replyTo && !(message.peerId instanceof Api.PeerChannel)) {
       // In private chats and basic groups Telegram's answer to a send can be its
       // short form (id and date only), so the message teleproto builds from it
       // has no reply header. Without this it is stored as no reply at all. In a
       // supergroup the answer is the whole message: a missing header there means
       // the reply was dropped.
-      message.replyTo = new Api.MessageReplyHeader({ replyToMsgId: replyTo.replyToMsgId })
+      message.replyTo = new Api.MessageReplyHeader({ replyToMsgId: quotedId })
     }
     if (message) {
       await rt.sync?.saveMessages([message])
@@ -819,8 +834,8 @@ export class SessionManager {
     }
     // Compared, not just present: in a forum topic every message has a header, naming the topic.
     const header = message?.replyTo
-    const confirmed = header instanceof Api.MessageReplyHeader && header.replyToMsgId === replyToMessageId
-    return sentAnswer(chatId, message, confirmed ? replyToMessageId : undefined)
+    const confirmed = header instanceof Api.MessageReplyHeader && header.replyToMsgId === quotedId
+    return sentAnswer(chatId, message, confirmed ? quotedId : undefined)
   }
 
   /**
@@ -1870,4 +1885,15 @@ function extendRefusal(stopped: BackfillStop | null): string {
     case 'inaccessible': return 'Telegram does not allow this account to read this chat\'s older history.'
     case 'count': return 'Older history for this chat is already being fetched.'
   }
+}
+
+/** The message a send answers. Without `quote`, only its forum topic is used. */
+type ReplyRequest = { messageId: number, quote: boolean }
+
+/** The message a reply names, or the refusal: not synced in this chat, or deleted. */
+async function replyTargetIn(store: SyncStore, chatId: string, messageId: number): Promise<{ topicId: number | null }> {
+  const target = await store.replyTarget(chatId, messageId)
+  if (!target) throw new HttpError(404, `No synced message with id ${messageId} in this chat. Nothing was sent.`, 'message_not_found')
+  if (target.deleted) throw new HttpError(422, 'That message was deleted, so it cannot be replied to. Nothing was sent.')
+  return target
 }

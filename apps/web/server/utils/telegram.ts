@@ -271,6 +271,11 @@ function bridgeFetch(baseUrl: string, key: string, userSupplied: boolean) {
   })
 }
 
+/** A reply's own route: an older bridge answers 404 there, where it would ignore a field and send no reply. */
+const replySuffix = (replyToMessageId: number | undefined) => replyToMessageId === undefined ? '' : '-reply'
+
+const sentNoteFor = (replyToMessageId: number | undefined) => replyToMessageId === undefined ? withSentNote : withReplyNote
+
 export function createTelegramBridge(creds: TelegramCredentials) {
   const client = bridgeFetch(creds.baseUrl, creds.apiKey, creds.userSupplied)
   const session = `/sessions/${encodeURIComponent(creds.sessionId)}`
@@ -297,25 +302,27 @@ export function createTelegramBridge(creds: TelegramCredentials) {
       method: 'POST',
       body: { chatId, text, replyToMessageId },
     }).then(withReplyNote),
-    sendPoll: (chatId: string, poll: TelegramPollInput) => client<BridgeSent>(`${session}/send-poll`, {
+    // Whether a message can be replied to, asked before a file is downloaded.
+    replyTarget: (chatId: string, messageId: number) => client(`${session}/reply-target`, { query: { chatId, messageId } }),
+    sendPoll: (chatId: string, poll: TelegramPollInput, replyToMessageId?: number) => client<BridgeSent>(`${session}/send-poll${replySuffix(replyToMessageId)}`, {
       method: 'POST',
-      body: { chatId, ...poll },
-    }).then(withSentNote),
+      body: { chatId, ...poll, replyToMessageId },
+    }).then(sentNoteFor(replyToMessageId)),
     // One photo as base64 in JSON, like every other bridge route; the bridge
     // caps this route's body to fit `MAX_SEND_PHOTO_BYTES`. Longer deadline:
     // the bridge answers only once Telegram has the upload.
-    sendPhoto: (chatId: string, image: SendFile, caption: string) => client<BridgeSent>(`${session}/send-photo`, {
+    sendPhoto: (chatId: string, image: SendFile, caption: string, replyToMessageId?: number, quote = true) => client<BridgeSent>(`${session}/send-photo${replySuffix(replyToMessageId)}`, {
       method: 'POST',
-      body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64') },
+      body: { chatId, caption, mimeType: image.mimeType, image: image.bytes.toString('base64'), replyToMessageId, quote },
       timeout: 90_000,
-    }).then(withSentNote),
+    }).then(sentNoteFor(quote ? replyToMessageId : undefined)),
     // One document (PDF, Office, text), same shape; the bridge caps the body
     // to fit `MAX_SEND_FILE_BYTES`. Older bridge = router 404 (no `code`).
-    sendDocument: (chatId: string, file: SendFile, caption: string) => client<BridgeSent>(`${session}/send-document`, {
+    sendDocument: (chatId: string, file: SendFile, caption: string, replyToMessageId?: number, quote = true) => client<BridgeSent>(`${session}/send-document${replySuffix(replyToMessageId)}`, {
       method: 'POST',
-      body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64') },
+      body: { chatId, caption, fileName: file.fileName, mimeType: file.mimeType, file: file.bytes.toString('base64'), replyToMessageId, quote },
       timeout: 120_000,
-    }).then(withSentNote),
+    }).then(sentNoteFor(quote ? replyToMessageId : undefined)),
     // The file as a byte stream, never read here: callers pipe it or read it
     // capped (telegram-media.ts). Metadata comes in the bridge's x-media-* headers.
     media: (chatId: string, messageId: number, maxBytes: number, signal?: AbortSignal) => openMediaStream(client, `${session}/media`, {
@@ -462,6 +469,10 @@ export const telegramRecipientSchema = {
   username: z.string().min(1).max(64).optional()
     .describe('Instead of chatId: a public @username, a t.me link, or a phone number'),
 }
+
+/** `replyToMessageId` on every Telegram send. Same name on WhatsApp (`whatsappReplySchema`). */
+export const telegramReplySchema = z.number().int().positive().max(2 ** 31 - 1).optional()
+  .describe('The message to reply to: its `id` exactly as read-telegram-messages or search-telegram-messages returned it. It must be in the chat this is sent to.')
 
 /**
  * The chat a send goes to, checked against the token's scope. A username is
