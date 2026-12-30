@@ -110,6 +110,37 @@ test('a send with no message back answers at once and refetches the chat', async
   assert.ok(calls[0][2] <= Date.now() - 60_000)
 })
 
+test('a send that cannot be stored still answers with its id, and is fetched back', async () => {
+  const calls = []
+  const answer = await send(message(9, { out: true }), {
+    saveMessages: async () => { throw new Error('canceling statement due to statement timeout') },
+    // Never settles: the answer must not wait for it.
+    refetchSince: (...args) => { calls.push(args); return new Promise(() => {}) },
+  })
+  assert.equal(answer.messageId, 9)
+  assert.equal(answer.date, new Date(now * 1000).toISOString())
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], '42')
+})
+
+test('a database that stays down changes nothing: the send is still answered as sent', async () => {
+  const unhandled = []
+  const note = error => unhandled.push(error)
+  process.on('unhandledRejection', note)
+  const { sync } = syncWith(page([message(9, { out: true })]))
+  const gaps = []
+  sync.store = {
+    writeBatch: async () => { throw new Error('connection lost') },
+    setGap: async (chatId) => { gaps.push(chatId); throw new Error('connection lost') },
+  }
+  const answer = await send(message(9, { out: true }), sync)
+  assert.equal(answer.messageId, 9)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  process.off('unhandledRejection', note)
+  assert.deepEqual(gaps, ['42'])
+  assert.deepEqual(unhandled, [])
+})
+
 test('an ordinary send stores its message and refetches nothing', async () => {
   const saved = []
   const answer = await send(message(9, { out: true }), {

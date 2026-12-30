@@ -852,7 +852,15 @@ export class SessionManager {
       })
     }
     if (message) {
-      await rt.sync?.saveMessages([message])
+      try {
+        await rt.sync?.saveMessages([message])
+      }
+      catch (error) {
+        // The message is out: an error here would have it sent again (#494).
+        // Fetched back from Telegram instead, since live sync won't bring it.
+        console.error(`[sessions] ${id}: sent message ${message.id} in ${chatId} could not be stored: ${describeError(error)}; fetching it back`)
+        void rt.sync?.refetchSince(chatId, peer, since).catch(() => {})
+      }
     }
     else {
       console.warn(`[sessions] ${id}: Telegram accepted a send but its answer did not name the message; answering it as sent, id unknown`)
