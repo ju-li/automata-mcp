@@ -1,12 +1,12 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
 
 /**
  * Deprecated alias of `send-telegram-media` (#314), kept because tokens store
  * tool names: renaming it would silently take image sends away from every
- * token that names it. Same arguments as before, plus `uploadId`; one photo,
- * through the same helpers as the media tool (send-media.ts).
+ * token that names it. Same arguments as before, plus `uploadId` and
+ * `replyToMessageId`; one photo, through the same helpers as the media tool (send-media.ts).
  *
  * Recipient handling is `send-telegram-message`'s — a `username` is resolved
  * through the bridge before the scope check, failing closed. The bridge
@@ -30,7 +30,8 @@ export default defineKindTool({
     + '`username`, exactly one of the two. The caption is sent exactly as written. The account must be '
     + 'in the `open` state; check with get-telegram-status first. Messages cannot be unsent from here. '
     + 'The account owner may have set a disclaimer line that is appended to every caption automatically '
-    + '(and counts toward the limit); when one was, the response names it in `disclaimerAppended`.',
+    + '(and counts toward the limit); when one was, the response names it in `disclaimerAppended`. To answer '
+    + 'one particular message, pass its `id` as `replyToMessageId`; the response then carries `replyTo`.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -42,8 +43,9 @@ export default defineKindTool({
     ...sendImageInputSchema,
     caption: z.string().max(1024).optional()
       .describe('Text shown under the photo, sent exactly as written (at most 1024 characters)'),
+    replyToMessageId: telegramReplySchema,
   },
-  handler: async ({ chatId, username, imageUrl, imageBase64, uploadId, caption }) => {
+  handler: async ({ chatId, username, imageUrl, imageBase64, uploadId, caption, replyToMessageId }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     const text = telegramCaption(caption, sendDisclaimer)
@@ -51,9 +53,10 @@ export default defineKindTool({
     const bridge = useTelegramBridge()
     // Before the download: a refused recipient costs no fetch.
     const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'image')
+    if (replyToMessageId !== undefined) await assertTelegramReplyTarget(bridge, target, replyToMessageId)
 
     const image = await loadSendImage({ imageUrl, imageBase64, uploadId })
-    const result = await sendTelegramFile(bridge, target, image, text)
+    const result = await sendTelegramFile(bridge, target, image, text, replyToMessageId)
     return { ...result, ...disclaimerField(sendDisclaimer) }
   },
 })

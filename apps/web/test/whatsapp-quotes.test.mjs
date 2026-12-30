@@ -60,7 +60,7 @@ test('a group quote credits its sender, and is refused when nobody knows who tha
 
 const database = `quotes_test_${randomUUID().slice(0, 8)}`
 const instance = { id: 'c1', kind: 'whatsapp', name: 'wa', instance_id: 'evo1' }
-let admin, sql, chats, tool, media, poll
+let admin, sql, chats, tool, media, image, poll
 let scope, linked, posted, answer
 
 before(async () => {
@@ -110,6 +110,7 @@ before(async () => {
   const toolNamed = async name => (await import(`../server/mcp/tools/whatsapp/${name}.ts`)).default
   tool = await toolNamed('send-text-message')
   media = await toolNamed('send-whatsapp-media')
+  image = await toolNamed('send-whatsapp-image')
   poll = await toolNamed('send-whatsapp-poll')
 })
 
@@ -248,6 +249,7 @@ const PNG = { fileBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const TEXT = { fileBase64: Buffer.from('plain words').toString('base64'), fileName: 'notes.txt' }
 const QUOTED_A = { key: { id: 'A', remoteJid: LID, fromMe: false }, message: { conversation: 'text of A' } }
 const sendFiles = args => media.handler({ number: LID, items: [PNG], ...args })
+const sendImage = args => image.handler({ number: LID, imageBase64: PNG.fileBase64, ...args })
 const sendPoll = args => poll.handler({ number: LID, question: 'Lunch?', options: ['Yes', 'No'], selectableCount: 1, ...args })
 
 test('files and polls without a quote are what they always were', options, async () => {
@@ -299,4 +301,16 @@ test('a file or poll quote Evolution did not confirm is said', options, async ()
     assert.equal('replyTo' in one, false)
     assert.match(one.note, /did not confirm the quote.*Do not resend/)
   }
+})
+
+test('the older image tool quotes the same way', options, async () => {
+  await store('A')
+  await store('gone', { status: 'DELETED' })
+  const plain = await sendImage({})
+  const quoting = await sendImage({ replyToMessageId: 'A' })
+  assert.equal('quoted' in posted[0].body || 'replyTo' in plain, false)
+  assert.deepEqual(posted[1].body.quoted, QUOTED_A)
+  assert.equal(quoting.replyTo, 'A')
+  posted = []
+  await refusal({ imageBase64: 'AAAA', replyToMessageId: 'gone' }, { statusCode: 422, message: /deleted/ }, sendImage)
 })

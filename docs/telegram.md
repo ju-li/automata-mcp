@@ -308,9 +308,9 @@ the bridge's `GET /sessions/:id/media`.
 
 ## Replying to a message
 
-`send-telegram-message`, `send-telegram-media` and `send-telegram-poll` take
-`replyToMessageId`, the `id` of a message in the same chat, and Telegram shows
-the reply with that message quoted above it. When reading,
+`send-telegram-message`, `send-telegram-media`, `send-telegram-poll` and the
+older `send-telegram-image` take `replyToMessageId`, the `id` of a message in the same
+chat, and Telegram shows the reply with that message quoted above it. When reading,
 `read-telegram-messages` puts `replyTo` on a reply: the `id` of the message it
 answers, which may be on an older page.
 
@@ -322,7 +322,6 @@ answers, which may be on an older page.
 - **Several files:** the first one quotes the message, as it carries the caption;
   the others follow it into the same forum topic. The message is checked before
   any file is downloaded or upload used.
-- `send-telegram-image` can't send a reply.
 - **Needs a bridge from this release or later.** With an older bridge the tool
   says the bridge is too old (503) and sends nothing; ordinary sends still work.
 

@@ -72,7 +72,7 @@ registerHooks({
 })
 
 const database = `tg_replies_${randomUUID().slice(0, 8)}`
-let admin, sql, store, server, tool, media, poll, reader, instance
+let admin, sql, store, server, tool, media, image, poll, reader, instance
 /** What the tool runs as. */
 let scope, sendDisclaimer
 /** Requests that reached Telegram, and what it answers. */
@@ -173,6 +173,7 @@ before(async () => {
   const toolNamed = async name => (await import(`../server/mcp/tools/telegram/${name}.ts`)).default
   tool = await toolNamed('send-telegram-message')
   media = await toolNamed('send-telegram-media')
+  image = await toolNamed('send-telegram-image')
   poll = await toolNamed('send-telegram-poll')
 })
 
@@ -280,6 +281,7 @@ test('an older bridge refuses the reply instead of sending it unquoted', options
 const PNG = { fileBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' }
 const TEXT = { fileBase64: Buffer.from('plain words').toString('base64'), fileName: 'notes.txt' }
 const sendFiles = input => media.handler({ chatId: PERSON, items: [PNG], ...input })
+const sendImage = input => image.handler({ chatId: PERSON, imageBase64: PNG.fileBase64, ...input })
 const sendPoll = input => poll.handler({ chatId: PERSON, question: 'Lunch?', options: ['Yes', 'No'], type: 'regular', isAnonymous: true, allowsMultipleAnswers: false, ...input })
 
 test('files and polls without the new input go out as before', options, async () => {
@@ -348,4 +350,18 @@ test('an older bridge refuses file and poll replies, and still sends both plainl
   await sendFiles({})
   await sendPoll({})
   assert.equal(requests.length, 2)
+})
+
+test('the older image tool replies the same way', options, async () => {
+  await write(PERSON, message(7), message(9))
+  await store.tombstoneCommon([9])
+  await refused({ imageBase64: 'AAAA', replyToMessageId: 9 }, 422, /was deleted/, sendImage)
+  oldBridge = true
+  const quiet = console.error
+  console.error = () => {}
+  await refused({ replyToMessageId: 7 }, 503, /too old to send files as replies/, sendImage).finally(() => { console.error = quiet })
+  oldBridge = false
+  assert.equal('replyTo' in await sendImage({}), false)
+  assert.equal((await sendImage({ replyToMessageId: 7 })).replyTo, 7)
+  assert.deepEqual(requests.map(({ replyTo }) => replyTo?.replyToMsgId), [undefined, 7])
 })
