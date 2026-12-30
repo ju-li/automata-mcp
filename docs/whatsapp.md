@@ -1036,11 +1036,29 @@ which may be on an older page.
   view-once or encrypted message; a reaction or an edit record; and a group
   message whose sender WhatsApp did not record, which is rare.
 - **HD photos** are quoted as their first copy, the one WhatsApp shows.
-- **No `replyTo`** on an answer to a status, or on a private answer to a group
-  message: what they quote is in another chat.
+- **No `replyTo`** on an answer to a status.
 - **Several files:** the first one quotes the message, as it carries the caption.
   The quote is checked before any file is downloaded or upload used.
 - Locations and forwards can't quote a message.
+
+### Replying privately to a group message
+
+Add `replyPrivately: true` and keep the group's `jid` as `number`. The reply goes
+to the person who wrote the message, in your private chat with them, with the
+group message quoted above it, as WhatsApp's own "Reply privately" does. Nothing
+is posted in the group. It works for text, files and polls; the answer's `jid` is
+the private chat, and `replyToChat` the group.
+
+- **The author comes from the stored message.** The AI never names the recipient,
+  so a group message can't be quoted to anyone else.
+- **A connection limited to certain chats** must allow both the group and that
+  person's private chat. Otherwise it is refused (403).
+- **Refused, and nothing is sent:** a message you wrote yourself; one whose sender
+  WhatsApp did not record, which is common in history imported at pairing; and
+  `mentions`, which only work in a group.
+- **When reading,** a private reply to a group message, sent or received, carries
+  `replyTo` with `replyToChat`, the group that message is in. Both are left out
+  when the connection may not read that group.
 
 ## Sending files
 

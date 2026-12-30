@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplyPrivatelySchema, telegramReplySchema } from '~~/server/utils/telegram'
 import {
   TELEGRAM_POLL_MAX_EXPLANATION,
   TELEGRAM_POLL_MAX_OPTION,
@@ -37,7 +37,8 @@ export default defineKindTool({
     + 'the `open` state; check with get-telegram-status first. Polls cannot be unsent from here. The account '
     + 'owner may have set a disclaimer line that is appended to the question automatically and counts toward its '
     + '300 characters; when one was, the response names it in `disclaimerAppended`. To answer one particular message '
-    + 'with the poll, pass its `id` as `replyToMessageId`; the response then carries `replyTo`.',
+    + 'with the poll, pass its `id` as `replyToMessageId`; the response then carries `replyTo`. '
+    + 'With `replyPrivately: true` it goes to the author of a group message in private, as in send-telegram-message.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -62,8 +63,9 @@ export default defineKindTool({
     allowsMultipleAnswers: z.boolean().default(false)
       .describe('Regular polls only: whether a voter may pick several options'),
     replyToMessageId: telegramReplySchema,
+    replyPrivately: telegramReplyPrivatelySchema,
   },
-  handler: async ({ chatId, username, question, options, type, correctOptionIndex, explanation, isAnonymous, allowsMultipleAnswers, replyToMessageId }) => {
+  handler: async ({ chatId, username, question, options, type, correctOptionIndex, explanation, isAnonymous, allowsMultipleAnswers, replyToMessageId, replyPrivately }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     // The disclaimer rides on the question, the poll's only free text, and
@@ -74,15 +76,15 @@ export default defineKindTool({
     if (invalid) throw createError({ statusCode: 400, message: invalid })
 
     const bridge = useTelegramBridge()
-    const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'poll')
+    const { target, reply } = await resolveTelegramSend(bridge, scope, { chatId, username }, 'poll', { replyToMessageId, replyPrivately })
 
     try {
-      const sent = await bridge.sendPoll(target, poll, replyToMessageId)
+      const sent = await bridge.sendPoll(target, poll, reply)
       return { ...sent, ...disclaimerField(sendDisclaimer) }
     }
     catch (error) {
       // An older bridge has no poll route: say so, rather than "Not found".
-      refuseIfBridgeTooOld(error, replyToMessageId === undefined ? 'send polls' : 'send polls as replies', true)
+      refuseIfBridgeTooOld(error, reply ? 'send polls as replies' : 'send polls', true)
       relayBridgeError(error, 'send the poll')
     }
   },

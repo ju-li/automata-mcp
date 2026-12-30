@@ -105,10 +105,14 @@ const sendBody = z.object({
 
 const messageIdSchema = z.number().int().positive().max(2 ** 31 - 1)
 
-const sendReplyBody = sendBody.extend({ replyToMessageId: messageIdSchema })
+/** The group a reply's message is in, when it is answered in its sender's private chat. */
+const replyToChatIdSchema = chatIdSchema.optional()
+
+const sendReplyBody = sendBody.extend({ replyToMessageId: messageIdSchema, replyToChatId: replyToChatIdSchema })
 
 /** False `quote`: only post in that message's forum topic, as the later files of a reply do. */
-const replyRequest = (messageId: number | undefined, quote = true) => messageId === undefined ? undefined : { messageId, quote }
+const replyRequest = (messageId: number | undefined, fromChatId: string | undefined, quote = true) =>
+  messageId === undefined ? undefined : { messageId, quote, fromChatId }
 
 const replyTargetQuery = z.object({ chatId: chatIdSchema, messageId: z.coerce.number().pipe(messageIdSchema) })
 
@@ -117,6 +121,7 @@ const replyTargetQuery = z.object({ chatId: chatIdSchema, messageId: z.coerce.nu
 const sendPollBody = z.object({
   chatId: chatIdSchema,
   replyToMessageId: messageIdSchema.optional(),
+  replyToChatId: replyToChatIdSchema,
   question: z.string().min(1).max(300),
   options: z.array(z.string().min(1).max(100)).min(2).max(12),
   type: z.enum(['quiz', 'regular']).default('regular'),
@@ -143,6 +148,7 @@ const sendPollBody = z.object({
 const sendPhotoBody = z.object({
   chatId: chatIdSchema,
   replyToMessageId: messageIdSchema.optional(),
+  replyToChatId: replyToChatIdSchema,
   quote: z.boolean().default(true),
   // Telegram's caption limit for an ordinary account; empty = no caption.
   caption: z.string().max(1024).default(''),
@@ -154,6 +160,7 @@ const sendPhotoBody = z.object({
 const sendDocumentBody = z.object({
   chatId: chatIdSchema,
   replyToMessageId: messageIdSchema.optional(),
+  replyToChatId: replyToChatIdSchema,
   quote: z.boolean().default(true),
   caption: z.string().max(1024).default(''),
   // Cleaned by the app (send-file.ts `sendFileName`); checked again here
@@ -280,8 +287,8 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       // the unknown field and send an ordinary message. A 404 sends nothing.
       label: 'POST /sessions/:id/send-reply', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-reply$/, access: 'session', needsTelegram: true,
       handle: async ({ id, body }) => {
-        const { chatId, text, replyToMessageId } = parse(sendReplyBody, body)
-        return { status: 200, body: await manager.sendReply(id, chatId, text, replyToMessageId) }
+        const { chatId, text, replyToMessageId, replyToChatId } = parse(sendReplyBody, body)
+        return { status: 200, body: await manager.sendReply(id, chatId, text, { messageId: replyToMessageId, quote: true, fromChatId: replyToChatId }) }
       },
     },
     {
@@ -293,6 +300,15 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
         return { status: 200, body: { ok: true } }
       },
     },
+    {
+      // The app sends `replyToChatId` only after this answered: a bridge without
+      // it would strip that field and look the id up in the wrong chat.
+      label: 'GET /sessions/:id/private-reply-target', method: 'GET', pattern: /^\/sessions\/([^/]+)\/private-reply-target$/, access: 'session', needsTelegram: true,
+      handle: async ({ id, query }) => {
+        const { chatId, messageId } = parse(replyTargetQuery, Object.fromEntries(query))
+        return { status: 200, body: await manager.privateReplyTarget(id, chatId, messageId) }
+      },
+    },
     // The three below also answer as `…-reply`, which the app calls with
     // `replyToMessageId`: a bridge without that name sends nothing, for the
     // reason `send-reply` has its own route.
@@ -300,27 +316,27 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       label: 'POST /sessions/:id/send-photo', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-photo(?:-reply)?$/, access: 'session', needsTelegram: true,
       maxBody: MAX_PHOTO_BODY_BYTES,
       handle: async ({ id, body }) => {
-        const { chatId, caption, mimeType, image, replyToMessageId, quote } = parse(sendPhotoBody, body)
+        const { chatId, caption, mimeType, image, replyToMessageId, replyToChatId, quote } = parse(sendPhotoBody, body)
         const bytes = Buffer.from(image, 'base64')
         if (bytes.length === 0 || bytes.length > MAX_PHOTO_IMAGE_BYTES) throw new HttpError(400, 'image: empty or too large')
-        return { status: 200, body: await manager.sendPhoto(id, chatId, bytes, mimeType, caption, replyRequest(replyToMessageId, quote)) }
+        return { status: 200, body: await manager.sendPhoto(id, chatId, bytes, mimeType, caption, replyRequest(replyToMessageId, replyToChatId, quote)) }
       },
     },
     {
       label: 'POST /sessions/:id/send-document', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-document(?:-reply)?$/, access: 'session', needsTelegram: true,
       maxBody: MAX_DOCUMENT_BODY_BYTES,
       handle: async ({ id, body }) => {
-        const { chatId, caption, fileName, file, replyToMessageId, quote } = parse(sendDocumentBody, body)
+        const { chatId, caption, fileName, file, replyToMessageId, replyToChatId, quote } = parse(sendDocumentBody, body)
         const bytes = Buffer.from(file, 'base64')
         if (bytes.length === 0 || bytes.length > MAX_DOCUMENT_BYTES) throw new HttpError(400, 'file: empty or too large')
-        return { status: 200, body: await manager.sendDocument(id, chatId, bytes, fileName, caption, replyRequest(replyToMessageId, quote)) }
+        return { status: 200, body: await manager.sendDocument(id, chatId, bytes, fileName, caption, replyRequest(replyToMessageId, replyToChatId, quote)) }
       },
     },
     {
       label: 'POST /sessions/:id/send-poll', method: 'POST', pattern: /^\/sessions\/([^/]+)\/send-poll(?:-reply)?$/, access: 'session', needsTelegram: true,
       handle: async ({ id, body }) => {
-        const { chatId, replyToMessageId, ...poll } = parse(sendPollBody, body)
-        return { status: 200, body: await manager.sendPoll(id, chatId, poll, replyRequest(replyToMessageId)) }
+        const { chatId, replyToMessageId, replyToChatId, ...poll } = parse(sendPollBody, body)
+        return { status: 200, body: await manager.sendPoll(id, chatId, poll, replyRequest(replyToMessageId, replyToChatId)) }
       },
     },
     {

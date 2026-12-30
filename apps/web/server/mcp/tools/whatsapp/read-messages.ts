@@ -65,7 +65,8 @@ export default defineKindTool({
     + 'with `editOf` naming the message it replaces; that earlier record still has '
     + 'its old text, so read the pair as one message that changed rather than as '
     + 'two. A message that quotes an earlier one (a WhatsApp reply) carries `replyTo`, the `id` of the '
-    + 'message it answers, which may be on an older page. Messages deleted for everyone are left out and counted in '
+    + 'message it answers, which may be on an older page; with `replyToChat` that message is in the group named there '
+    + '(someone answered a group message in private). Messages deleted for everyone are left out and counted in '
     + '`deletedExcluded`, over the whole range and not in `totalMatching`; '
     + '`includeDeleted` returns them as placeholders with no text. One person can be stored under two ids — a `@lid` and their phone '
     + 'number; when this connector has linked them, reading either id returns '
@@ -153,6 +154,7 @@ export default defineKindTool({
         includeReactions,
         includeDeleted,
         after: cursorIn,
+        mayNameGroup: group => isChatAllowed(scope, group),
       }),
       // A forward read reports no history flag: skip the lookup.
       cursorIn ? undefined : recentHistoryOnly(instance),

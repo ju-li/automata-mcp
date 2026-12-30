@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplyPrivatelySchema, telegramReplySchema } from '~~/server/utils/telegram'
 
 /**
  * Write tool: up to five files, each its own Telegram message — photos (JPEG,
@@ -30,7 +30,8 @@ export default defineKindTool({
     + '2 MB) or `uploadId` (from create-upload-link, for a file the user has or anything larger). The caption is '
     + 'shown on the first file, sent exactly as written (at most 1024 characters). To answer one particular '
     + 'message, pass its `id` as `replyToMessageId`: the first file quotes it, and its entry in `sent` carries '
-    + '`replyTo`. Address it like send-telegram-message: a `chatId` from list-telegram-chats or a `username`, '
+    + '`replyTo`. With `replyPrivately: true` every file goes to the author of a group message in private, as in '
+    + 'send-telegram-message. Address it like send-telegram-message: a `chatId` from list-telegram-chats or a `username`, '
     + 'exactly one. The account must be `open` (get-telegram-status). Messages cannot be unsent from here. The account owner may have set a '
     + 'disclaimer line appended to the caption (it counts toward the limit); when one was, the response names it '
     + 'in `disclaimerAppended`. If a later file fails, the earlier ones were still sent — the response says which; '
@@ -47,20 +48,23 @@ export default defineKindTool({
     caption: z.string().max(1024).optional()
       .describe('Text shown under the first file, sent exactly as written'),
     replyToMessageId: telegramReplySchema,
+    replyPrivately: telegramReplyPrivatelySchema,
   },
-  handler: async ({ chatId, username, items, caption, replyToMessageId }) => {
+  handler: async ({ chatId, username, items, caption, replyToMessageId, replyPrivately }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     const text = telegramCaption(caption, sendDisclaimer)
 
     const bridge = useTelegramBridge()
     // Before any download: a refused recipient costs no fetch.
-    const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'file')
-    if (replyToMessageId !== undefined) await assertTelegramReplyTarget(bridge, target, replyToMessageId)
+    const { target, reply } = await resolveTelegramSend(bridge, scope, { chatId, username }, 'file', { replyToMessageId, replyPrivately })
+    await assertTelegramReplyTarget(bridge, target, reply)
 
     const files = await loadSendItems(items)
+    // A private chat has no topics, so nothing there to follow the first file into.
+    const later = reply && !reply.chatId ? { ...reply, quote: false } : undefined
     const outcome = await sendFilesInOrder(files, (file, index) =>
-      sendTelegramFile(bridge, target, file, index === 0 ? text : '', replyToMessageId, index === 0))
+      sendTelegramFile(bridge, target, file, index === 0 ? text : '', index === 0 ? reply : later))
     return filesSentResult(files, outcome, sendDisclaimer)
   },
 })

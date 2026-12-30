@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { whatsappRecipientSchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
+import { whatsappRecipientSchema, whatsappReplyPrivatelySchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
 import { checkMentions, mentionsSchema } from '~~/server/utils/whatsapp-mentions'
 
 /**
@@ -48,7 +48,9 @@ export default defineKindTool({
     + 'get-whatsapp-group-info in `mentions` and write each one\'s `mention` text (e.g. "@79972425314508") '
     + 'in `text`; a plain "@Name" tags nobody. '
     + 'To answer one particular message, pass its `id` as `replyToMessageId`: WhatsApp shows the reply '
-    + 'with that message quoted above it, so do not repeat its text. The response then carries `replyTo`.',
+    + 'with that message quoted above it, so do not repeat its text. The response then carries `replyTo`. '
+    + 'To answer a group message in private instead of in the group, add `replyPrivately: true` and keep the '
+    + 'group\'s jid as `number`; the response\'s `jid` is then the private chat it went to.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -60,24 +62,23 @@ export default defineKindTool({
     text: z.string().min(1).describe('Message body'),
     mentions: mentionsSchema,
     replyToMessageId: whatsappReplySchema,
+    replyPrivately: whatsappReplyPrivatelySchema,
   },
-  handler: async ({ number, text, mentions, replyToMessageId }) => {
-    const { instance, scope, sendDisclaimer } = useMcpAuth()
+  handler: async ({ number, text, mentions, replyToMessageId, replyPrivately }) => {
+    const { sendDisclaimer } = useMcpAuth()
 
     // Before any lookup: a mention the text can't show is the caller's to fix.
-    const checked = checkMentions(number, text, mentions)
+    const checked = checkMentions(number, text, mentions, replyPrivately)
     if ('refused' in checked) throw createError({ statusCode: 400, message: checked.refused })
 
-    // LID guard, then scope, before anything leaves (send-common.ts).
-    await assertSendRecipient(instance, scope, number)
-
-    // Resolved here, in this chat only, or refused: never sent without the quote asked for.
-    const quoted = replyToMessageId ? await quotedMessageIn(number, replyToMessageId) : undefined
+    // LID guard, then scope, before anything leaves (send-common.ts). A quote is
+    // resolved here too or refused: never sent without the one asked for.
+    const { to, quoted } = await resolveWhatsappSend(number, { replyToMessageId, replyPrivately })
 
     // A 200 means Evolution queued the message, not that WhatsApp took it: on
     // a wedged account sends keep answering 200 and stay PENDING. So it clears
     // no dead-socket evidence; the ack, read back later, decides (#239).
-    const result = await sendWhatsappText(number, withSendDisclaimer(text, sendDisclaimer), checked.mentioned, quoted)
-    return { ...sendResult(result, sendDisclaimer), ...(quoted && quoteOutcome(result, quoted)) }
+    const result = await sendWhatsappText(to, withSendDisclaimer(text, sendDisclaimer), checked.mentioned, quoted)
+    return { ...sendResult(result, sendDisclaimer), ...(quoted && quoteOutcome(result, quoted, to)) }
   },
 })

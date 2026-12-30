@@ -147,6 +147,14 @@ async function retryOnce<T>(sessionId: string, task: () => Promise<T>): Promise<
   }
 }
 
+/** A stored message, as far as answering it needs. */
+export interface ReplyTarget {
+  deleted: boolean
+  topicId: number | null
+  senderId: string | null
+  fromMe: boolean
+}
+
 export class SyncStore {
   private readonly sql: Sql
   private readonly sessionId: string
@@ -302,6 +310,7 @@ export class SyncStore {
         entities: json(row.entities),
         mentioned_user_ids: db.array(row.mentioned_user_ids, INT8),
         reply_to_id: row.reply_to_id,
+        reply_to_other: json(row.reply_to_other),
         topic_id: row.topic_id,
         fwd_from: json(row.fwd_from),
         service_action: json(row.service_action),
@@ -318,6 +327,7 @@ export class SyncStore {
         entities = EXCLUDED.entities,
         mentioned_user_ids = EXCLUDED.mentioned_user_ids,
         reply_to_id = EXCLUDED.reply_to_id,
+        reply_to_other = EXCLUDED.reply_to_other,
         topic_id = EXCLUDED.topic_id,
         fwd_from = EXCLUDED.fwd_from,
         service_action = EXCLUDED.service_action,
@@ -326,12 +336,12 @@ export class SyncStore {
         AND (messages.sender_id, messages.from_me, messages.date, messages.edit_date,
              messages.text, messages.media_type, messages.entities, messages.mentioned_user_ids,
              messages.reply_to_id, messages.topic_id, messages.fwd_from, messages.service_action,
-             messages.grouped_id, messages.media_info)
+             messages.grouped_id, messages.media_info, messages.reply_to_other)
           IS DISTINCT FROM
             (EXCLUDED.sender_id, EXCLUDED.from_me, EXCLUDED.date, EXCLUDED.edit_date,
              EXCLUDED.text, EXCLUDED.media_type, EXCLUDED.entities, EXCLUDED.mentioned_user_ids,
              EXCLUDED.reply_to_id, EXCLUDED.topic_id, EXCLUDED.fwd_from, EXCLUDED.service_action,
-             EXCLUDED.grouped_id, EXCLUDED.media_info)`
+             EXCLUDED.grouped_id, EXCLUDED.media_info, EXCLUDED.reply_to_other)`
 
     // Over every row, not the merged ones: GREATEST is what one write per row
     // would have arrived at, whichever copy of a message carried the larger value.
@@ -476,11 +486,16 @@ export class SyncStore {
   }
 
   /** The message a reply names, looked up inside its chat. */
-  async replyTarget(chatId: string, messageId: number): Promise<{ deleted: boolean, topicId: number | null } | undefined> {
-    const [row] = await this.sql<{ deleted: boolean, topic_id: string | null }[]>`
-      SELECT deleted_at IS NOT NULL AS deleted, topic_id::text AS topic_id FROM messages
+  async replyTarget(chatId: string, messageId: number): Promise<ReplyTarget | undefined> {
+    const [row] = await this.sql<{ deleted: boolean, topic_id: string | null, sender_id: string | null, from_me: boolean }[]>`
+      SELECT deleted_at IS NOT NULL AS deleted, topic_id::text AS topic_id, sender_id::text AS sender_id, from_me FROM messages
       WHERE session_id = ${this.sessionId} AND chat_id = ${chatId} AND message_id = ${messageId}`
-    return row && { deleted: row.deleted, topicId: row.topic_id === null ? null : Number(row.topic_id) }
+    return row && {
+      deleted: row.deleted,
+      topicId: row.topic_id === null ? null : Number(row.topic_id),
+      senderId: row.sender_id,
+      fromMe: row.from_me,
+    }
   }
 
   async chat(chatId: string): Promise<KnownChat | undefined> {

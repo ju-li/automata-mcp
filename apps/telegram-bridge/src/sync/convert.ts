@@ -58,7 +58,10 @@ export interface MessageRow {
   media_info: Record<string, string | number> | null
   entities: Record<string, unknown>[] | null
   mentioned_user_ids: string[]
+  /** The answered message, when it is in this chat. */
   reply_to_id: number | null
+  /** The answered message, when it is in another one. */
+  reply_to_other: { chatId: string, messageId: number } | null
   topic_id: number | null
   fwd_from: Record<string, unknown> | null
   service_action: Record<string, unknown> | null
@@ -230,6 +233,7 @@ export function messageRow(message: unknown, meId: string | null): MessageRow | 
     entities: entityList(entities),
     mentioned_user_ids: mentionedUsers(entities),
     reply_to_id: repliedId(reply),
+    reply_to_other: repliedElsewhere(reply),
     topic_id: reply?.forumTopic ? reply.replyToTopId ?? reply.replyToMsgId ?? null : null,
     fwd_from: !isService && message.fwdFrom ? forwardOf(message.fwdFrom) : null,
     service_action: isService ? plainFields(message.action, 'MessageAction') : null,
@@ -240,6 +244,13 @@ export function messageRow(message: unknown, meId: string | null): MessageRow | 
 /** The answered message's id. None for a reply to a message in another chat: its id means nothing in this one. */
 function repliedId(reply: Api.MessageReplyHeader | undefined): number | null {
   return reply && !reply.replyToPeerId ? reply.replyToMsgId ?? null : null
+}
+
+/** The answered message when it is in another chat, as a private reply to a group message is. */
+export function repliedElsewhere(reply: Api.MessageReplyHeader | undefined): MessageRow['reply_to_other'] {
+  return reply?.replyToPeerId && reply.replyToMsgId
+    ? { chatId: markedId(reply.replyToPeerId), messageId: reply.replyToMsgId }
+    : null
 }
 
 /** The compact update forms Telegram uses for a plain text message in a 1:1 chat or a basic group. */
@@ -271,6 +282,7 @@ export function shortMessageRow(
     entities: entityList(entities),
     mentioned_user_ids: mentionedUsers(entities),
     reply_to_id: repliedId(reply),
+    reply_to_other: repliedElsewhere(reply),
     topic_id: null,
     fwd_from: update.fwdFrom ? forwardOf(update.fwdFrom) : null,
     service_action: null,
@@ -289,6 +301,14 @@ export function migrationOf(message: unknown): { from: string, to: string } | un
     return { from: `-${message.action.chatId.toString()}`, to: here }
   }
   return undefined
+}
+
+/** `markedId`, back into a peer. */
+export function peerOf(chatId: string): Api.TypePeer {
+  const id = BigInt(chatId)
+  if (id > 0n) return new Api.PeerUser({ userId: long(id) })
+  if (id <= CHANNEL_MARK) return new Api.PeerChannel({ channelId: long(-id + CHANNEL_MARK) })
+  return new Api.PeerChat({ chatId: long(-id) })
 }
 
 export function inputPeerFor(chatId: string, accessHash: string | null): Api.TypeInputPeer | undefined {

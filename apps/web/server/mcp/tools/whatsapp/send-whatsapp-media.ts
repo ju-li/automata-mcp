@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: read at module top level (the TDZ rule).
-import { whatsappRecipientSchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
+import { whatsappRecipientSchema, whatsappReplyPrivatelySchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
 
 /**
  * Write tool: up to five files, each its own WhatsApp message — photos (JPEG,
@@ -32,7 +32,8 @@ export default defineKindTool({
     + 'as `fileUrl` (a public link this server downloads), `fileBase64` (small files only: requests are capped at '
     + '2 MB) or `uploadId` (from create-upload-link, for a file the user has or anything larger). The caption is '
     + 'shown on the first file. To answer one particular message, pass its `id` as `replyToMessageId`: the first '
-    + 'file quotes it, and its entry in `sent` carries `replyTo`. Recipient rules are those of '
+    + 'file quotes it, and its entry in `sent` carries `replyTo`. With `replyPrivately: true` every file goes to the '
+    + 'author of a group message in private, as in send-text-message. Recipient rules are those of '
     + 'send-text-message: pass a chat\'s `jid` exactly as returned; never strip an `@lid` suffix. The account must be `open` (get-connection-status). Messages cannot '
     + 'be unsent. The account owner may have set a disclaimer line appended to the caption; when one was, the '
     + 'response names it in `disclaimerAppended`. If a later file fails, the earlier ones were still sent — the '
@@ -52,17 +53,16 @@ export default defineKindTool({
       + 'The caption must contain each one\'s `mention` text (e.g. @123456789) where the tag should appear.',
     ),
     replyToMessageId: whatsappReplySchema,
+    replyPrivately: whatsappReplyPrivatelySchema,
   },
-  handler: async ({ number, items, caption, mentions, replyToMessageId }) => {
-    const { instance, scope, sendDisclaimer } = useMcpAuth()
+  handler: async ({ number, items, caption, mentions, replyToMessageId, replyPrivately }) => {
+    const { sendDisclaimer } = useMcpAuth()
 
-    const checked = checkMentions(number, caption, mentions)
+    const checked = checkMentions(number, caption, mentions, replyPrivately)
     if ('refused' in checked) throw createError({ statusCode: 400, message: checked.refused })
 
     // Recipient checks before any download: a refused recipient costs no fetch.
-    await assertSendRecipient(instance, scope, number)
-
-    const quoted = replyToMessageId ? await quotedMessageIn(number, replyToMessageId) : undefined
+    const { to, quoted } = await resolveWhatsappSend(number, { replyToMessageId, replyPrivately })
 
     const files = await loadSendItems(items)
     const text = captionWithDisclaimer(caption, sendDisclaimer)
@@ -70,8 +70,8 @@ export default defineKindTool({
     const outcome = await sendFilesInOrder(files, async (file, index) => {
       const first = index === 0
       const quote = first ? quoted : undefined
-      const result = await sendWhatsappFile(number, file, first ? text : undefined, first ? checked.mentioned : [], quote)
-      return { ...sendResult(result), ...(quote && quoteOutcome(result, quote)) }
+      const result = await sendWhatsappFile(to, file, first ? text : undefined, first ? checked.mentioned : [], quote)
+      return { ...sendResult(result), ...(quote && quoteOutcome(result, quote, to)) }
     })
     return filesSentResult(files, outcome, sendDisclaimer)
   },

@@ -11,7 +11,7 @@ import { canonicalJid, lidLinks, linkedJidOf, phoneNumberBehind, phoneNumberOf }
 import type { GroupInfo } from './whatsapp-groups'
 import { groupNamesFor } from './whatsapp-groups'
 import { interactivePreview, viewOnceInteractive } from './whatsapp-interactive'
-import { replyTargetOf } from './whatsapp-quotes'
+import { privateReplyTargetOf, replyTargetOf } from './whatsapp-quotes'
 import type { MediaDetails, MediaVersion } from './whatsapp-versions'
 import { mediaDetailsOf, mediaVersionOf } from './whatsapp-versions'
 import { sharedCache } from './shared-cache'
@@ -102,10 +102,15 @@ export interface ChatMessage {
   editOf?: string
   /**
    * The `id` of the message this one quotes (WhatsApp's swipe-to-reply). It may
-   * not be on this page. Absent when the quoted message is in another chat
-   * (`replyTargetOf`).
+   * not be on this page.
    */
   replyTo?: string
+  /**
+   * The group `replyTo` is in, on a private answer to a group message. Without
+   * it the quoted message is in this chat. Both are left out where the caller
+   * may not read that group, and on an answer to a status.
+   */
+  replyToChat?: string
   /**
    * Deleted for everyone. Only its place is given: no text, no file, whether or
    * not the row still holds them (`messageContent` in `evolution-db.ts`).
@@ -687,6 +692,8 @@ export interface MessageQuery {
   includeDeleted?: boolean
   /** Only messages strictly after this one, oldest first (`listMessagesPage`'s `after`). */
   after?: { ts: number, id: string }
+  /** Whether a group a message answers from outside may be named. None is without this. */
+  mayNameGroup?: (jid: string) => boolean
 }
 
 /**
@@ -770,7 +777,7 @@ export async function listMessages(
   chat: readonly [string, ...string[]],
   query: MessageQuery = {},
 ): Promise<MessagePage> {
-  const { limit = 50, page = 1, since, until, includeReactions = true, includeDeleted = false, after } = query
+  const { limit = 50, page = 1, since, until, includeReactions = true, includeDeleted = false, after, mayNameGroup } = query
 
   const { records, hasMore, total, deletedExcluded } = await listMessagesPage(instance, {
     jids: chat,
@@ -816,6 +823,7 @@ export async function listMessages(
       version: mediaVersionOf(row.message),
       // The column first, then the payload, for the reason `mentioned` gives below.
       replyTo: replyTargetOf(row.quoting, chat) ?? replyTargetOf(nestedContextInfo(content.payload), chat),
+      answered: privateReplyTargetOf(row.quoting) ?? privateReplyTargetOf(nestedContextInfo(content.payload)),
       // The `contextInfo` column stays authoritative — see `MessageRow.mentioned`
       // in `evolution-db.ts`. But 2.3.7's `extendedTextMessage` rewrite only
       // touches the *top level*, so a message nested inside an edit or a wrapper
@@ -842,7 +850,9 @@ export async function listMessages(
       type: draft.type,
       text: directory ? applyMentions(draft.text, draft.mentioned, directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
-      ...(draft.replyTo && { replyTo: draft.replyTo }),
+      ...(draft.replyTo
+        ? { replyTo: draft.replyTo }
+        : draft.answered && mayNameGroup?.(draft.answered.groupJid) && { replyTo: draft.answered.id, replyToChat: draft.answered.groupJid }),
       ...(draft.deleted && { deleted: true as const }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
       ...mediaFields(draft.media),

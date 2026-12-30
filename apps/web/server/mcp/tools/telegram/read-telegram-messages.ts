@@ -38,7 +38,8 @@ export default defineKindTool({
     + 'or deletions around that time may be missing. Telegram edits messages in place: '
     + '`text` is the current wording, `editedAt` says it changed, and the earlier wording '
     + 'is not available. A message that answers an earlier one carries `replyTo`, the `id` of '
-    + 'that message, which may be on an older page. `media` says what a message carries; `document` is any file but a '
+    + 'that message, which may be on an older page; with `replyToChat` that message is in the group named there '
+    + '(someone answered a group message in private). `media` says what a message carries; `document` is any file but a '
     + 'photo, videos and voice notes included. When it is a file, `mediaType`, `mimetype`, `fileName`, `fileSize` (bytes), `durationSeconds`, `width` and `height` '
     + '(pixels) describe it, whatever its size, including files too large to download. Messages '
     + 'synced before this was recorded carry only `media`. Deleted messages are left out and counted in `deletedExcluded`; '
@@ -101,6 +102,7 @@ export default defineKindTool({
       includeDeleted,
       includeService,
       after: cursorIn,
+      mayNameGroup: group => isChatAllowed(scope, group),
     })
 
     if (cursorIn) {

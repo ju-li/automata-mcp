@@ -8,8 +8,8 @@ import { HttpError, describeError, telegramNotConfigured } from './http-error.ts
 import { SessionLocks } from './locks.ts'
 import { type MediaInfo, downloadLocationOf, formatBytes, isFileReferenceError, mediaInfoOf } from './media.ts'
 import { type SentAnswer, sentAnswer } from './sent.ts'
-import { chatRow, entityId, inputPeerFor, markedId, usersOf } from './sync/convert.ts'
-import { type BackfillStop, type ChatListing, SyncStore } from './sync/store.ts'
+import { chatRow, entityId, inputPeerFor, markedId, peerOf, repliedElsewhere, usersOf } from './sync/convert.ts'
+import { type BackfillStop, type ChatListing, type ReplyTarget, SyncStore } from './sync/store.ts'
 import { type BackfillOptions, SessionSync, type SyncStatus, heapMb } from './sync/syncer.ts'
 import { deliverWebhook } from './webhook.ts'
 
@@ -673,13 +673,13 @@ export class SessionManager {
     return this.sendTo(id, chatId, (client, peer) => client.sendMessage(peer, { message: text, parseMode: false }))
   }
 
-  /** `send`, as a reply to a synced message of the same chat. */
-  async sendReply(id: string, chatId: string, text: string, replyToMessageId: number): Promise<SentAnswer> {
+  /** `send`, as a reply to a synced message. */
+  async sendReply(id: string, chatId: string, text: string, reply: ReplyRequest): Promise<SentAnswer> {
     return this.sendTo(
       id,
       chatId,
       (client, peer, replyTo) => client.sendMessage(peer, { message: text, parseMode: false, replyTo }),
-      { messageId: replyToMessageId, quote: true },
+      reply,
     )
   }
 
@@ -687,6 +687,20 @@ export class SessionManager {
   async checkReplyTarget(id: string, chatId: string, messageId: number): Promise<void> {
     await this.row(id)
     await replyTargetIn(new SyncStore(this.sql, id), chatId, messageId)
+  }
+
+  /**
+   * The private chat a group message's sender is answered in, or the refusal.
+   * The app asks before it sends, so its token's scope is checked on that chat.
+   */
+  async privateReplyTarget(id: string, chatId: string, messageId: number): Promise<{ chatId: string }> {
+    await this.row(id)
+    const store = new SyncStore(this.sql, id)
+    const author = await privateReplyAuthor(store, chatId, messageId)
+    if (!await store.userAccessHash(author) && !(await store.chat(author))?.access_hash) {
+      throw new HttpError(422, 'Telegram has not given this account a way to message that person, so they cannot be answered in private. Nothing was sent.')
+    }
+    return { chatId: author }
   }
 
   /**
@@ -772,6 +786,10 @@ export class SessionManager {
    * alone could name a message in another chat. Without `quote` the send only
    * goes to that message's forum topic: the later files of a reply, which would
    * otherwise land in the group's General topic.
+   *
+   * With `reply.fromChatId` the message is looked up in that group instead, and
+   * `chatId` must be its sender's private chat: a group's message is never
+   * quoted to anyone else.
    */
   private async sendTo(
     id: string,
@@ -791,15 +809,22 @@ export class SessionManager {
 
     let replyTo: Api.InputReplyToMessage | undefined
     const quotedId = reply?.quote ? reply.messageId : undefined
+    const fromChatId = reply?.fromChatId
     if (quotedId !== undefined) {
-      const target = await replyTargetIn(store, chatId, quotedId)
+      const target = await replyTargetIn(store, fromChatId ?? chatId, quotedId)
+      if (fromChatId !== undefined && await privateReplyAuthor(store, fromChatId, quotedId) !== chatId) {
+        throw new HttpError(422, 'A group message can only be answered in private to the person who wrote it. Nothing was sent.')
+      }
       // Telegram wants the topic too, for a reply in a forum topic.
       replyTo = new Api.InputReplyToMessage({
         replyToMsgId: quotedId,
-        ...(target.topicId !== null && { topMsgId: target.topicId }),
+        // The topic is the group's: a private chat has none.
+        ...(fromChatId !== undefined
+          ? { replyToPeerId: (await peerFor(store, fromChatId)).peer }
+          : target.topicId !== null && { topMsgId: target.topicId }),
       })
     }
-    else if (reply) {
+    else if (reply && fromChatId === undefined) {
       // To post in a topic is to reply to the topic itself.
       const topicId = (await store.replyTarget(chatId, reply.messageId))?.topicId ?? null
       if (topicId !== null) replyTo = new Api.InputReplyToMessage({ replyToMsgId: topicId })
@@ -821,7 +846,10 @@ export class SessionManager {
       // has no reply header. Without this it is stored as no reply at all. In a
       // supergroup the answer is the whole message: a missing header there means
       // the reply was dropped.
-      message.replyTo = new Api.MessageReplyHeader({ replyToMsgId: quotedId })
+      message.replyTo = new Api.MessageReplyHeader({
+        replyToMsgId: quotedId,
+        ...(fromChatId !== undefined && { replyToPeerId: peerOf(fromChatId) }),
+      })
     }
     if (message) {
       await rt.sync?.saveMessages([message])
@@ -835,7 +863,8 @@ export class SessionManager {
     // Compared, not just present: in a forum topic every message has a header, naming the topic.
     const header = message?.replyTo
     const confirmed = header instanceof Api.MessageReplyHeader && header.replyToMsgId === quotedId
-    return sentAnswer(chatId, message, confirmed ? quotedId : undefined)
+      && repliedElsewhere(header)?.chatId === fromChatId
+    return sentAnswer(chatId, message, confirmed ? quotedId : undefined, fromChatId)
   }
 
   /**
@@ -1888,12 +1917,31 @@ function extendRefusal(stopped: BackfillStop | null): string {
 }
 
 /** The message a send answers. Without `quote`, only its forum topic is used. */
-type ReplyRequest = { messageId: number, quote: boolean }
+export type ReplyRequest = {
+  messageId: number
+  quote: boolean
+  /** The group the message is in, when it is answered in its sender's private chat. */
+  fromChatId?: string
+}
 
 /** The message a reply names, or the refusal: not synced in this chat, or deleted. */
-async function replyTargetIn(store: SyncStore, chatId: string, messageId: number): Promise<{ topicId: number | null }> {
+async function replyTargetIn(store: SyncStore, chatId: string, messageId: number): Promise<ReplyTarget> {
   const target = await store.replyTarget(chatId, messageId)
   if (!target) throw new HttpError(404, `No synced message with id ${messageId} in this chat. Nothing was sent.`, 'message_not_found')
   if (target.deleted) throw new HttpError(422, 'That message was deleted, so it cannot be replied to. Nothing was sent.')
   return target
+}
+
+/** Who wrote a group message, when they can be answered in private; else the refusal. */
+async function privateReplyAuthor(store: SyncStore, chatId: string, messageId: number): Promise<string> {
+  if (BigInt(chatId) > 0n) {
+    throw new HttpError(422, 'Only a message in a group can be answered in private. Nothing was sent.')
+  }
+  const { senderId, fromMe } = await replyTargetIn(store, chatId, messageId)
+  if (fromMe) throw new HttpError(422, 'This account wrote that message itself, so there is nobody to answer in private. Nothing was sent.')
+  // A channel post, or an admin writing as the group: no person behind it.
+  if (senderId === null || BigInt(senderId) <= 0n) {
+    throw new HttpError(422, 'That message was posted as a channel or an anonymous admin, so its author cannot be answered in private. Nothing was sent.')
+  }
+  return senderId
 }
