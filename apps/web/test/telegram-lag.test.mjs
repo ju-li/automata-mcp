@@ -1,8 +1,9 @@
 /**
  * Channels Telegram does not push to a session: the dialog list says how far
  * each one is, and one that is behind is fetched by its difference, wherever it
- * sits in the list. One the list leaves out is asked about by name. The real
- * syncer and store, with a fake Telegram.
+ * sits in the list. One the list leaves out is asked about by name. And what a
+ * channel received while the bridge was down, fetched on reconnect whatever is
+ * pushed meanwhile. The real syncer and store, with a fake Telegram.
  *
  *   pnpm test:telegram-lag
  *
@@ -78,6 +79,9 @@ beforeEach(async () => {
   const topOf = channel => server.channels.find(([n]) => n === channel)[1]
   const client = {
     connected: true,
+    addEventHandler(handler) { server.push = handler },
+    removeEventHandler() {},
+    catchUp: async () => { await server.duringCatchUp?.() },
     async* iterDialogs({ limit = Infinity } = {}) {
       const list = [
         ...server.groups.map(([n, top]) => {
@@ -125,10 +129,11 @@ beforeEach(async () => {
   sync.runBackfill = async () => {}
 })
 
-afterEach(() => { if (sync) sync.stopped = true })
+afterEach(() => { sync?.stop() })
 
-/** One pass of the dialog list, and the catch-ups it started. */
+/** One pass of the dialog list, and the catch-ups it started. Only ever run after `start()`. */
 async function pass(times = 1) {
+  sync.started = true
   for (let i = 0; i < times; i++) {
     await sync.reconcile()
     await sync.catchUpRun
@@ -268,4 +273,57 @@ test('a list that failed half way says nothing about what it did not list', opti
   }
   await pass()
   assert.deepEqual(server.peerRequests, [])
+})
+
+const live = (channel, n) => new Api.UpdateNewChannelMessage({ message: message(peerOf(channel), n), pts: n, ptsCount: 1 })
+/** Long enough for a queued update to be written, were it queued. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 200))
+
+test('a message pushed right after a reconnect does not hide the ones sent while the bridge was down', options, async () => {
+  server.channels = [[1, 10], [2, 10]]
+  await sync.syncDialogs()
+
+  // Down for 11 to 15 of both. 16 is pushed before the connection is confirmed
+  // in one, and during the common catch-up in the other.
+  server.channels = [[1, 16], [2, 16]]
+  await sync.attach()
+  server.push(live(1, 16))
+  await settle()
+  server.duringCatchUp = async () => {
+    server.push(live(2, 16))
+    await settle()
+  }
+  await sync.start()
+
+  for (const n of [1, 2]) {
+    assert.deepEqual(await stored(chatOf(n)), range(10, 16))
+    assert.equal((await chatState(chatOf(n))).channel_pts, 16)
+    assert.equal((await chatState(chatOf(n))).gap_since, null)
+  }
+})
+
+test('no channel is caught up before the connection is confirmed', options, async () => {
+  server.channels = [[1, 10]]
+  await sync.syncDialogs()
+  server.channels = [[1, 12]]
+  await sync.attach()
+  server.push(live(1, 12))
+  await settle()
+  assert.deepEqual(server.asked, [])
+  await sync.start()
+  assert.deepEqual(server.asked, [1])
+  assert.deepEqual(await stored(chatOf(1)), range(10, 12))
+})
+
+test('a channel not tracked yet has its messages stored as they are pushed', options, async () => {
+  await sync.attach()
+  server.push(live(3, 5))
+  await settle()
+  assert.deepEqual(await stored(chatOf(3)), [5])
+})
+
+test('updates are not listened to when the tracked channels cannot be read', options, async () => {
+  sync.store.channelsForCatchUp = async () => { throw new Error('TIMEOUT') }
+  await assert.rejects(sync.attach(), /TIMEOUT/)
+  assert.equal(server.push, undefined)
 })

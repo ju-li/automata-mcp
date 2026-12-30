@@ -1212,7 +1212,7 @@ export class SessionManager {
       const sync = new SessionSync(
         client, this.sql, rt.id, meId, this.backfillFor(linked ?? { backfill_days: null }), since => { this.announce(rt, since) },
       )
-      sync.attach()
+      await sync.attach()
       rt.client = client
       rt.sync = sync
       rt.healthy = true
@@ -1292,11 +1292,13 @@ export class SessionManager {
     const sync = new SessionSync(
       client, this.sql, rt.id, row.me_id, this.backfillFor(row), since => { this.announce(rt, since) },
     )
-    sync.attach()
     rt.client = client
     rt.sync = sync
 
     try {
+      await sync.attach()
+      // Disposed of meanwhile (shutdown, logout): nothing to connect.
+      if (rt.client !== client) return
       await withTimeout(client.connect(), PROBE_TIMEOUT_MS)
       const me = await withTimeout(client.getMe(), PROBE_TIMEOUT_MS)
       rt.healthy = true

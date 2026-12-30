@@ -72,7 +72,7 @@ TelegramClient.prototype.invoke = async function (request) {
 }
 
 /** A client as the bridge builds it and its syncer, over `server`. Starts with message 10 of each channel stored. */
-function start(server) {
+async function start(server) {
   const manager = Object.create(SessionManager.prototype)
   manager.config = { telegram: { apiId: 1, apiHash: 'x' }, testServers: true }
   const client = manager.newClient(new sessions.StringSession(''))
@@ -92,6 +92,7 @@ function start(server) {
       for (const [id, pts] of batch.channelPts ?? []) chat(id).pts = Math.max(chat(id).pts, pts)
     },
     setChannelPts: async (id, pts, exact) => { chat(id).pts = exact ? pts : Math.max(chat(id).pts, pts) },
+    channelsForCatchUp: async () => [],
     channelForCatchUp: async id => ({ chat_id: id, access_hash: '9', channel_pts: chat(id).pts }),
     chat: async () => ({ access_hash: '9' }),
     setGap: async (id) => { chat(id).gaps++ },
@@ -101,7 +102,9 @@ function start(server) {
     refreshKnownChats: async () => {},
   }
   client.updateManager.refreshFromState({ pts: 10, qts: 1, date: 1, seq: 1 })
-  sync.attach()
+  await sync.attach()
+  // As after `start()`, whose catch-up and dialog pass are not what these are about.
+  sync.started = true
   client.updateManager.start()
   open.push({ client, sync })
 
@@ -129,7 +132,7 @@ const has = (chat, from, to) => {
 
 test('a channel difference that is never answered is asked for again', async () => {
   let asked = 0
-  const { send, chat } = start({ difference: (channel, pts) => ++asked === 1 ? never() : everything(12)(channel, pts) })
+  const { send, chat } = await start({ difference: (channel, pts) => ++asked === 1 ? never() : everything(12)(channel, pts) })
   send(1, 10)
   send(1, 12) // 11 never came
   await until(() => has(chat(1), 10, 12), 'the missing messages')
@@ -139,7 +142,7 @@ test('a channel difference that is never answered is asked for again', async () 
 })
 
 test('a channel told "nothing new" while Telegram is ahead gets its messages, and a gap on record', async () => {
-  const { send, chat, server } = start({ difference: (channel, pts) => empty(pts) })
+  const { send, chat, server } = await start({ difference: (channel, pts) => empty(pts) })
   send(1, 10)
   let id = 12 // 11 never came
   send(1, id)
@@ -160,7 +163,7 @@ test('a channel told "nothing new" while Telegram is ahead gets its messages, an
 })
 
 test('"nothing new" is believed when Telegram stands where we do', async () => {
-  const { client, chat, server } = start({ difference: (channel, pts) => empty(pts) })
+  const { client, chat, server } = await start({ difference: (channel, pts) => empty(pts) })
   const request = () => new Api.updates.GetChannelDifference({
     channel: new Api.InputChannel({ channelId: long(1), accessHash: long(9) }), filter: new Api.ChannelMessagesFilterEmpty(), pts: 10, limit: 100, force: true,
   })
@@ -170,7 +173,7 @@ test('"nothing new" is believed when Telegram stands where we do', async () => {
 })
 
 test('our own catch-up does not wait for ever either', async () => {
-  const { client } = start({ difference: never })
+  const { client } = await start({ difference: never })
   await assert.rejects(
     client.channelDifference(new Api.updates.GetChannelDifference({
       channel: new Api.InputChannel({ channelId: long(1), accessHash: long(9) }), filter: new Api.ChannelMessagesFilterEmpty(), pts: 10, limit: 100, force: true,
@@ -181,7 +184,7 @@ test('our own catch-up does not wait for ever either', async () => {
 
 test('a common difference that is never answered is asked for again', async () => {
   let asked = 0
-  const { client } = start({
+  const { client } = await start({
     difference: never,
     common: () => ++asked === 1 ? never() : new Api.updates.DifferenceEmpty({ date: 5, seq: 7 }),
   })

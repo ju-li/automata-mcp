@@ -195,6 +195,8 @@ export class SessionSync {
   private skippedSinceReport = 0
   private loadTimer: NodeJS.Timeout | undefined
   private stopped = false
+  /** Set by `start()`: until then the catch-up worker waits for the connection to be confirmed. */
+  private started = false
   private syncingDialogs = false
   private reconciles = 0
   private backfillRunning = false
@@ -218,8 +220,22 @@ export class SessionSync {
     this.onReceived = onReceived
   }
 
-  /** Before connecting, so nothing teleproto dispatches during catch-up is missed. */
-  attach(): void {
+  /**
+   * Before connecting, so nothing teleproto dispatches during catch-up is missed.
+   *
+   * Every tracked channel is marked for catch-up **before** the handler is added,
+   * so before any live update can arrive: one for a channel not yet caught up is
+   * then skipped (the difference brings it) rather than moving its pts past what
+   * the difference has still to fetch. Marked later, an update pushed while the
+   * connection was being confirmed did just that, and what the channel received
+   * while the bridge was down was lost with no gap recorded. Throws when the
+   * channels cannot be read: connecting without them would lose messages.
+   */
+  async attach(): Promise<void> {
+    for (const channel of await this.store.channelsForCatchUp()) {
+      if (!this.dirty.has(channel.chat_id)) this.dirty.set(channel.chat_id, false)
+    }
+    if (this.stopped) return
     this.client.addEventHandler(this.onUpdate, this.rawEvent)
     this.client.onChannelStall = (stall) => { this.onStall(stall) }
     this.loadTimer = setInterval(() => { this.reportLoad() }, LOAD_REPORT_MS)
@@ -229,15 +245,9 @@ export class SessionSync {
   /** After connecting and confirming the session. Never throws; failures are logged and retried by reconcile. */
   async start(): Promise<void> {
     await this.guard('catch-up', () => this.client.catchUp())
-    // Every tracked channel goes through the catch-up worker, so a live update for
-    // a channel not yet caught up is skipped (the difference brings it) rather
-    // than moving its pts past what the difference has still to fetch.
-    await this.guard('channel catch-up', async () => {
-      for (const channel of await this.store.channelsForCatchUp()) {
-        if (!this.dirty.has(channel.chat_id)) this.dirty.set(channel.chat_id, false)
-      }
-      await this.runCatchUps()
-    })
+    // Every tracked channel: `attach` marked them.
+    this.started = true
+    await this.guard('channel catch-up', () => this.runCatchUps())
     await this.guard('dialog sync', async () => {
       await this.syncDialogs()
       if (!this.stopped) await this.store.markDialogsSynced()
@@ -658,9 +668,9 @@ export class SessionSync {
 
   // ── catch-up ───────────────────────────────────────────────────────────────
 
-  /** Starts the catch-up worker if there is work and it is not running. */
+  /** Starts the catch-up worker if there is work and it is not running. Not before `start()`. */
   private wakeCatchUps(): void {
-    if (this.dirty.size > 0 && !this.stopped) void this.runCatchUps()
+    if (this.started && this.dirty.size > 0 && !this.stopped) void this.runCatchUps()
   }
 
   /**
