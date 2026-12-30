@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { messageIdSchema, whatsappRecipientSchema } from '~~/server/utils/chat-jid'
+import { whatsappRecipientSchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
 import { checkMentions, mentionsSchema } from '~~/server/utils/whatsapp-mentions'
 
 /**
@@ -59,10 +59,7 @@ export default defineKindTool({
     number: whatsappRecipientSchema,
     text: z.string().min(1).describe('Message body'),
     mentions: mentionsSchema,
-    replyToMessageId: messageIdSchema.optional().describe(
-      'The message to quote, as WhatsApp\'s swipe-to-reply does: its `id` exactly as read-messages or search-messages '
-      + 'returned it. It must be in the chat this is sent to, and `number` must be that chat\'s full jid.',
-    ),
+    replyToMessageId: whatsappReplySchema,
   },
   handler: async ({ number, text, mentions, replyToMessageId }) => {
     const { instance, scope, sendDisclaimer } = useMcpAuth()

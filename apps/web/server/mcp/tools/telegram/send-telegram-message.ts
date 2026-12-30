@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
 
 const TELEGRAM_MAX_TEXT = 4096
 
@@ -40,8 +40,7 @@ export default defineKindTool({
   inputSchema: {
     ...telegramRecipientSchema,
     text: z.string().min(1).max(TELEGRAM_MAX_TEXT).describe('Message text, sent exactly as written (Telegram\'s limit is 4096 characters)'),
-    replyToMessageId: z.number().int().positive().max(2 ** 31 - 1).optional()
-      .describe('The message to reply to: its `id` exactly as read-telegram-messages or search-telegram-messages returned it. It must be in the chat this is sent to.'),
+    replyToMessageId: telegramReplySchema,
   },
   handler: async ({ chatId, username, text, replyToMessageId }) => {
     const { scope, sendDisclaimer } = useMcpAuth()

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
 
 /**
  * Write tool: up to five files, each its own Telegram message — photos (JPEG,
@@ -11,13 +11,15 @@ import { telegramRecipientSchema } from '~~/server/utils/telegram'
  * Recipient handling is `send-telegram-message`'s, before any file is fetched.
  * Every file loaded and checked before the first goes out; partial runs are
  * reported, not thrown; caption + disclaimer on the first file only
- * (send-media.ts). Documents need a bridge with `send-document` (older = 503).
+ * (send-media.ts). A reply quotes on the first file only too, the rest following
+ * it into its forum topic, and is checked before any download, so a refused one
+ * spends no upload. Documents need a bridge with `send-document` (older = 503).
  */
 export default defineKindTool({
   name: 'send-telegram-media',
   kind: 'telegram',
   category: 'send',
-  summary: 'Sends up to 5 photos or documents.',
+  summary: 'Sends up to 5 photos or documents, or a reply to a specific message.',
   sends: true,
   title: 'Send Telegram photos or files',
   expensive: true,
@@ -26,9 +28,10 @@ export default defineKindTool({
     + `Telegram account — up to ${MAX_SEND_MEDIA_ITEMS} files, each as its own message, in order. Give each file `
     + 'as `fileUrl` (a public link this server downloads), `fileBase64` (small files only: requests are capped at '
     + '2 MB) or `uploadId` (from create-upload-link, for a file the user has or anything larger). The caption is '
-    + 'shown on the first file, sent exactly as written (at most 1024 characters). Address it like '
-    + 'send-telegram-message: a `chatId` from list-telegram-chats or a `username`, exactly one. The account must be '
-    + '`open` (get-telegram-status). Messages cannot be unsent from here. The account owner may have set a '
+    + 'shown on the first file, sent exactly as written (at most 1024 characters). To answer one particular '
+    + 'message, pass its `id` as `replyToMessageId`: the first file quotes it, and its entry in `sent` carries '
+    + '`replyTo`. Address it like send-telegram-message: a `chatId` from list-telegram-chats or a `username`, '
+    + 'exactly one. The account must be `open` (get-telegram-status). Messages cannot be unsent from here. The account owner may have set a '
     + 'disclaimer line appended to the caption (it counts toward the limit); when one was, the response names it '
     + 'in `disclaimerAppended`. If a later file fails, the earlier ones were still sent — the response says which; '
     + 'do not resend those.',
@@ -43,8 +46,9 @@ export default defineKindTool({
     items: sendMediaItemsSchema,
     caption: z.string().max(1024).optional()
       .describe('Text shown under the first file, sent exactly as written'),
+    replyToMessageId: telegramReplySchema,
   },
-  handler: async ({ chatId, username, items, caption }) => {
+  handler: async ({ chatId, username, items, caption, replyToMessageId }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     const text = telegramCaption(caption, sendDisclaimer)
@@ -52,9 +56,11 @@ export default defineKindTool({
     const bridge = useTelegramBridge()
     // Before any download: a refused recipient costs no fetch.
     const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'file')
+    if (replyToMessageId !== undefined) await assertTelegramReplyTarget(bridge, target, replyToMessageId)
 
     const files = await loadSendItems(items)
-    const outcome = await sendFilesInOrder(files, (file, index) => sendTelegramFile(bridge, target, file, index === 0 ? text : ''))
+    const outcome = await sendFilesInOrder(files, (file, index) =>
+      sendTelegramFile(bridge, target, file, index === 0 ? text : '', replyToMessageId, index === 0))
     return filesSentResult(files, outcome, sendDisclaimer)
   },
 })

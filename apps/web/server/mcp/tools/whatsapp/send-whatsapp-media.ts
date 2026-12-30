@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: read at module top level (the TDZ rule).
-import { whatsappRecipientSchema } from '~~/server/utils/chat-jid'
+import { whatsappRecipientSchema, whatsappReplySchema } from '~~/server/utils/chat-jid'
 
 /**
  * Write tool: up to five files, each its own WhatsApp message — photos (JPEG,
@@ -12,7 +12,9 @@ import { whatsappRecipientSchema } from '~~/server/utils/chat-jid'
  * before any file is fetched. Every file loaded and checked before the first
  * goes out; partial runs are reported, not thrown (send-media.ts). The caption
  * (with the disclaimer) goes on the first file only, so a five-photo send
- * doesn't repeat it five times; `mentions` tag on that caption.
+ * doesn't repeat it five times; `mentions` tag on that caption. A quote goes on
+ * the first file only too, and is looked up before any download, so a refused
+ * one spends no upload.
  *
  * `expensive`: moves up to 32 MB through Evolution to WhatsApp.
  */
@@ -20,7 +22,7 @@ export default defineKindTool({
   name: 'send-whatsapp-media',
   kind: 'whatsapp',
   category: 'send',
-  summary: 'Sends up to 5 photos or documents.',
+  summary: 'Sends up to 5 photos or documents, or a reply quoting an earlier message.',
   sends: true,
   title: 'Send WhatsApp photos or files',
   expensive: true,
@@ -29,8 +31,9 @@ export default defineKindTool({
     + `WhatsApp account — up to ${MAX_SEND_MEDIA_ITEMS} files, each as its own message, in order. Give each file `
     + 'as `fileUrl` (a public link this server downloads), `fileBase64` (small files only: requests are capped at '
     + '2 MB) or `uploadId` (from create-upload-link, for a file the user has or anything larger). The caption is '
-    + 'shown on the first file. Recipient rules are those of send-text-message: pass a chat\'s `jid` exactly as '
-    + 'returned; never strip an `@lid` suffix. The account must be `open` (get-connection-status). Messages cannot '
+    + 'shown on the first file. To answer one particular message, pass its `id` as `replyToMessageId`: the first '
+    + 'file quotes it, and its entry in `sent` carries `replyTo`. Recipient rules are those of '
+    + 'send-text-message: pass a chat\'s `jid` exactly as returned; never strip an `@lid` suffix. The account must be `open` (get-connection-status). Messages cannot '
     + 'be unsent. The account owner may have set a disclaimer line appended to the caption; when one was, the '
     + 'response names it in `disclaimerAppended`. If a later file fails, the earlier ones were still sent — the '
     + 'response says which; do not resend those.',
@@ -48,8 +51,9 @@ export default defineKindTool({
       'Group chats only: member jids to tag in the caption, as get-whatsapp-group-info returns them. '
       + 'The caption must contain each one\'s `mention` text (e.g. @123456789) where the tag should appear.',
     ),
+    replyToMessageId: whatsappReplySchema,
   },
-  handler: async ({ number, items, caption, mentions }) => {
+  handler: async ({ number, items, caption, mentions, replyToMessageId }) => {
     const { instance, scope, sendDisclaimer } = useMcpAuth()
 
     const checked = checkMentions(number, caption, mentions)
@@ -58,15 +62,17 @@ export default defineKindTool({
     // Recipient checks before any download: a refused recipient costs no fetch.
     await assertSendRecipient(instance, scope, number)
 
+    const quoted = replyToMessageId ? await quotedMessageIn(number, replyToMessageId) : undefined
+
     const files = await loadSendItems(items)
     const text = captionWithDisclaimer(caption, sendDisclaimer)
 
-    const outcome = await sendFilesInOrder(files, async (file, index) => sendResult(await sendWhatsappFile(
-      number,
-      file,
-      index === 0 ? text : undefined,
-      index === 0 ? checked.mentioned : [],
-    )))
+    const outcome = await sendFilesInOrder(files, async (file, index) => {
+      const first = index === 0
+      const quote = first ? quoted : undefined
+      const result = await sendWhatsappFile(number, file, first ? text : undefined, first ? checked.mentioned : [], quote)
+      return { ...sendResult(result), ...(quote && quoteOutcome(result, quote)) }
+    })
     return filesSentResult(files, outcome, sendDisclaimer)
   },
 })

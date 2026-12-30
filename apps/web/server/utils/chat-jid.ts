@@ -41,3 +41,9 @@ export const whatsappRecipientSchema = z.string().min(1).describe(
   + 'no existing chat, a phone number in international format — country code '
   + 'included, digits only, no "+", spaces or dashes, e.g. 5511999999999',
 )
+
+/** `replyToMessageId` on every WhatsApp send that can quote. Same name on Telegram (`telegramReplySchema`). */
+export const whatsappReplySchema = messageIdSchema.optional().describe(
+  'The message to quote, as WhatsApp\'s swipe-to-reply does: its `id` exactly as read-messages or search-messages '
+  + 'returned it. It must be in the chat this is sent to, and `number` must be that chat\'s full jid.',
+)

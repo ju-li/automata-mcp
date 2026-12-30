@@ -1,6 +1,6 @@
 import { z } from 'zod'
 // Explicit, not auto-imported: spread at module top level (the TDZ rule).
-import { telegramRecipientSchema } from '~~/server/utils/telegram'
+import { telegramRecipientSchema, telegramReplySchema } from '~~/server/utils/telegram'
 import {
   TELEGRAM_POLL_MAX_EXPLANATION,
   TELEGRAM_POLL_MAX_OPTION,
@@ -24,7 +24,7 @@ export default defineKindTool({
   name: 'send-telegram-poll',
   kind: 'telegram',
   category: 'send',
-  summary: 'Sends a poll or quiz.',
+  summary: 'Sends a poll or quiz, or one replying to a specific message.',
   sends: true,
   title: 'Send Telegram poll',
   description:
@@ -36,7 +36,8 @@ export default defineKindTool({
     + 'options of at most 100 characters each, sent exactly as written. The account must be in '
     + 'the `open` state; check with get-telegram-status first. Polls cannot be unsent from here. The account '
     + 'owner may have set a disclaimer line that is appended to the question automatically and counts toward its '
-    + '300 characters; when one was, the response names it in `disclaimerAppended`.',
+    + '300 characters; when one was, the response names it in `disclaimerAppended`. To answer one particular message '
+    + 'with the poll, pass its `id` as `replyToMessageId`; the response then carries `replyTo`.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -60,8 +61,9 @@ export default defineKindTool({
       .describe('Whether votes are anonymous (default true); false shows who voted for what'),
     allowsMultipleAnswers: z.boolean().default(false)
       .describe('Regular polls only: whether a voter may pick several options'),
+    replyToMessageId: telegramReplySchema,
   },
-  handler: async ({ chatId, username, question, options, type, correctOptionIndex, explanation, isAnonymous, allowsMultipleAnswers }) => {
+  handler: async ({ chatId, username, question, options, type, correctOptionIndex, explanation, isAnonymous, allowsMultipleAnswers, replyToMessageId }) => {
     const { scope, sendDisclaimer } = useMcpAuth()
 
     // The disclaimer rides on the question, the poll's only free text, and
@@ -75,12 +77,12 @@ export default defineKindTool({
     const target = await resolveTelegramSendTarget(bridge, scope, { chatId, username }, 'poll')
 
     try {
-      const sent = await bridge.sendPoll(target, poll)
+      const sent = await bridge.sendPoll(target, poll, replyToMessageId)
       return { ...sent, ...disclaimerField(sendDisclaimer) }
     }
     catch (error) {
       // An older bridge has no poll route: say so, rather than "Not found".
-      refuseIfBridgeTooOld(error, 'send polls', true)
+      refuseIfBridgeTooOld(error, replyToMessageId === undefined ? 'send polls' : 'send polls as replies', true)
       relayBridgeError(error, 'send the poll')
     }
   },
