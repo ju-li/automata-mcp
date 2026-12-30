@@ -1,5 +1,6 @@
 import { assertNever } from '#shared/connection'
 import { randomBytes } from 'node:crypto'
+import { LARGE_ACCOUNT_MESSAGES, countsTtlMs } from './count-age'
 import { rememberBounded } from './lookup-cache'
 import { pairingRefusalOf } from './pairing-number'
 import type { PairingRefusal } from './pairing-number'
@@ -1469,13 +1470,8 @@ function noteHealthComparison(
 // Per process, keyed on the connection id. Several replicas each keep their own,
 // which only multiplies a bounded cost; nothing here is a correctness boundary.
 
-const COUNTS_TTL_MS = 5 * 60_000
 /** How fresh "fresh" is: two import-screen polls in a row share one count. */
 const FRESH_FLOOR_MS = 2_000
-/** From this many messages an account is counted only in the background (#244). */
-const LARGE_ACCOUNT_MESSAGES = 100_000
-/** How old a large account's counts may get before a background recount is started. */
-const LARGE_COUNTS_TTL_MS = 60 * 60_000
 /**
  * How long counts are kept at all, here and in Redis — served stale, with their
  * `asOf`, rather than not at all, to an account nobody has looked at for days.
@@ -1623,7 +1619,8 @@ async function closedByWhatsapp(
  *
  * **Two kinds of account (#244).** One under `LARGE_ACCOUNT_MESSAGES` is counted
  * on the request path and cached for `COUNTS_TTL_MS` — a few milliseconds even
- * from disk. A larger one is **never counted on the request path**: its last
+ * from disk — and only briefly while the history import after linking may still
+ * be running (`countsTtlMs`, #281). A larger one is **never counted on the request path**: its last
  * counts are served whatever their age (up to `COUNTS_KEEP_MS`, a week; `asOf`
  * says how old), and once they pass `LARGE_COUNTS_TTL_MS` a recount is queued
  * for `countInBackground`, which has a minute rather than 10 s. Past the week
@@ -1662,7 +1659,7 @@ async function cachedSqlCounts(
   fresh: boolean,
 ): Promise<{ stats?: InstanceStats, fallback: boolean }> {
   let cached = countsCache.get(instance.id)
-  if (cached && servable(cached, fresh)) return { stats: countedAt(cached), fallback: false }
+  if (cached && servable(cached, fresh, instance.paired_at)) return { stats: countedAt(cached), fallback: false }
   if (sqlDenied('counts', instance)) return { fallback: true }
 
   // Another replica, or the previous deploy, may have counted since.
@@ -1670,7 +1667,7 @@ async function cachedSqlCounts(
   if (shared && Number.isFinite(shared.at) && shared.stats && (!cached || shared.at > cached.at)) {
     cached = shared
     rememberBounded(countsCache, instance.id, shared, MAX_COUNTS_ENTRIES)
-    if (servable(cached, fresh)) return { stats: countedAt(cached), fallback: false }
+    if (servable(cached, fresh, instance.paired_at)) return { stats: countedAt(cached), fallback: false }
   }
 
   if (!fresh && cached && isLargeAccount(cached)) {
@@ -1704,10 +1701,10 @@ async function cachedSqlCounts(
 }
 
 /** Whether these counts may be served as they are, without a recount. */
-function servable(entry: CountsEntry, fresh: boolean): boolean {
+function servable(entry: CountsEntry, fresh: boolean, pairedAt: string | undefined): boolean {
   const age = Date.now() - entry.at
   if (fresh) return age < FRESH_FLOOR_MS
-  return age < (isLargeAccount(entry) ? LARGE_COUNTS_TTL_MS : COUNTS_TTL_MS)
+  return age < countsTtlMs(entry, pairedAt)
 }
 
 function isLargeAccount(entry: CountsEntry): boolean {
