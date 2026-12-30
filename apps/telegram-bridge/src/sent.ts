@@ -3,6 +3,8 @@ export type SentAnswer = {
   /** Null when Telegram accepted the send but its answer didn't name the message. */
   messageId: number | null
   date: string
+  /** The message this one was sent as a reply to. Absent on a reply Telegram did not confirm as one. */
+  replyTo?: number
 }
 
 /**
@@ -11,10 +13,11 @@ export type SentAnswer = {
  * by then, so that is a send with an unknown id, never an error: a caller told
  * it failed would send it again.
  */
-export function sentAnswer(chatId: string, message: { id: number, date: number } | undefined): SentAnswer {
+export function sentAnswer(chatId: string, message: { id: number, date: number } | undefined, replyTo?: number): SentAnswer {
   return {
     chatId,
     messageId: message?.id ?? null,
     date: (message ? new Date(message.date * 1000) : new Date()).toISOString(),
+    ...(replyTo && { replyTo }),
   }
 }

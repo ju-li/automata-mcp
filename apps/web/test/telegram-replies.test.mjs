@@ -1,0 +1,265 @@
+/**
+ * Replying to one Telegram message: `replyToMessageId` on send-telegram-message
+ * down to the request teleproto makes, and `replyTo` back in reads. The bridge's
+ * HTTP routes, session code, teleproto and SQL are the real ones; only
+ * Telegram's answer is made up.
+ *
+ *   pnpm test:telegram-replies
+ *
+ * The database cases need TEST_DATABASE_URL, a role that may CREATE DATABASE;
+ * skipped without it.
+ */
+import { after, before, beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createRequire, registerHooks } from 'node:module'
+import postgres from 'postgres'
+import { createBridgeServer } from '../../telegram-bridge/src/http.ts'
+import { SessionManager } from '../../telegram-bridge/src/sessions.ts'
+import { messageRow, shortMessageRow } from '../../telegram-bridge/src/sync/convert.ts'
+import { SyncStore } from '../../telegram-bridge/src/sync/store.ts'
+import { connect, ensureBridgeSchema, migrate } from '../../telegram-bridge/src/db.ts'
+import { withReplyNote } from '../server/utils/telegram-sent.ts'
+
+const url = process.env.TEST_DATABASE_URL
+const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
+
+// teleproto is the bridge's dependency, not the web app's.
+const { Api, TelegramClient, helpers, sessions } = createRequire(new URL('../../telegram-bridge/package.json', import.meta.url))('teleproto')
+const long = value => helpers.returnBigInt(value)
+
+const T0 = 1_798_000_000
+const ME = '1'
+const PERSON = '42'
+const OTHER = '43'
+const FORUM = '-1001234567890'
+const TOPIC = 5
+
+const peerOf = chat => BigInt(chat) > 0n
+  ? new Api.PeerUser({ userId: long(chat) })
+  : new Api.PeerChannel({ channelId: long(chat.slice(4)) })
+const message = (id, chat = PERSON, fields = {}) => new Api.Message({ id, peerId: peerOf(chat), message: `text ${id}`, date: T0 + id, ...fields })
+const replied = fields => ({ replyTo: new Api.MessageReplyHeader(fields) })
+const inTopic = { forumTopic: true, replyToMsgId: TOPIC }
+
+test('a reply to a message in another chat stores no id from this one', () => {
+  const foreign = replied({ replyToMsgId: 9, replyToPeerId: peerOf(OTHER) })
+  assert.equal(messageRow(message(10, PERSON, foreign), ME).reply_to_id, null)
+  assert.equal(messageRow(message(10, PERSON, replied({ replyToMsgId: 9 })), ME).reply_to_id, 9)
+  const short = fields => shortMessageRow(new Api.UpdateShortMessage({ id: 10, userId: long(PERSON), message: 'x', date: T0, pts: 1, ptsCount: 1, ...fields }), ME)
+  assert.equal(short(foreign).reply_to_id, null)
+  assert.equal(short(replied({ replyToMsgId: 9 })).reply_to_id, 9)
+})
+
+test('a reply Telegram did not confirm is said, once', () => {
+  const sent = { chatId: '42', messageId: 7, date: '2026-12-29T00:00:00.000Z' }
+  assert.deepEqual(withReplyNote({ ...sent, replyTo: 3 }), { ...sent, replyTo: 3 })
+  assert.match(withReplyNote(sent).note, /did not confirm it as a reply.*Do not resend/)
+  assert.match(withReplyNote({ ...sent, messageId: null }).note, /did not confirm the message id/)
+})
+
+// --- the tool, the bridge and the database -----------------------------------
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('#shared/')) return next(new URL(`../shared/${specifier.slice(8)}.ts`, import.meta.url).href, context)
+    if (specifier.startsWith('~~/')) return next(new URL(`../${specifier.slice(3)}.ts`, import.meta.url).href, context)
+    if (specifier.startsWith('.') && !context.parentURL?.includes('/node_modules/') && !/\.[a-z]+$/.test(specifier)) return next(`${specifier}.ts`, context)
+    return next(specifier, context)
+  },
+})
+
+const database = `tg_replies_${randomUUID().slice(0, 8)}`
+let admin, sql, store, server, tool, reader, instance
+/** What the tool runs as. */
+let scope, sendDisclaimer
+/** Requests that reached Telegram, and what it answers. */
+let requests, answer
+/** Bridge routes called; `oldBridge` hides the reply route. */
+let calls, oldBridge
+
+/** Telegram's short answer to a private send: an id and a date, nothing about the reply. */
+const shortAnswer = () => new Api.UpdateShortSentMessage({ out: true, id: 100, pts: 1, ptsCount: 1, date: T0 + 100 })
+/** Its full answer, as in a supergroup. */
+const fullAnswer = (chat, fields) => request => new Api.Updates({
+  updates: [
+    new Api.UpdateMessageID({ id: 100, randomId: request.randomId }),
+    new Api.UpdateNewChannelMessage({ message: message(100, chat, { out: true, ...fields }), pts: 1, ptsCount: 1 }),
+  ],
+  users: [], chats: [], date: T0 + 100, seq: 0,
+})
+
+const write = async (chat, ...messages) => {
+  await store.writeBatch({
+    chats: [{ op: 'stub', chatId: chat }],
+    messages: messages.map(item => messageRow(item, ME)),
+  })
+  await sql`UPDATE chats SET access_hash = '7' WHERE access_hash IS NULL`
+}
+
+before(async () => {
+  if (!url) return
+  admin = postgres(url, { max: 1, onnotice: () => {} })
+  await admin.unsafe(`CREATE DATABASE ${database}`)
+  const target = new URL(url)
+  target.pathname = `/${database}`
+  sql = connect(target.href)
+  await ensureBridgeSchema(sql)
+  await migrate(sql)
+
+  const client = new TelegramClient(new sessions.StringSession(''), 1, 'x', {})
+  client.invoke = async (request) => {
+    requests.push(request)
+    return answer(request)
+  }
+  const manager = Object.create(SessionManager.prototype)
+  Object.assign(manager, {
+    sql,
+    connectedClient: () => client,
+    runtime: () => ({ sync: { saveMessages: messages => write(messages[0].peerId instanceof Api.PeerUser ? PERSON : FORUM, ...messages) } }),
+  })
+  const session = await manager.create('s')
+  store = new SyncStore(sql, session.id)
+  server = createBridgeServer(manager, { adminKey: 'admin', telegram: { apiId: 1, apiHash: 'x' } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}/sessions/${session.id}`
+  instance = { id: 'c', kind: 'telegram', name: 'tg', base_url: 'default', instance_id: session.id }
+
+  const post = async (route, body) => {
+    calls.push({ route, body })
+    const response = await fetch(`${base}/${oldBridge && route === 'send-reply' ? 'no-such-route' : route}`, {
+      method: 'POST',
+      headers: { 'authorization': `Bearer ${session.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await response.json()
+    if (!response.ok) throw Object.assign(new Error('bridge'), { statusCode: response.status, data })
+    return data
+  }
+  Object.assign(globalThis, {
+    useRuntimeConfig: () => ({ allowPrivateTargets: true, public: {} }),
+    createError: input => Object.assign(new Error(input.message ?? input.statusMessage), input, { ours: true }),
+    isError: error => error?.ours === true,
+    httpStatusOf: error => error?.statusCode,
+    deploymentEvolutionServers: () => [],
+    deploymentTelegramBridges: () => [],
+    deploymentBridgeOf: () => ({ name: 'default', databaseUrl: target.href }),
+    onDeploymentBridge: () => true,
+    instanceKind: row => row.kind,
+    defineKindTool: definition => definition,
+    useMcpAuth: () => ({ kind: 'telegram', instance, scope, sendDisclaimer }),
+    withSendDisclaimer: (text, line) => line ? `${text}\n\n${line}` : text,
+    disclaimerField: line => line ? { disclaimerAppended: line } : {},
+    withReplyNote,
+  })
+  const load = name => import(`../server/utils/${name}.ts`)
+  for (const name of ['deadline', 'net-guard', 'lookup-cache', 'keyed-resource', 'db-rows', 'search-terms', 'pg-pool', 'media', 'evolution-db', 'telegram-search', 'telegram-db', 'telegram']) {
+    const { deploymentBridgeOf: _a, deploymentTelegramBridges: _b, onDeploymentBridge: _c, ...rest } = await load(name)
+    Object.assign(globalThis, rest)
+  }
+  globalThis.useTelegramBridge = () => ({
+    send: (chatId, text) => post('send', { chatId, text }),
+    sendReply: (chatId, text, replyToMessageId) => post('send-reply', { chatId, text, replyToMessageId }).then(withReplyNote),
+  })
+  reader = await load('telegram-db')
+  tool = (await import('../server/mcp/tools/telegram/send-telegram-message.ts')).default
+})
+
+after(async () => {
+  if (!url) return
+  server.closeAllConnections()
+  await new Promise(resolve => server.close(resolve))
+  await closeKeyedPool('tg:default')
+  await sql.end()
+  await admin.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
+  await admin.end()
+})
+
+beforeEach(async () => {
+  requests = []
+  calls = []
+  answer = shortAnswer
+  oldBridge = false
+  scope = { allChats: true, chatJids: [] }
+  sendDisclaimer = undefined
+  if (url) await sql`DELETE FROM messages`
+})
+
+const send = input => tool.handler({ chatId: PERSON, text: 'hi', ...input })
+const read = async (chatId, extra = {}) =>
+  (await reader.listTelegramMessagesPage(instance, { chatId, limit: 10, page: 1, ...extra })).messages
+const refused = async (input, statusCode, message) => {
+  await assert.rejects(send(input), error => error.statusCode === statusCode && message.test(error.message))
+  assert.equal(requests.length, 0)
+}
+
+test('a send without the new input is what it was', options, async () => {
+  await write(PERSON, message(7))
+  const sent = await send({})
+  assert.deepEqual(calls, [{ route: 'send', body: { chatId: PERSON, text: 'hi' } }])
+  assert.equal(requests[0].replyTo, undefined)
+  assert.deepEqual(sent, { chatId: PERSON, messageId: 100, date: new Date((T0 + 100) * 1000).toISOString() })
+  assert.equal('replyTo' in (await read(PERSON))[0], false)
+})
+
+test('a private reply names the message to Telegram, answers replyTo and is stored as a reply', options, async () => {
+  await write(PERSON, message(7))
+  sendDisclaimer = 'sent by AI'
+  const sent = await send({ replyToMessageId: 7 })
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].className, 'messages.SendMessage')
+  assert.equal(requests[0].message, 'hi\n\nsent by AI')
+  assert.equal(requests[0].replyTo.replyToMsgId, 7)
+  assert.equal(requests[0].replyTo.topMsgId, undefined)
+  assert.equal(sent.replyTo, 7)
+  assert.equal(sent.disclaimerAppended, 'sent by AI')
+  assert.equal('note' in sent, false)
+  assert.deepEqual((await read(PERSON)).map(({ id, replyTo }) => [id, replyTo]), [[100, 7], [7, undefined]])
+})
+
+test('a reply inside a forum topic names the topic too', options, async () => {
+  await write(FORUM, message(8, FORUM, replied(inTopic)))
+  answer = fullAnswer(FORUM, replied({ forumTopic: true, replyToMsgId: 8, replyToTopId: TOPIC }))
+  const sent = await send({ chatId: FORUM, replyToMessageId: 8 })
+  assert.equal(requests[0].replyTo.replyToMsgId, 8)
+  assert.equal(requests[0].replyTo.topMsgId, TOPIC)
+  assert.equal(sent.replyTo, 8)
+})
+
+test('an ordinary message in a topic is not read as a reply to the topic', options, async () => {
+  await write(FORUM,
+    message(8, FORUM, replied(inTopic)),
+    message(9, FORUM, replied({ forumTopic: true, replyToMsgId: 8, replyToTopId: TOPIC })))
+  assert.deepEqual((await read(FORUM)).map(({ id, replyTo, topicId }) => [id, replyTo, topicId]), [[9, 8, TOPIC], [8, undefined, TOPIC]])
+})
+
+test('a supergroup answer without the reply is said, not assumed', options, async () => {
+  await write(FORUM, message(8, FORUM, replied(inTopic)))
+  // No header at all, and the one every message in a topic carries.
+  for (const fields of [{}, replied(inTopic)]) {
+    answer = fullAnswer(FORUM, fields)
+    const sent = await send({ chatId: FORUM, replyToMessageId: 8 })
+    assert.equal(sent.messageId, 100)
+    assert.equal('replyTo' in sent, false)
+    assert.match(sent.note, /did not confirm it as a reply/)
+  }
+})
+
+test('an id from another chat, a deleted message and a chat out of scope send nothing', options, async () => {
+  await write(OTHER, message(6, OTHER))
+  await write(PERSON, message(7))
+  await store.tombstoneCommon([7])
+  await refused({ replyToMessageId: 6 }, 404, /No synced message with id 6 in this chat\. Nothing was sent/)
+  await refused({ replyToMessageId: 7 }, 422, /was deleted.*Nothing was sent/)
+  scope = { allChats: false, chatJids: [OTHER] }
+  await refused({ replyToMessageId: 7 }, 403, /not scoped/)
+})
+
+test('an older bridge refuses the reply instead of sending it unquoted', options, async () => {
+  await write(PERSON, message(7))
+  oldBridge = true
+  const quiet = console.error
+  console.error = () => {}
+  await refused({ replyToMessageId: 7 }, 503, /too old to send replies.*Nothing was sent/).finally(() => { console.error = quiet })
+  assert.equal((await send({})).messageId, 100)
+})

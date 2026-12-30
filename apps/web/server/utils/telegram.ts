@@ -292,6 +292,11 @@ export function createTelegramBridge(creds: TelegramCredentials) {
     // in to. The bridge stores it and fetches at backfill's own pace.
     backfill: (chatId: string, channel: boolean) => client<BridgeBackfill>(`${session}/backfill`, { method: 'POST', body: { chatId, channel } }),
     send: (chatId: string, text: string) => client<BridgeSent>(`${session}/send`, { method: 'POST', body: { chatId, text } }).then(withSentNote),
+    // Older bridge = router 404 (no `code`), so nothing goes out unquoted.
+    sendReply: (chatId: string, text: string, replyToMessageId: number) => client<BridgeSent>(`${session}/send-reply`, {
+      method: 'POST',
+      body: { chatId, text, replyToMessageId },
+    }).then(withReplyNote),
     sendPoll: (chatId: string, poll: TelegramPollInput) => client<BridgeSent>(`${session}/send-poll`, {
       method: 'POST',
       body: { chatId, ...poll },

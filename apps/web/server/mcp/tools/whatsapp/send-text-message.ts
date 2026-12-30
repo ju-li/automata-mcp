@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { whatsappRecipientSchema } from '~~/server/utils/chat-jid'
+import { messageIdSchema, whatsappRecipientSchema } from '~~/server/utils/chat-jid'
 import { checkMentions, mentionsSchema } from '~~/server/utils/whatsapp-mentions'
 
 /**
@@ -30,7 +30,7 @@ export default defineKindTool({
   name: 'send-text-message',
   kind: 'whatsapp',
   category: 'send',
-  summary: 'Sends a text message, with @mentions in groups.',
+  summary: 'Sends a text message, with @mentions in groups, or as a reply quoting an earlier message.',
   sends: true,
   title: 'Send WhatsApp message',
   description:
@@ -46,7 +46,9 @@ export default defineKindTool({
     + 'the response names it in `disclaimerAppended`. Do not add a sign-off of your own. '
     + 'To tag group members so they get WhatsApp\'s mention alert, pass their jids from '
     + 'get-whatsapp-group-info in `mentions` and write each one\'s `mention` text (e.g. "@79972425314508") '
-    + 'in `text`; a plain "@Name" tags nobody.',
+    + 'in `text`; a plain "@Name" tags nobody. '
+    + 'To answer one particular message, pass its `id` as `replyToMessageId`: WhatsApp shows the reply '
+    + 'with that message quoted above it, so do not repeat its text. The response then carries `replyTo`.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -57,8 +59,12 @@ export default defineKindTool({
     number: whatsappRecipientSchema,
     text: z.string().min(1).describe('Message body'),
     mentions: mentionsSchema,
+    replyToMessageId: messageIdSchema.optional().describe(
+      'The message to quote, as WhatsApp\'s swipe-to-reply does: its `id` exactly as read-messages or search-messages '
+      + 'returned it. It must be in the chat this is sent to, and `number` must be that chat\'s full jid.',
+    ),
   },
-  handler: async ({ number, text, mentions }) => {
+  handler: async ({ number, text, mentions, replyToMessageId }) => {
     const { instance, scope, sendDisclaimer } = useMcpAuth()
 
     // Before any lookup: a mention the text can't show is the caller's to fix.
@@ -68,10 +74,13 @@ export default defineKindTool({
     // LID guard, then scope, before anything leaves (send-common.ts).
     await assertSendRecipient(instance, scope, number)
 
+    // Resolved here, in this chat only, or refused: never sent without the quote asked for.
+    const quoted = replyToMessageId ? await quotedMessageIn(number, replyToMessageId) : undefined
+
     // A 200 means Evolution queued the message, not that WhatsApp took it: on
     // a wedged account sends keep answering 200 and stay PENDING. So it clears
     // no dead-socket evidence; the ack, read back later, decides (#239).
-    const result = await sendWhatsappText(number, withSendDisclaimer(text, sendDisclaimer), checked.mentioned)
-    return sendResult(result, sendDisclaimer)
+    const result = await sendWhatsappText(number, withSendDisclaimer(text, sendDisclaimer), checked.mentioned, quoted)
+    return { ...sendResult(result, sendDisclaimer), ...(quoted && quoteOutcome(result, quoted)) }
   },
 })

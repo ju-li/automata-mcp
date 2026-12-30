@@ -43,11 +43,13 @@ export async function sendWhatsappText(
   number: string,
   text: string,
   mentioned: readonly string[] = [],
+  quoted?: QuotedMessage,
 ): Promise<Record<string, unknown>> {
   return postEvolutionSend('/message/sendText', number, {
     number,
     text,
     ...(mentioned.length && { mentioned }),
+    ...(quoted && { quoted }),
   }, 30_000)
 }
 
@@ -122,6 +124,60 @@ export async function reactionTargetKey(jid: string, messageId: string): Promise
   const row = await findMessageInChats(instance, chat.jids, messageId, '[reaction]')
   if (!row?.key?.remoteJid) throw messagesNotFound([messageId])
   return writeKey(hdPhotoOriginalOf(row.message) ?? messageId, row.key)
+}
+
+/**
+ * The message a reply in `jid` quotes, found under the same rules as
+ * `storedMessageKeys`: inside that chat only, since a quote repeats the
+ * message's content to whoever reads the reply. The caller has run
+ * `assertSendRecipient`.
+ *
+ * The HD copy of a photo is quoted as its first copy, the one WhatsApp shows,
+ * unless only the HD one is stored.
+ */
+export async function quotedMessageIn(jid: string, messageId: string): Promise<QuotedMessage> {
+  // A phone number finds no stored chat (`chat-jid.ts`), and the 404 would blame the id.
+  if (!CHAT_JID_PATTERN.test(jid)) {
+    throw createError({
+      statusCode: 400,
+      message: 'To quote a message, pass the chat\'s full `jid` as `number`, exactly as read-messages, search-messages or list-chats returned it, not a bare phone number. Nothing was sent.',
+    })
+  }
+  const { instance, scope } = useMcpAuth()
+  const chat = expandChat(scope, await lidLinks(instance), jid)
+  const find = (id: string) => findMessageInChats(instance, chat.jids, id, '[quote]')
+
+  const named = await find(messageId)
+  if (!named?.key) throw messagesNotFound([messageId])
+  const original = hdPhotoOriginalOf(named.message)
+  const first = original ? await find(original) : undefined
+  const row = first?.key && !first.deleted ? first : named
+
+  if (named.deleted) {
+    throw createError({ statusCode: 422, message: 'That message was deleted for everyone, so it cannot be quoted. Nothing was sent.' })
+  }
+  const refusal = quoteRefusalOf(row.message, row.messageType ?? undefined)
+  if (refusal) throw createError({ statusCode: 422, message: refusal })
+
+  const result = quotedMessageOf(jid, {
+    id: row.key!.id ?? messageId,
+    fromMe: Boolean(row.key!.fromMe),
+    sender: senderOf(row).identity,
+    message: row.message,
+  })
+  if ('refused' in result) throw createError({ statusCode: 422, message: result.refused })
+  return result.quoted
+}
+
+/**
+ * What a send answers about the quote it asked for, read from the message
+ * Evolution says it sent rather than assumed.
+ */
+export function quoteOutcome(sent: Record<string, unknown>, quoted: QuotedMessage): { replyTo: string } | { note: string } {
+  const replyTo = replyTargetOf(sent.contextInfo, [quoted.key.remoteJid])
+  return replyTo
+    ? { replyTo }
+    : { note: 'The message was sent, but the WhatsApp server did not confirm the quote, so it may show as an ordinary message. Do not resend it.' }
 }
 
 function writeKey(id: string, { remoteJid, fromMe, participant }: MessageKey): StoredMessageKey {

@@ -1,0 +1,240 @@
+/**
+ * Quoted replies: which message a stored reply answers, and what goes to
+ * Evolution when `send-text-message` quotes one. The database cases run the
+ * tool itself against a real Postgres playing Evolution's, with the HTTP send
+ * captured; they need TEST_DATABASE_URL, a role that may CREATE DATABASE, and
+ * are skipped without it.
+ *
+ *   pnpm test:quotes
+ */
+import { after, before, beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { registerHooks } from 'node:module'
+import postgres from 'postgres'
+
+const url = process.env.TEST_DATABASE_URL
+const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('#shared/')) return next(new URL(`../shared/${specifier.slice(8)}.ts`, import.meta.url).href, context)
+    if (specifier.startsWith('~~/')) return next(new URL(`../${specifier.slice(3)}.ts`, import.meta.url).href, context)
+    if (specifier.startsWith('.') && !context.parentURL?.includes('/node_modules/') && !/\.[a-z]+$/.test(specifier)) return next(`${specifier}.ts`, context)
+    return next(specifier, context)
+  },
+})
+
+const { quotedMessageOf, replyTargetOf } = await import('../server/utils/whatsapp-quotes.ts')
+
+const GROUP = '120363000000000000@g.us'
+const LID = '79972425314508@lid'
+const PHONE = '12025550123@s.whatsapp.net'
+const OTHER = '12025550199@s.whatsapp.net'
+
+/* ---- pure rules ---- */
+
+test('a reply names the message it quotes; anything else names none', () => {
+  assert.equal(replyTargetOf({ stanzaId: 'A' }, [LID]), 'A')
+  for (const none of [undefined, null, 'A', {}, { stanzaId: null }, { stanzaId: '' }, { stanzaId: 5 }]) {
+    assert.equal(replyTargetOf(none, [LID]), undefined)
+  }
+})
+
+test('a quoted message in another chat is not named', () => {
+  assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: 'status@broadcast' }, [LID]), undefined)
+  assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: GROUP }, [LID]), undefined)
+  assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: PHONE }, [LID, PHONE]), 'A')
+  assert.equal(replyTargetOf({ stanzaId: 'A', remoteJid: null }, [LID]), 'A')
+})
+
+test('a group quote credits its sender, and is refused when nobody knows who that is', () => {
+  const stored = { id: 'A', fromMe: false, message: { conversation: 'q' } }
+  assert.deepEqual(quotedMessageOf(GROUP, { ...stored, sender: LID }).quoted.key, { id: 'A', remoteJid: GROUP, fromMe: false, participant: LID })
+  assert.match(quotedMessageOf(GROUP, stored).refused, /Nothing was sent/)
+  assert.deepEqual(quotedMessageOf(GROUP, { ...stored, fromMe: true }).quoted.key, { id: 'A', remoteJid: GROUP, fromMe: true })
+  assert.deepEqual(quotedMessageOf(LID, { ...stored, sender: PHONE }).quoted.key, { id: 'A', remoteJid: LID, fromMe: false })
+})
+
+/* ---- the tools, over stored rows ---- */
+
+const database = `quotes_test_${randomUUID().slice(0, 8)}`
+const instance = { id: 'c1', kind: 'whatsapp', name: 'wa', instance_id: 'evo1' }
+let admin, sql, chats, tool
+let scope, linked, posted, answer
+
+before(async () => {
+  if (!url) return
+  admin = postgres(url, { max: 1, onnotice: () => {} })
+  await admin.unsafe(`CREATE DATABASE ${database}`)
+  const target = new URL(url)
+  target.pathname = `/${database}`
+  sql = postgres(target.href, { max: 1, onnotice: () => {} })
+  await sql.unsafe(`
+    CREATE TABLE "Message" (id text PRIMARY KEY DEFAULT gen_random_uuid()::text, key jsonb NOT NULL,
+      "pushName" varchar(100), "messageType" varchar(100) NOT NULL, message jsonb NOT NULL, "contextInfo" jsonb,
+      "messageTimestamp" integer NOT NULL, "instanceId" text NOT NULL, status varchar(30));
+  `)
+
+  const config = { evolutionDatabaseUrl: target.href, allowPrivateTargets: true, public: {} }
+  Object.assign(globalThis, {
+    useRuntimeConfig: () => config,
+    createError: input => Object.assign(new Error(input.statusMessage ?? input.message), input),
+    deploymentEvolutionServers: () => [],
+    deploymentTelegramBridges: () => [],
+    evolutionPlacement: () => ({ ours: true }),
+    PRIMARY_BACKEND: 'default',
+    instanceKind: row => row.kind,
+    lidLinks: async () => ({ available: true, unlinkedLids: 0 }),
+    // As mcp-scope.ts does: the scope check first, then the linked half.
+    expandChat: (allowed, _links, jid) => {
+      if (allowed.length && !allowed.includes(jid)) throw createError({ statusCode: 403, message: 'out of scope' })
+      return { jids: linked.includes(jid) ? linked : [jid], outOfScope: 0 }
+    },
+    useMcpAuth: () => ({ kind: 'whatsapp', instance, scope, sendDisclaimer: undefined }),
+    assertNotBareLid: async () => {},
+    assertNumberAllowed: async () => {},
+    watchSendAck: () => {},
+    useEvolutionClient: () => async (route, { body }) => {
+      posted.push({ route, body })
+      return answer(body)
+    },
+    defineKindTool: definition => definition,
+  })
+  const load = name => import(`../server/utils/${name}.ts`)
+  for (const name of ['chat-jid', 'deadline', 'net-guard', 'lookup-cache', 'keyed-resource', 'search-terms', 'pg-pool', 'media', 'whatsapp-versions',
+    'whatsapp-quotes', 'evolution-db', 'chats', 'send-disclaimer', 'send-common', 'whatsapp-actions']) {
+    Object.assign(globalThis, await load(name))
+  }
+  chats = await load('chats')
+  tool = (await import('../server/mcp/tools/whatsapp/send-text-message.ts')).default
+})
+
+after(async () => {
+  if (!url) return
+  await closeKeyedPool('evo:default')
+  await sql.end()
+  await admin.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
+  await admin.end()
+})
+
+beforeEach(async () => {
+  scope = []
+  linked = []
+  posted = []
+  // Evolution answers with the row it stored: the quote sits in contextInfo.
+  answer = body => ({
+    key: { id: 'SENT', remoteJid: body.number, fromMe: true }, status: 'PENDING', messageTimestamp: 1_798_000_100,
+    contextInfo: body.quoted ? { stanzaId: body.quoted.key.id, participant: LID } : {},
+  })
+  if (url) await sql`DELETE FROM "Message"`
+})
+
+async function store(id, { jid = LID, message = { conversation: `text of ${id}` }, contextInfo = null, key = {}, pushName = 'Maria', status = null, type = 'conversation', at = 0 } = {}) {
+  await sql`INSERT INTO "Message" ${sql({
+    key: sql.json({ id, remoteJid: jid, fromMe: false, ...key }), pushName, messageType: type, message: sql.json(message),
+    contextInfo: contextInfo && sql.json(contextInfo), messageTimestamp: 1_798_000_000 + at, instanceId: 'evo1', status,
+  })}`
+}
+const send = args => tool.handler({ number: LID, text: 'hello', ...args })
+const refusal = (args, expected) => assert.rejects(send(args), expected).then(() => assert.equal(posted.length, 0, 'nothing may be sent'))
+
+test('a send without a quote is what it always was', options, async () => {
+  const sent = await send({})
+  assert.deepEqual(posted, [{ route: '/message/sendText/wa', body: { number: LID, text: 'hello' } }])
+  assert.equal('replyTo' in sent, false)
+})
+
+test('a quoted reply carries the whole message, and answers with replyTo', options, async () => {
+  await store('A')
+  const sent = await send({ replyToMessageId: 'A' })
+  assert.deepEqual(posted[0].body, {
+    number: LID, text: 'hello',
+    quoted: { key: { id: 'A', remoteJid: LID, fromMe: false }, message: { conversation: 'text of A' } },
+  })
+  assert.equal(sent.replyTo, 'A')
+  assert.equal(sent.sent, true)
+})
+
+test('a message stored under the person\'s other id is quoted as one of this chat', options, async () => {
+  linked = [LID, PHONE]
+  await store('A', { jid: PHONE })
+  await send({ replyToMessageId: 'A' })
+  assert.equal(posted[0].body.quoted.key.remoteJid, LID)
+})
+
+test('in a group the sender is credited, also when only an import\'s push name holds it', options, async () => {
+  await store('live', { jid: GROUP, key: { participant: LID } })
+  await store('imported', { jid: GROUP, pushName: '79972425314508' })
+  await store('nobody', { jid: GROUP, pushName: null })
+  await send({ number: GROUP, replyToMessageId: 'live' })
+  await send({ number: GROUP, replyToMessageId: 'imported' })
+  assert.deepEqual(posted.map(({ body }) => body.quoted.key.participant), [LID, LID])
+  posted = []
+  await refusal({ number: GROUP, replyToMessageId: 'nobody' }, { statusCode: 422, message: /who sent/ })
+})
+
+test('an id from another chat is not found, and an out-of-scope chat is refused', options, async () => {
+  await store('secret', { jid: OTHER })
+  await refusal({ replyToMessageId: 'secret' }, { statusCode: 404 })
+  scope = [LID]
+  await refusal({ number: OTHER, replyToMessageId: 'secret' }, { statusCode: 403 })
+})
+
+test('a phone number can\'t be quoted into', options, async () => {
+  await store('A', { jid: PHONE })
+  await refusal({ number: '12025550123', replyToMessageId: 'A' }, { statusCode: 400, message: /full `jid`/ })
+})
+
+test('what is not a quotable message is refused, never sent without the quote', options, async () => {
+  await store('deleted', { status: 'DELETED' })
+  await store('reaction', { message: { reactionMessage: { text: '👍' } }, type: 'reactionMessage' })
+  await store('control', { message: { protocolMessage: { type: 3 } }, type: 'protocolMessage' })
+  await store('edit', { message: { protocolMessage: { type: 14, key: { id: 'A' }, editedMessage: { conversation: 'new' } } }, type: 'protocolMessage' })
+  await store('encrypted', { message: { secretEncryptedMessage: { secretEncType: 2 } }, type: 'secretEncryptedMessage' })
+  await store('once', { message: { viewOnceMessageV2: { message: { imageMessage: {} } } }, type: 'viewOnceMessageV2' })
+  await store('onceNode', { message: { imageMessage: { viewOnce: true } }, type: 'imageMessage' })
+  await refusal({ replyToMessageId: 'deleted' }, { statusCode: 422, message: /deleted/ })
+  await refusal({ replyToMessageId: 'reaction' }, { statusCode: 422, message: /reaction/ })
+  await refusal({ replyToMessageId: 'control' }, { statusCode: 422, message: /control record/ })
+  await refusal({ replyToMessageId: 'edit' }, { statusCode: 422, message: /instead: A\./ })
+  await refusal({ replyToMessageId: 'encrypted' }, { statusCode: 422, message: /encrypted/ })
+  await refusal({ replyToMessageId: 'once' }, { statusCode: 422, message: /view-once/ })
+  await refusal({ replyToMessageId: 'onceNode' }, { statusCode: 422, message: /view-once/ })
+})
+
+test('the HD copy of a photo is quoted as its first copy, when that one is stored', options, async () => {
+  const hd = parent => ({
+    message: { associatedChildMessage: { message: { imageMessage: { caption: 'hd' } } }, messageContextInfo: { messageAssociation: { associationType: 10, parentMessageKey: { id: parent } } } },
+    type: 'associatedChildMessage',
+  })
+  await store('first', { message: { imageMessage: { caption: 'sd' } }, type: 'imageMessage' })
+  await store('hd', hd('first'))
+  await store('alone', hd('missing'))
+  assert.equal((await send({ replyToMessageId: 'hd' })).replyTo, 'first')
+  assert.equal((await send({ replyToMessageId: 'alone' })).replyTo, 'alone')
+})
+
+test('a quote Evolution did not confirm is said, not assumed', options, async () => {
+  await store('A')
+  answer = body => ({ key: { id: 'SENT', remoteJid: body.number }, status: 'PENDING' })
+  const sent = await send({ replyToMessageId: 'A' })
+  assert.equal(sent.sent, true)
+  assert.equal('replyTo' in sent, false)
+  assert.match(sent.note, /did not confirm the quote.*Do not resend/)
+})
+
+test('read-messages gives replyTo on replies in this chat, and on nothing else', options, async () => {
+  await store('A', { at: 1 })
+  await store('B', { at: 2, contextInfo: { stanzaId: 'A', participant: LID, quotedMessage: { conversation: 'text of A' } } })
+  await store('status', { at: 3, contextInfo: { stanzaId: 'S', remoteJid: 'status@broadcast' } })
+  await store('gone', { at: 4, status: 'DELETED', contextInfo: { stanzaId: 'A' } })
+  await store('nested', { at: 5, type: 'associatedChildMessage', message: { associatedChildMessage: { message: { imageMessage: { caption: 'x', contextInfo: { stanzaId: 'B' } } } } } })
+  const quiet = console.error
+  console.error = () => {}
+  const read = await chats.listMessages(instance, [LID], { includeDeleted: true }).finally(() => { console.error = quiet })
+  assert.deepEqual(read.messages.map(({ id, replyTo }) => [id, replyTo]),
+    [['nested', 'B'], ['gone', undefined], ['status', undefined], ['B', 'A'], ['A', undefined]])
+  assert.equal('replyTo' in read.messages.at(-1), false)
+  assert.doesNotMatch(JSON.stringify(read.messages[3]), /quotedMessage/)
+})

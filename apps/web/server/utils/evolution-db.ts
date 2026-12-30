@@ -912,6 +912,8 @@ export interface MessageRecord {
   mentioned: string[] | null
   /** Deleted for everyone (`isDeleted`). */
   deleted: boolean
+  /** `contextInfo.stanzaId` and `.remoteJid`, for `replyTargetOf`. Only `listMessagesPage` selects it. */
+  quoting?: unknown
 }
 
 /**
@@ -978,6 +980,10 @@ export async function listMessagesPage(
         SELECT DISTINCT ON (m.key->>'id')
                m.key, m."pushName", m."messageType", m."messageTimestamp",
                ${messageContent(sql)}, ${isDeleted(sql)} AS deleted,
+               -- Two fields, not the column: contextInfo holds the whole quoted message.
+               CASE WHEN ${isDeleted(sql)} THEN NULL
+                    ELSE jsonb_build_object('stanzaId', m."contextInfo"->'stanzaId', 'remoteJid', m."contextInfo"->'remoteJid')
+               END AS quoting,
                ${bestNamed(sql)} AS named, m.id AS "rowId"
         FROM "Message" m
         WHERE ${inRange(sql)}
@@ -991,7 +997,7 @@ export async function listMessagesPage(
         -- the >= above only lets the index narrow the scan.
         ${after === undefined ? sql`` : sql`WHERE ("messageTimestamp", key->>'id') > (${after.ts}::int, ${after.id}::text)`}
       )
-      SELECT key, "pushName", "messageType", "messageTimestamp", message, mentioned, deleted, total, "deletedTotal"
+      SELECT key, "pushName", "messageType", "messageTimestamp", message, mentioned, deleted, quoting, total, "deletedTotal"
       FROM counted
       ${options.includeDeleted ? sql`` : sql`WHERE NOT deleted`}
       -- The tiebreaker matters: Evolution's own ordering has none, and rows
@@ -1610,6 +1616,8 @@ export interface StoredMessage {
   message: unknown
   messageType: string | null
   deleted: boolean
+  /** For `senderOf`: an imported group row may name its sender only here. */
+  pushName: string | null
 }
 
 /**
@@ -1640,7 +1648,7 @@ export async function findMessageInChats(
   let rows: StoredMessage[]
   try {
     rows = await query(sql => sql<StoredMessage[]>`
-      SELECT m.key, ${messageContent(sql)}, m."messageType", ${isDeleted(sql)} AS deleted
+      SELECT m.key, m."pushName", ${messageContent(sql)}, m."messageType", ${isDeleted(sql)} AS deleted
       FROM "Message" m
       WHERE m."instanceId" = ${instanceId}
         AND m.key->>'remoteJid' = ANY(${[...jids]}::text[])

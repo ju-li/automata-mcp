@@ -229,12 +229,17 @@ export function messageRow(message: unknown, meId: string | null): MessageRow | 
     media_info: isService ? null : storedMediaInfo(message.media),
     entities: entityList(entities),
     mentioned_user_ids: mentionedUsers(entities),
-    reply_to_id: reply?.replyToMsgId ?? null,
+    reply_to_id: repliedId(reply),
     topic_id: reply?.forumTopic ? reply.replyToTopId ?? reply.replyToMsgId ?? null : null,
     fwd_from: !isService && message.fwdFrom ? forwardOf(message.fwdFrom) : null,
     service_action: isService ? plainFields(message.action, 'MessageAction') : null,
     grouped_id: !isService && message.groupedId ? message.groupedId.toString() : null,
   }
+}
+
+/** The answered message's id. None for a reply to a message in another chat: its id means nothing in this one. */
+function repliedId(reply: Api.MessageReplyHeader | undefined): number | null {
+  return reply && !reply.replyToPeerId ? reply.replyToMsgId ?? null : null
 }
 
 /** The compact update forms Telegram uses for a plain text message in a 1:1 chat or a basic group. */
@@ -265,7 +270,7 @@ export function shortMessageRow(
     media_info: null,
     entities: entityList(entities),
     mentioned_user_ids: mentionedUsers(entities),
-    reply_to_id: reply?.replyToMsgId ?? null,
+    reply_to_id: repliedId(reply),
     topic_id: null,
     fwd_from: update.fwdFrom ? forwardOf(update.fwdFrom) : null,
     service_action: null,

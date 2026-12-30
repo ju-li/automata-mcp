@@ -11,6 +11,7 @@ import { canonicalJid, lidLinks, linkedJidOf, phoneNumberBehind, phoneNumberOf }
 import type { GroupInfo } from './whatsapp-groups'
 import { groupNamesFor } from './whatsapp-groups'
 import { interactivePreview, viewOnceInteractive } from './whatsapp-interactive'
+import { replyTargetOf } from './whatsapp-quotes'
 import type { MediaDetails, MediaVersion } from './whatsapp-versions'
 import { mediaDetailsOf, mediaVersionOf } from './whatsapp-versions'
 import { sharedCache } from './shared-cache'
@@ -99,6 +100,12 @@ export interface ChatMessage {
    * of the edit.
    */
   editOf?: string
+  /**
+   * The `id` of the message this one quotes (WhatsApp's swipe-to-reply). It may
+   * not be on this page. Absent when the quoted message is in another chat
+   * (`replyTargetOf`).
+   */
+  replyTo?: string
   /**
    * Deleted for everyone. Only its place is given: no text, no file, whether or
    * not the row still holds them (`messageContent` in `evolution-db.ts`).
@@ -807,6 +814,8 @@ export async function listMessages(
       media: mediaOfNode(mediaNodeOf(content.payload)),
       // From the raw payload: unwrapping it loses the association.
       version: mediaVersionOf(row.message),
+      // The column first, then the payload, for the reason `mentioned` gives below.
+      replyTo: replyTargetOf(row.quoting, chat) ?? replyTargetOf(nestedContextInfo(content.payload), chat),
       // The `contextInfo` column stays authoritative — see `MessageRow.mentioned`
       // in `evolution-db.ts`. But 2.3.7's `extendedTextMessage` rewrite only
       // touches the *top level*, so a message nested inside an edit or a wrapper
@@ -833,6 +842,7 @@ export async function listMessages(
       type: draft.type,
       text: directory ? applyMentions(draft.text, draft.mentioned, directory) : draft.text,
       ...(draft.editOf && { editOf: draft.editOf }),
+      ...(draft.replyTo && { replyTo: draft.replyTo }),
       ...(draft.deleted && { deleted: true as const }),
       ...(draft.unreadable && { unreadable: draft.unreadable }),
       ...mediaFields(draft.media),
@@ -1360,6 +1370,24 @@ export function plainTextOf(message: unknown): string | undefined {
   const { conversation, extendedTextMessage } = content.payload
   if (typeof conversation === 'string' && conversation !== '') return conversation
   if (typeof extendedTextMessage?.text === 'string' && extendedTextMessage.text !== '') return extendedTextMessage.text
+  return undefined
+}
+
+/**
+ * Why a stored message can't be quoted in a reply, or undefined when it can:
+ * its record is not a message of its own (a reaction, an edit, a control
+ * record), or its content is not ours to repeat (encrypted, view-once).
+ */
+export function quoteRefusalOf(message: unknown, messageType?: string): string | undefined {
+  const content = classifyContent(message, messageType)
+  if (content.unreadable) return 'That message is encrypted for the chat\'s participants, so it cannot be quoted. Nothing was sent.'
+  if (content.editOf) return `That record is an edit. Quote the message it edits instead: ${content.editOf}. Nothing was sent.`
+  if (content.noise || !content.payload || content.payload.reactionMessage) {
+    return 'That record is not a message that can be quoted (a reaction or a WhatsApp control record). Nothing was sent.'
+  }
+  if (mediaNodeOf(content.payload)?.viewOnce || Object.keys(content.payload).some(key => key.startsWith('viewOnceMessage'))) {
+    return 'That is a view-once message, so it cannot be quoted. Nothing was sent.'
+  }
   return undefined
 }
 
