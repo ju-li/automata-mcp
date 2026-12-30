@@ -6,11 +6,13 @@ import { digestsEqual, hashKey, mintKey, seal, sessionContext, unseal, webhookCo
 import type { Sql } from './db.ts'
 import { HttpError, describeError, telegramNotConfigured } from './http-error.ts'
 import { SessionLocks } from './locks.ts'
+import { stalledWithin } from './loop-monitor.ts'
 import { type MediaInfo, downloadLocationOf, formatBytes, isFileReferenceError, mediaInfoOf } from './media.ts'
 import { type SentAnswer, sentAnswer } from './sent.ts'
 import { chatRow, entityId, inputPeerFor, markedId, peerOf, repliedElsewhere, usersOf } from './sync/convert.ts'
+import { newProgress, recover, type RecoveryProgress, REQUESTS_PER_DAY } from './sync/recovery.ts'
 import { type BackfillStop, type ChatListing, type ReplyTarget, SyncStore } from './sync/store.ts'
-import { type BackfillOptions, SessionSync, type SyncStatus, heapMb } from './sync/syncer.ts'
+import { type BackfillOptions, recoveryFailure, SessionSync, type SyncStatus, heapMb } from './sync/syncer.ts'
 import { deliverWebhook } from './webhook.ts'
 
 /**
@@ -243,6 +245,11 @@ const STALLED_AFTER_MS = 2 * 60_000
 const RETRY_BASE_MS = 30_000
 const RETRY_CAP_MS = 10 * 60_000
 
+/** Recoveries running at once on this bridge. */
+const MAX_RECOVERIES = 3
+/** After an event-loop stall, how long recovery waits before asking for more. */
+const RECOVERY_STALL_QUIET_MS = 5 * 60_000
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
@@ -283,6 +290,10 @@ export class SessionManager {
   private readonly runtimes = new Map<string, Runtime>()
   /** Per-session counts for `state`. See `sessionCounts`. */
   private readonly counts = new Map<string, CountsEntry>()
+  /** Per session: the recovery running, or the last one's result. Gone after a restart. */
+  private readonly recoveries = new Map<string, { progress: RecoveryProgress, abort: AbortController }>()
+  /** Per session: recovery requests made on `day` (UTC). */
+  private readonly recoveryRequests = new Map<string, { day: string, count: number }>()
   private heartbeat: NodeJS.Timeout | undefined
   private ticking = false
   private stopping = false
@@ -389,6 +400,66 @@ export class SessionManager {
     // Polled every two seconds by the pairing screen, which shows no counts.
     const state = await this.state(id, { counts: 'skip' })
     return { state, qr: this.runtimes.get(id)?.pairing?.qr }
+  }
+
+  /**
+   * Fetch the channel messages these restarts lost (sync/recovery.ts). Runs in the
+   * background; `recovery` answers how far it is. A dry run only counts, from the
+   * database.
+   */
+  async recover(id: string, restarts: readonly Date[], dryRun: boolean): Promise<RecoveryProgress> {
+    const row = await this.row(id)
+    if (!row.session_enc) throw new HttpError(409, 'This session is not linked to a Telegram account.')
+    const running = [...this.recoveries.values()].filter(({ progress }) => !progress.finishedAt)
+    if (this.recoveries.get(id) && !this.recoveries.get(id)!.progress.finishedAt) {
+      throw new HttpError(409, 'A recovery is already running for this session.', 'recovery_running')
+    }
+    if (running.length >= MAX_RECOVERIES) {
+      throw new HttpError(429, `This bridge already runs ${MAX_RECOVERIES} recoveries.`, 'recoveries_busy')
+    }
+    const rt = this.runtime(id)
+    if (!dryRun) {
+      this.connectedClient(rt)
+      if (!rt.sync) throw new HttpError(503, 'This session is still connecting. Try again in a minute.')
+    }
+
+    const progress = newProgress(restarts.length, dryRun)
+    const abort = new AbortController()
+    this.recoveries.set(id, { progress, abort })
+    void recover({
+      sessionId: id,
+      restarts,
+      store: new SyncStore(this.sql, id),
+      days: this.backfillFor(row).days,
+      source: dryRun ? undefined : rt.sync,
+      classify: recoveryFailure,
+      takeRequest: () => this.takeRecoveryRequest(id),
+      processCalm: () => !stalledWithin(RECOVERY_STALL_QUIET_MS),
+      signal: abort.signal,
+    }, progress)
+    return progress
+  }
+
+  recovery(id: string): RecoveryProgress {
+    const run = this.recoveries.get(id)
+    if (!run) throw new HttpError(404, 'No recovery was started for this session since the bridge started.', 'not_found')
+    return run.progress
+  }
+
+  /** Ends after the request it is on, if one is out. */
+  cancelRecovery(id: string): RecoveryProgress {
+    const progress = this.recovery(id)
+    this.recoveries.get(id)!.abort.abort()
+    return progress
+  }
+
+  private takeRecoveryRequest(id: string): boolean {
+    const day = new Date().toISOString().slice(0, 10)
+    const used = this.recoveryRequests.get(id)
+    const count = used?.day === day ? used.count : 0
+    if (count >= REQUESTS_PER_DAY) return false
+    this.recoveryRequests.set(id, { day, count: count + 1 })
+    return true
   }
 
   /**

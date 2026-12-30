@@ -377,6 +377,54 @@ bridge without a restart. The log says
 `connected again` once it is back. Failed attempts back off from 30 seconds,
 doubling to a 10-minute cap.
 
+### Messages lost at a restart
+
+Until 2026-12-30, a restart of the bridge could lose messages: when a channel or
+supergroup received something in the moments after the bridge came back, what it
+had received while the bridge was away was skipped, and nothing recorded that.
+Private chats and basic groups were not affected. Current versions fetch those
+messages when they reconnect, but do not look for ones lost earlier.
+
+A command inside the bridge's container does. It looks for holes in each
+channel's message numbers around the restarts you name, and asks Telegram for
+exactly those numbers:
+
+```bash
+docker compose exec telegram-bridge node src/ops/recover.ts \
+  --restarts 2026-12-29T16:18:49Z,2026-12-30T00:07:51Z --all
+```
+
+In the [single container](self-hosting.md#single-container):
+
+```bash
+docker exec <container> bash -c '. /usr/local/bin/automata-env &&
+  cd /app/bridge/apps/telegram-bridge &&
+  exec /command/s6-setuidgid node /opt/node22/bin/node src/ops/recover.ts "$@"' - \
+  --restarts 2026-12-29T16:18:49Z --all
+```
+
+- **It is a dry run until you add `--run`.** A dry run only reads the database
+  and prints, per account, how many numbers are missing (`missing`) and how many
+  requests fetching them takes (`requestsNeeded`). Many are messages somebody
+  deleted; only Telegram can tell which.
+- **Restart times**, in UTC, are the `SIGTERM: disconnecting sessions` lines in
+  the bridge's log. Up to 200 at once.
+- `--sessions <id>,<id>` picks accounts instead of `--all`. Try one first.
+- `--messages` adds the numbers of the messages it recovered.
+
+It is slow on purpose: one request every three seconds or so, three accounts at
+a time, at most 300 requests per account per day, and it waits while live
+messages are being processed. An account Telegram asks to wait for over a minute
+stops there (`flood_wait`), and over five minutes stops the whole command, as
+does an account Telegram refuses or that loses its connection. Run the command
+again to go on: it finds what is still missing.
+
+Messages from the last 73 hours are left alone, because
+[webhooks](webhooks.md) still send messages of that age and would deliver them
+days late. Wait until then before recovering a recent restart. Channels the
+account has left, and messages older than the history the connection may keep,
+are not fetched.
+
 ## More than one bridge
 
 For a deployment that has outgrown one bridge's database. The hosted service

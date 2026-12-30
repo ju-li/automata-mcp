@@ -101,6 +101,14 @@ export interface ChatListing {
   oldestSyncedAt: string | null
 }
 
+/** Two stored messages of a channel with numbers missing between them. */
+export interface RestartHole {
+  chat_id: string
+  access_hash: string
+  previous_id: number
+  next_id: number
+}
+
 const INT4 = 23
 const INT8 = 20
 const TIMESTAMPTZ = 1184
@@ -589,6 +597,46 @@ export class SyncStore {
       SELECT chat_id, access_hash, channel_pts FROM chats
       WHERE ${this.catchUpEligible()} AND is_member IS NOT FALSE
       ORDER BY last_message_at DESC NULLS LAST`
+  }
+
+  /**
+   * Holes in this account's channels that overlap `from`–`to`: consecutive stored
+   * messages (deleted ones included, they were received) whose numbers are not.
+   * The messages on either side may be days away in a quiet channel, so the last
+   * one before and the first one after are read too. Only channels it is in, and
+   * only what was written since it joined. The missing messages were sent before
+   * `next`, so a hole counts when that is within `notBefore`–`notAfter`.
+   */
+  async restartHoles({ from, to, notBefore, notAfter }: {
+    from: Date, to: Date, notBefore: Date, notAfter: Date
+  }): Promise<RestartHole[]> {
+    return await this.sql<RestartHole[]>`
+      SELECT chat_id, access_hash, previous_id::float8 AS previous_id, next_id::float8 AS next_id
+      FROM (
+        SELECT c.chat_id, c.access_hash, m.message_id AS previous_id,
+          lead(m.message_id) OVER by_id AS next_id, lead(m.date) OVER by_id AS next_date
+        FROM chats c
+        CROSS JOIN LATERAL (
+          (SELECT message_id, date FROM messages
+            WHERE messages.session_id = c.session_id AND messages.chat_id = c.chat_id AND messages.date < ${from}
+            ORDER BY messages.date DESC, messages.message_id DESC LIMIT 1)
+          UNION ALL
+          SELECT message_id, date FROM messages
+            WHERE messages.session_id = c.session_id AND messages.chat_id = c.chat_id
+              AND messages.date >= ${from} AND messages.date <= ${to}
+          UNION ALL
+          (SELECT message_id, date FROM messages
+            WHERE messages.session_id = c.session_id AND messages.chat_id = c.chat_id AND messages.date > ${to}
+            ORDER BY messages.date, messages.message_id LIMIT 1)
+        ) m
+        WHERE c.session_id = ${this.sessionId} AND c.chat_id <= -1000000000000
+          AND c.is_member IS NOT FALSE AND c.channel_pts IS NOT NULL AND c.access_hash IS NOT NULL
+          AND c.migrated_to IS NULL AND c.last_message_at >= ${from}
+          AND (c.joined_at IS NULL OR m.date >= c.joined_at)
+        WINDOW by_id AS (PARTITION BY c.chat_id ORDER BY m.message_id)
+      ) pairs
+      WHERE next_id - previous_id > 1 AND next_date >= ${notBefore} AND next_date <= ${notAfter}
+      ORDER BY chat_id, previous_id`
   }
 
   /** One channel, if it can be caught up. */
