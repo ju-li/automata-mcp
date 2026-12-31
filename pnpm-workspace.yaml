@@ -11,6 +11,11 @@ overrides:
   # (Dependabot, five medium). Reaches the web image via imapflow -> socks and
   # the MCP SDK's express-rate-limit, and the Telegram bridge. Same major.
   ip-address: ^10.7.4
+  # domutils <= 4.0.2: slow or crashing on hostile documents (Dependabot, two
+  # high, four medium). Reaches the web image via html-to-text -> htmlparser2 10,
+  # which asks for 3.x and only uses it for getFeed() and a re-export; we call
+  # neither. Drop once html-to-text moves to a parser that asks for >= 4.1.
+  domutils: ^4.1.2
   # The rest are Dependabot critical/high alerts whose parents still resolve a
   # flagged version. None of these packages reaches the published web or bridge
   # image: they are dev and build tooling, or MCP SDK parts the build leaves out.
