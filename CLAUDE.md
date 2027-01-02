@@ -62,7 +62,7 @@ pnpm test:evolution-servers # which Evolution servers are the deployment's (node
 pnpm test:telegram-search   # Telegram search-term classification + CJK class = migration 0010 (node --test)
 pnpm test:telegram-poll     # Telegram poll cross-field rules: quiz answer, regular refusal (node --test)
 pnpm test:telegram-replies  # replying to one Telegram message, with text, files or a poll: tool to teleproto request, replyTo in reads, reply privately, refusals, older bridge; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
-pnpm test:telegram-sent     # Telegram send with no message id: answered as sent, never an error; its message refetched (node --test)
+pnpm test:telegram-sent     # Telegram send with no message id, or one stored late or not at all: answered as sent within 3 s, never an error; its message stored again or refetched (node --test)
 pnpm test:telegram-stalled  # real teleproto client over a fake Telegram: channel difference unanswered or wrongly empty, channel recovers (node --test)
 pnpm test:telegram-left      # Telegram channels the account has left: not caught up on connect, followed again on rejoin; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:telegram-lag       # Telegram channels not pushed to an account: found by pts in the dialog list, fetched by difference, past the top 100 hourly, and ones the list leaves out asked about by name; downtime messages survive an update pushed right after reconnect; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)

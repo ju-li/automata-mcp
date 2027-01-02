@@ -852,7 +852,9 @@ export class SessionManager {
       })
     }
     if (message) {
-      await rt.sync?.saveMessages([message])
+      // The message is out: neither a failed nor a slow write may turn this
+      // answer into an error, or it is sent again (#494).
+      await rt.sync?.saveSent(chatId, peer, message, since)
     }
     else {
       console.warn(`[sessions] ${id}: Telegram accepted a send but its answer did not name the message; answering it as sent, id unknown`)

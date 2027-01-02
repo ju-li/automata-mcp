@@ -100,7 +100,7 @@ function send(sent, sync) {
 test('a send with no message back answers at once and refetches the chat', async () => {
   const calls = []
   const answer = await send(undefined, {
-    saveMessages: async () => assert.fail('nothing to save'),
+    saveSent: async () => assert.fail('nothing to save'),
     // Never settles: the answer must not wait for it.
     refetchSince: (...args) => { calls.push(args); return new Promise(() => {}) },
   })
@@ -110,12 +110,132 @@ test('a send with no message back answers at once and refetches the chat', async
   assert.ok(calls[0][2] <= Date.now() - 60_000)
 })
 
-test('an ordinary send stores its message and refetches nothing', async () => {
-  const saved = []
-  const answer = await send(message(9, { out: true }), {
-    saveMessages: async (messages) => { saved.push(...messages.map(m => m.id)) },
-    refetchSince: () => assert.fail('no refetch'),
-  })
-  assert.equal(answer.messageId, 9)
-  assert.deepEqual(saved, [9])
+/** A store whose first `failures` writes fail; `stored` and `gaps` say what it took. */
+function flakyStore(failures, { exists = false } = {}) {
+  const store = {
+    writes: 0, stored: [], gaps: [],
+    writeBatch: async (batch) => {
+      if (++store.writes <= failures) throw new Error('canceling statement due to statement timeout')
+      store.stored.push(...batch.messages.map(row => row.message_id))
+    },
+    replyTarget: async () => exists ? { deleted: false } : undefined,
+    setGap: async (chatId) => { store.gaps.push(chatId) },
+  }
+  return store
+}
+
+/** Let everything already due run, without moving the mocked clock. */
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+
+/** Send message 9 through a syncer with `store`, on a clock the test moves. */
+function sendStoring(t, store, history = () => assert.fail('no refetch')) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { sync } = syncWith(history)
+  sync.store = store
+  const sent = { sync, answer: undefined }
+  sent.done = send(message(9, { out: true }), sync).then((answer) => { sent.answer = answer })
+  return sent
+}
+
+test('an ordinary send answers once its message is stored', async (t) => {
+  const store = flakyStore(0)
+  const sent = sendStoring(t, store)
+  await sent.done
+  assert.equal(sent.answer.messageId, 9)
+  assert.deepEqual(store.stored, [9])
+})
+
+test('a send whose write hangs is answered after three seconds, with its id', async (t) => {
+  const store = flakyStore(0)
+  let finish
+  store.writeBatch = () => new Promise((resolve) => { finish = resolve })
+  const sent = sendStoring(t, store)
+  await settle()
+  t.mock.timers.tick(2_999)
+  await settle()
+  assert.equal(sent.answer, undefined)
+  t.mock.timers.tick(1)
+  await sent.done
+  assert.equal(sent.answer.messageId, 9)
+  assert.equal(sent.answer.date, new Date(now * 1000).toISOString())
+  // The write was left to finish, and nothing else is tried once it has.
+  finish()
+  await settle()
+  t.mock.timers.tick(60_000)
+  await settle()
+  assert.deepEqual(store.gaps, [])
+})
+
+test('a failed write is tried again after 5 s, then 30 s', async (t) => {
+  const store = flakyStore(2)
+  const sent = sendStoring(t, store)
+  await settle()
+  t.mock.timers.tick(3_000)
+  await sent.done
+  assert.equal(sent.answer.messageId, 9)
+  assert.equal(store.writes, 1)
+  t.mock.timers.tick(2_000)
+  await settle()
+  assert.equal(store.writes, 2)
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.deepEqual(store.stored, [9])
+  assert.deepEqual(store.gaps, [])
+})
+
+test('a write that keeps failing ends in a refetch', async (t) => {
+  const store = flakyStore(3)
+  const sent = sendStoring(t, store, page([message(9, { out: true })]))
+  await settle()
+  t.mock.timers.tick(5_000)
+  await sent.done
+  await settle()
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.equal(store.writes, 4)
+  assert.deepEqual(store.stored, [9])
+  assert.deepEqual(store.gaps, [])
+})
+
+test('a retry leaves a copy that a live edit already stored', async (t) => {
+  const store = flakyStore(1, { exists: true })
+  const sent = sendStoring(t, store)
+  await settle()
+  t.mock.timers.tick(5_000)
+  await sent.done
+  await settle()
+  assert.equal(store.writes, 1)
+})
+
+test('nothing is written once sync has stopped: unlinking wiped the chats', async (t) => {
+  const store = flakyStore(1)
+  const sent = sendStoring(t, store)
+  await settle()
+  sent.sync.stopped = true
+  t.mock.timers.tick(60_000)
+  await sent.done
+  await settle()
+  t.mock.timers.tick(60_000)
+  await settle()
+  assert.equal(store.writes, 1)
+  assert.deepEqual(store.gaps, [])
+})
+
+test('a database that stays down changes nothing: the send is still answered as sent', async (t) => {
+  const unhandled = []
+  const note = error => unhandled.push(error)
+  process.on('unhandledRejection', note)
+  const store = flakyStore(Infinity)
+  store.setGap = async (chatId) => { store.gaps.push(chatId); throw new Error('connection lost') }
+  const sent = sendStoring(t, store, page([message(9, { out: true })]))
+  await settle()
+  t.mock.timers.tick(5_000)
+  await sent.done
+  assert.equal(sent.answer.messageId, 9)
+  await settle()
+  t.mock.timers.tick(30_000)
+  await settle()
+  process.off('unhandledRejection', note)
+  assert.deepEqual(store.gaps, ['42'])
+  assert.deepEqual(unhandled, [])
 })
