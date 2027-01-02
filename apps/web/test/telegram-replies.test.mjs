@@ -138,7 +138,7 @@ before(async () => {
   Object.assign(manager, {
     sql,
     connectedClient: () => client,
-    runtime: () => ({ sync: { saveMessages: messages => write(messages[0].peerId instanceof Api.PeerUser ? PERSON : FORUM, ...messages) } }),
+    runtime: () => ({ sync: { saveSent: (_chatId, _peer, message) => write(message.peerId instanceof Api.PeerUser ? PERSON : FORUM, message) } }),
   })
   const session = await manager.create('s')
   store = new SyncStore(sql, session.id)

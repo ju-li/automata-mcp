@@ -133,6 +133,15 @@ const MAX_BATCH = 500
  * waits through them, so one bad row may cost seconds, never the queue.
  */
 const WRITE_RETRY_MS = [2_000, 5_000]
+/**
+ * How long a send waits for its message to be stored before it is answered. Kept
+ * well under the app's deadline on a send (BRIDGE_REQUEST_DEADLINE_MS in
+ * apps/web/server/utils/telegram.ts, 20 s): past that, a delivered message is
+ * reported as failed. One statement may take 15 s, and writes queue per session.
+ */
+const SENT_STORE_WAIT_MS = 3_000
+/** Pauses before storing a sent message again, in the background. */
+const SENT_RETRY_MS = [5_000, 30_000]
 /** How many chat ids a log line about a failed batch names. */
 const LOGGED_CHATS = 10
 /** How often backfill looks again while the client is disconnected. */
@@ -1059,8 +1068,50 @@ export class SessionSync {
   }
 
   /**
+   * Store a message this account just sent (#494). Resolves once it is stored,
+   * or after SENT_STORE_WAIT_MS with the write still going. Never throws: the
+   * send succeeded, whatever happens to our copy.
+   */
+  async saveSent(chatId: string, peer: Api.TypeInputPeer, message: Api.Message, since: number): Promise<void> {
+    await Promise.race([this.storeSent(chatId, peer, message, since), sleep(SENT_STORE_WAIT_MS)])
+  }
+
+  /**
+   * Write a sent message, again after each SENT_RETRY_MS pause, then fetch it
+   * back: live sync does not bring it. Never rejects.
+   */
+  private async storeSent(chatId: string, peer: Api.TypeInputPeer, message: Api.Message, since: number): Promise<void> {
+    const failed = (error: unknown, next: string) => {
+      console.error(`[sync] ${this.sessionId}: sent message ${message.id} in ${chatId} could not be stored: ${describeError(error)}; ${next}`)
+    }
+    try {
+      return await this.saveMessages([message])
+    }
+    catch (error) {
+      failed(error, 'trying again')
+    }
+    for (const [attempt, pause] of SENT_RETRY_MS.entries()) {
+      await sleep(pause)
+      // Unlinking wipes what was synced: nothing may be written after it.
+      if (this.stopped) {
+        console.error(`[sync] ${this.sessionId}: sent message ${message.id} in ${chatId} was not stored: sync stopped first`)
+        return
+      }
+      try {
+        // Already there, by a live edit: this older copy must not replace it.
+        if (await this.store.replyTarget(chatId, message.id)) return
+        return await this.saveMessages([message])
+      }
+      catch (error) {
+        failed(error, attempt < SENT_RETRY_MS.length - 1 ? 'trying again' : 'fetching it back')
+      }
+    }
+    await this.refetchSince(chatId, peer, since)
+  }
+
+  /**
    * Store what reached a chat since `since` (ms), after a send whose message
-   * teleproto couldn't name (#471). teleproto never dispatches the updates in a
+   * teleproto couldn't name (#471) or that could not be stored (#494). teleproto never dispatches the updates in a
    * request's own answer, so live sync does not bring that message.
    *
    * Picked by date, not from `maxMessageId`: a reply may already be stored above
