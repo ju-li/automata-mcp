@@ -6,6 +6,7 @@ import {
   channelChatId, chatRow, chatsOf, entityMap, inputChannelFor, inputPeerFor, long, markedId,
   type MessageRow, messageRow, migrationOf, shortMessageRow, type UserRow, userRow, usersOf,
 } from './convert.ts'
+import type { FetchFailure, RecoverySource } from './recovery.ts'
 import { type BackfillChat, type BackfillStop, type ChatOp, SyncStore, type TrackedChannel } from './store.ts'
 
 /**
@@ -123,6 +124,8 @@ const MAX_CATCHUP_FAILURES = 5
 const LOAD_REPORT_MS = 60_000
 /** A flood wait longer than this is logged: it means this account is syncing too hard. */
 const LONG_FLOOD_S = 300
+/** Live updates that may wait while recovery carries on. */
+const CALM_PENDING = 50
 /**
  * Most queued live updates one transaction writes. Bounds the statement size
  * (columns × rows parameters) as much as the work lost to one failed batch.
@@ -161,7 +164,7 @@ interface CatchUpRun {
 }
 
 
-export class SessionSync {
+export class SessionSync implements RecoverySource {
   private readonly client: BridgeClient
   private readonly store: SyncStore
   private readonly options: BackfillOptions
@@ -878,6 +881,48 @@ export class SessionSync {
     return 'unfinished'
   }
 
+  // ── recovery (sync/recovery.ts) ────────────────────────────────────────────
+
+  get ended(): boolean {
+    return this.stopped
+  }
+
+  /** Connected, not told to wait, and no live update or channel catch-up is waiting. */
+  calm(): boolean {
+    return this.started && this.client.connected === true && Date.now() >= this.pausedUntil
+      && !this.shedding && this.dirty.size === 0 && !this.catchingUp && this.pendingCount() <= CALM_PENDING
+  }
+
+  /**
+   * Fetch these messages of one channel and store them, as backfill does: not
+   * announced, `channel_pts` untouched, one stored as deleted left deleted, and
+   * nothing older than the history this session may keep.
+   */
+  async fetchMissing(chatId: string, accessHash: string, ids: readonly number[]): Promise<{ recovered: number[], outsideHistory: number }> {
+    let result: Api.messages.TypeMessages
+    try {
+      result = await this.client.channelMessages(new Api.channels.GetMessages({
+        channel: inputChannelFor(chatId, accessHash),
+        id: ids.map(id => new Api.InputMessageID({ id })),
+      }))
+    }
+    catch (error) {
+      if (isFlood(error)) this.pause(error)
+      throw error
+    }
+    // Unlinked or replaced meanwhile: its chats may have been wiped.
+    if (this.stopped) throw new Error('the session ended')
+    if (result instanceof Api.messages.MessagesNotModified) return { recovered: [], outsideHistory: 0 }
+
+    const asked = new Set(ids)
+    // A deleted one answers as MessageEmpty.
+    const found = result.messages.filter((message): message is Api.Message | Api.MessageService =>
+      dateOf(message) !== undefined && asked.has(message.id) && markedId((message as Api.Message).peerId) === chatId)
+    const kept = found.filter(message => this.withinWindow(message))
+    await this.saveMessages(kept, entityMap(result.users, result.chats), false)
+    return { recovered: kept.map(message => message.id), outsideHistory: found.length - kept.length }
+  }
+
   // ── dialogs ────────────────────────────────────────────────────────────────
 
   /**
@@ -1293,6 +1338,16 @@ function chatOp(chatId: string, entities: EntityMap | undefined): ChatOp {
 /** A history message's unix date in seconds; `undefined` for MessageEmpty and anything unknown. */
 function dateOf(message: unknown): number | undefined {
   return message instanceof Api.Message || message instanceof Api.MessageService ? message.date : undefined
+}
+
+/** What a failed recovery request means for the run. */
+export function recoveryFailure(error: unknown): FetchFailure {
+  if (isFlood(error)) return { kind: 'flood', seconds: Number((error as { seconds?: unknown }).seconds) || 60 }
+  const message = describeError(error)
+  if (INACCESSIBLE.has(message)) return { kind: 'inaccessible' }
+  // Telegram's 4xx: asking again, or about another channel, gets the same answer.
+  const code = Number((error as { code?: unknown } | undefined)?.code)
+  return { kind: code >= 400 && code < 500 ? 'refused' : 'other', message }
 }
 
 function isFlood(error: unknown): boolean {

@@ -57,6 +57,11 @@ export class BridgeClient extends TelegramClient {
     return await this.bounded(request)
   }
 
+  /** Messages of one channel by number, for recovery. Bounded, or a request never answered would hold the run for good. */
+  async channelMessages(request: Api.channels.GetMessages): Promise<Api.messages.TypeMessages> {
+    return await this.bounded(request)
+  }
+
   private async bounded<R extends Api.AnyRequest>(request: R): Promise<R['__response']> {
     let timer: NodeJS.Timeout | undefined
     const deadline = new Promise<never>((_, reject) => {

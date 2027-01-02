@@ -43,6 +43,14 @@ interface GcTally {
   maxMs: number
 }
 
+/** When the last stall was found (`performance.now()`). */
+let lastStall = -Infinity
+
+/** Whether the process stalled in the last `ms`: work that can wait should. */
+export function stalledWithin(ms: number): boolean {
+  return performance.now() - lastStall < ms
+}
+
 function emptyTally(): GcTally {
   return { count: 0, majorCount: 0, totalMs: 0, maxMs: 0 }
 }
@@ -90,6 +98,7 @@ export function startLoopMonitor(): void {
     const cpu = process.cpuUsage()
     const late = now - lastTick - TICK_MS
     if (late > STALL_LOG_MS) {
+      lastStall = now
       const gap = now - lastTick
       const cpuMs = (cpu.user - lastCpu.user + cpu.system - lastCpu.system) / 1000
       const share = Math.round((cpuMs / gap) * 100)

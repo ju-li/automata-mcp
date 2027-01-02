@@ -94,6 +94,13 @@ const backfillBody = z.object({
   channel: z.boolean().default(false),
 })
 
+const recoverBody = z.object({
+  /** When the bridge was restarted (its `SIGTERM` log lines). */
+  restarts: z.array(z.iso.datetime().transform(value => new Date(value))).min(1).max(200),
+  // Asking Telegram for anything has to be said.
+  dryRun: z.boolean().default(true),
+})
+
 const resolveBody = z.object({ query: z.string().trim().min(1).max(256) })
 
 const sendBody = z.object({
@@ -270,6 +277,24 @@ export function createBridgeServer(manager: SessionManager, config: BridgeConfig
       // no Telegram request here, but nothing would fetch it without credentials.
       label: 'POST /sessions/:id/backfill', method: 'POST', pattern: /^\/sessions\/([^/]+)\/backfill$/, access: 'session', needsTelegram: true,
       handle: async ({ id, body }) => ({ status: 202, body: await manager.extendBackfill(id, parse(backfillBody, body)) }),
+    },
+    {
+      // Admin, not session: the operator repairing what the bridge lost, never
+      // something a connection's key can set off. Answers counts and message
+      // numbers, never content, so the admin key still reads no chat.
+      label: 'POST /sessions/:id/recover', method: 'POST', pattern: /^\/sessions\/([^/]+)\/recover$/, access: 'admin', needsTelegram: true,
+      handle: async ({ id, body }) => {
+        const { restarts, dryRun } = parse(recoverBody, body)
+        return { status: 202, body: await manager.recover(id, restarts, dryRun) }
+      },
+    },
+    {
+      label: 'GET /sessions/:id/recover', method: 'GET', pattern: /^\/sessions\/([^/]+)\/recover$/, access: 'admin',
+      handle: async ({ id }) => ({ status: 200, body: manager.recovery(id) }),
+    },
+    {
+      label: 'DELETE /sessions/:id/recover', method: 'DELETE', pattern: /^\/sessions\/([^/]+)\/recover$/, access: 'admin',
+      handle: async ({ id }) => ({ status: 202, body: manager.cancelRecovery(id) }),
     },
     {
       label: 'POST /sessions/:id/resolve', method: 'POST', pattern: /^\/sessions\/([^/]+)\/resolve$/, access: 'session', needsTelegram: true,
@@ -449,7 +474,7 @@ async function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown
   }
 }
 
-function parse<T>(schema: z.ZodType<T>, body: unknown): T {
+function parse<T>(schema: z.ZodType<T, unknown>, body: unknown): T {
   const result = schema.safeParse(body)
   if (result.success) return result.data
   const detail = result.error.issues.map(issue => `${issue.path.join('.') || 'body'}: ${issue.message}`).join('; ')

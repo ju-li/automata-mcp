@@ -66,6 +66,7 @@ pnpm test:telegram-sent     # Telegram send with no message id: answered as sent
 pnpm test:telegram-stalled  # real teleproto client over a fake Telegram: channel difference unanswered or wrongly empty, channel recovers (node --test)
 pnpm test:telegram-left      # Telegram channels the account has left: not caught up on connect, followed again on rejoin; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:telegram-lag       # Telegram channels not pushed to an account: found by pts in the dialog list, fetched by difference, past the top 100 hourly, and ones the list leaves out asked about by name; downtime messages survive an update pushed right after reconnect; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
+pnpm test:telegram-recovery  # operator's recovery of channel messages lost at a restart: which numbers are asked for, what is stored, when it stops, routes + command; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:telegram-media-info  # Telegram file details from TL object to read-telegram-messages, deletions, bridge without the column; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
 pnpm test:deleted     # WhatsApp deleted messages in reads, search, downloads; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dimensions; lookup cases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
@@ -492,7 +493,7 @@ Rules easy to undo:
 
 `server/utils/online-pulse.ts`, task `instances:online-pulse`, midnight UTC: every linked account online 1 s, then offline — else WhatsApp logs device out as inactive after 30 days, daily use or not ("Logging out today" warning; 1 s cleared it on real account 2026-12-29). Rules easy to undo: **never leave account online** (mutes phone's notifications) — `online_since` stored before, cleared only once offline accepted or socket not open, leftovers ended by `instances:finish-online-pulse` every 10 min; batches of 10 with pause, never all at once; claimed per row (`online_pulse_at`, 1 h; handed back on skip/failure); `alwaysOnline` accounts skipped; never calls `connect`.
 
-**`/api/ops/*` = deployment's operator, never org admin** (every customer is one): `requireOperator` (`ops-auth.ts`), bearer `NUXT_OPS_KEY`, ≥ 32 chars, unset = 404, cookies never parsed there. `POST /api/ops/online-pulse` starts same task now (202, result in log).
+**`/api/ops/*` = deployment's operator, never org admin** (every customer is one): `requireOperator` (`ops-auth.ts`), bearer `NUXT_OPS_KEY`, ≥ 32 chars, unset = 404, cookies never parsed there. `POST /api/ops/online-pulse` starts same task now (202, result in log). `/api/ops/telegram-recovery/:connection` (POST count or run, GET, DELETE; `telegram-recovery.ts`) passes to that connection's bridge with **that** bridge's admin key, own bridges only (422), message numbers stripped from answer.
 
 ## Organizations and roles
 
