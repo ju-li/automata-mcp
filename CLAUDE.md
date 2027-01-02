@@ -70,6 +70,7 @@ pnpm test:telegram-media-info  # Telegram file details from TL object to read-te
 pnpm test:deleted     # WhatsApp deleted messages in reads, search, downloads; needs TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:versions    # WhatsApp HD copy ↔ first copy link, media duration/dimensions; lookup cases need TEST_DATABASE_URL (CREATE DATABASE), skipped without (node --test)
 pnpm test:interactive # WhatsApp buttons/list/template text in reads (node --test)
+pnpm test:count-age   # how long cached WhatsApp counts are served: briefly right after linking or at zero messages (node --test)
 pnpm test:jid         # WhatsApp read/search/media-download refuse a bare number as jid (node --test)
 pnpm test:lid-links   # WhatsApp LID ↔ phone links: rows + fork mapping pooled, 1:1 both ways (node --test)
 pnpm test:online-pulse    # daily online pulse: batches of ten, never left online, operator key; needs TEST_DATABASE_URL (CREATE DATABASE), partly skipped without (node --test)
@@ -139,7 +140,7 @@ apps/web/                    Nuxt 4 app. srcDir = app/. Own Dockerfile (context 
                              mcp-kind-tool, mcp-clients, mcp-rate-limit, token-bucket, redis, tool-calls, telegram, deployment-backends, evolution-servers, telegram-bridges, telegram-search, telegram-db,
                              telegram-instances, imap-client, imap-uid-search, imap-sync, imap-db, imap-body-search, imap-body-store, message-crypto, content-keys, unpaired-reaper, lid-guard,
                              email-verification, password-reset,
-                             mail-format, chat-jid, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
+                             mail-format, chat-jid, count-age, whatsapp-groups, whatsapp-identity, whatsapp-interactive, mfa, totp,
                              webauthn, entitlements, hosted-events, cloud, mcp-scope, send-ack,
                              signup-policy, login-throttle, lookup-cache, deadline,
                              body-limit, search-terms, html-text, pg-socket, shared-cache,

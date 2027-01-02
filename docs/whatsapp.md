@@ -508,9 +508,10 @@ with message, chat and contact counts that Prisma computes over *every* account'
 rows and joins to the one asked about — a full scan of `"Message"` on every call.
 With this URL set, the dashboard, the connection list, the alert sweep and
 `get-connection-status` read the account's `"Instance"` row by primary key, and
-count only that account's rows, caching the counts for five minutes (the history
-import screen after pairing asks for them fresh; the alert sweep reads no counts
-at all). An account with 100,000 messages or more is never counted while a page
+count only that account's rows, caching the counts for five minutes (15 seconds in the
+first ten minutes after pairing, while the history is being imported, and as long
+as the account has no messages; the history import screen asks for them fresh;
+the alert sweep reads no counts at all). An account with 100,000 messages or more is never counted while a page
 waits: its last counts are shown with their age, and it is recounted in the
 background at most once an hour, one account at a time, on a connection of its
 own with a 60-second limit — on a cold disk, counting a few million rows can take
